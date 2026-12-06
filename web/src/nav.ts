@@ -15,10 +15,30 @@ export interface NavItem {
   icon: IconName
   /** lazy page component: () => import('./pages/…') */
   component: () => Promise<{ default: Component }>
+  /** further pages of the module that are not in the sidebar (detail views) */
+  subPages?: NavSubPage[]
+}
+
+export interface NavSubPage {
+  /** route name, unique */
+  name: string
+  /** path below "/", may contain params ("projects/:name") */
+  path: string
+  component: () => Promise<{ default: Component }>
 }
 
 export const navItems: NavItem[] = [
   { name: 'dashboard', path: '', label: 'Tổng quan', icon: 'dashboard', component: () => import('./pages/DashboardPage.vue') },
+  {
+    name: 'projects',
+    path: 'projects',
+    label: 'Go Project',
+    icon: 'box',
+    component: () => import('./pages/ProjectsPage.vue'),
+    subPages: [
+      { name: 'project-detail', path: 'projects/:name', component: () => import('./pages/ProjectDetailPage.vue') },
+    ],
+  },
   { name: 'security', path: 'security', label: 'Bảo mật', icon: 'shield', component: () => import('./pages/SecurityPage.vue') },
   { name: 'logs', path: 'logs', label: 'Nhật ký', icon: 'logs', component: () => import('./pages/LogsPage.vue') },
   { name: 'settings', path: 'settings', label: 'Cài đặt', icon: 'settings', component: () => import('./pages/SettingsPage.vue') },

@@ -77,6 +77,12 @@ export function clock(ts: number, seconds = false): string {
   return seconds ? `${hm}:${p2(d.getSeconds())}` : hm
 }
 
+/** Log timestamps: "14:03:07.042" from unix milliseconds. */
+export function clockMs(ms: number): string {
+  const d = new Date(ms)
+  return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`
+}
+
 export function dateTime(ts: number): string {
   if (!ts) return DASH
   return `${shortDate(ts)}/${new Date(ts * 1000).getFullYear()} ${clock(ts, true)}`

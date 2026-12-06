@@ -1,7 +1,7 @@
 // One function per endpoint. Go encodes nil slices as JSON null, so every
 // array in a response is normalised to [] here and pages can iterate freely.
 
-import { get, post, type RequestOptions } from './http'
+import { get, post, upload, type RequestOptions, type UploadOptions } from './http'
 import type {
   AuditEntry,
   AuditVerifyResp,
@@ -16,6 +16,13 @@ import type {
   MeResp,
   Overview,
   Page,
+  Project,
+  ProjectAction,
+  ProjectListResp,
+  ProjectLogsResp,
+  ProjectSettings,
+  ProjectStatus,
+  ProjectUploadResp,
   RecoveryCodesResp,
   SessionInfo,
   SessionsResp,
@@ -34,6 +41,15 @@ function page<T>(p: Page<T>): Page<T> {
 function listQuery(p: ListParams): Record<string, string | number | undefined> {
   return { before: p.before || undefined, limit: p.limit, q: p.q?.trim() || undefined }
 }
+
+function project(p: Project): Project {
+  p.args = list(p.args)
+  p.env = list(p.env)
+  p.releases = list(p.releases)
+  return p
+}
+
+const projectUrl = (name: string, rest = ''): string => `/api/projects/${encodeURIComponent(name)}${rest}`
 
 export const api = {
   // ---- auth ----
@@ -91,4 +107,27 @@ export const api = {
     return s
   },
   firewallUnban: (ip: string) => post<unknown>('/api/firewall/unban', { ip }),
+
+  // ---- Go projects ----
+  /** In the list, `env` and `releases` are not filled (they arrive as []). */
+  projects: async (opts?: RequestOptions): Promise<ProjectListResp> => {
+    const r = await get<ProjectListResp>('/api/projects', undefined, opts)
+    r.projects = list(r.projects).map(project)
+    return r
+  },
+  project: async (name: string, opts?: RequestOptions) => project(await get<Project>(projectUrl(name), undefined, opts)),
+  createProject: async (settings: ProjectSettings) => project(await post<Project>('/api/projects', settings)),
+  updateProject: async (name: string, settings: ProjectSettings) => project(await post<Project>(projectUrl(name), settings)),
+  deleteProject: (name: string) => post<unknown>(projectUrl(name, '/delete')),
+  projectAction: (name: string, action: ProjectAction) => post<ProjectStatus>(projectUrl(name, '/action'), { action }),
+  rollbackProject: async (name: string, release: string) =>
+    project(await post<Project>(projectUrl(name, '/rollback'), { release })),
+  /** Without `after`: the last `lines` lines. With it: only lines newer than that cursor. */
+  projectLogs: async (name: string, p: { lines: number; after?: string }, opts?: RequestOptions): Promise<ProjectLogsResp> => {
+    const r = await get<ProjectLogsResp>(projectUrl(name, '/logs'), { lines: p.lines, after: p.after }, opts)
+    return { entries: list(r.entries), cursor: r.cursor || '' }
+  },
+  /** The file is the raw request body; `opts.onProgress` reports the upload. */
+  uploadBinary: (name: string, file: Blob, opts?: UploadOptions) =>
+    upload<ProjectUploadResp>('PUT', projectUrl(name, '/binary'), file, opts),
 }

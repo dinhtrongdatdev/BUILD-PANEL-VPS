@@ -405,6 +405,10 @@
 }
 
 .table-wrap {
+  /* containing block for the .sr-only header labels: without it they sit at
+     their column's position on the page itself and, in a table wider than a
+     phone screen, make the whole page scroll sideways */
+  position: relative;
   overflow-x: auto;
   transition: opacity 0.15s ease;
 }

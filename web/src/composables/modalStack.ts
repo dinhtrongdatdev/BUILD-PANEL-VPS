@@ -11,9 +11,16 @@ function sync(): void {
   document.documentElement.classList.toggle('modal-open', open)
 }
 
-export function pushModal(id: symbol): void {
+/**
+ * Registers an opened modal and returns its layer (1 = the first one open).
+ * Modals are stacked by layer, not by where their teleported markup happens
+ * to sit in <body>: a prompt opened from inside another dialog (confirm, 2FA)
+ * must cover it even when its component was mounted long before.
+ */
+export function pushModal(id: symbol): number {
   stack.push(id)
   sync()
+  return stack.length
 }
 
 export function popModal(id: symbol): void {

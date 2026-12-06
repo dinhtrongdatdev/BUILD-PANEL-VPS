@@ -37,6 +37,13 @@ export const icons = {
   key: 'M4 15a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M11 12l8-8 M16 7l3 3 M13.5 9.5l2 2',
   lock: 'M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3',
   devices: 'M3 5h13v9H3z M7 18h5 M9.5 14v4 M18 9h3v10h-3z',
+  box: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5l8-4.5 M12 12v9',
+  play: 'M8 5l11 7l-11 7z',
+  stop: 'M6.5 6.5h11v11h-11z',
+  plus: 'M12 5v14 M5 12h14',
+  upload: 'M12 16V5 M7 9l5-5l5 5 M5 20h14',
+  trash: 'M4 7h16 M9 7V4h6v3 M6.5 7l1 13h9l1-13 M10 11v5 M14 11v5',
+  'arrow-left': 'M19 12H5 M11 6l-6 6l6 6',
 } as const
 
 export type IconName = keyof typeof icons

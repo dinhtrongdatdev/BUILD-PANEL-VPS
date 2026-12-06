@@ -279,3 +279,91 @@ export interface FirewallStatus {
   web_ports: number[]
   bans: Ban[]
 }
+
+// ---- Go projects ----
+
+export interface EnvVar {
+  key: string
+  value: string
+}
+
+export type SandboxLevel = 'strict' | 'standard' | 'compat'
+
+/** Body of create and update (on update the name comes from the URL). */
+export interface ProjectSettings {
+  name: string
+  port: number
+  args: string[]
+  env: EnvVar[]
+  sandbox: SandboxLevel | (string & {})
+  /** 0 = no limit */
+  memory_max_mb: number
+  /** 100 = one core, 0 = no limit */
+  cpu_quota_pct: number
+  allow_jit: boolean
+}
+
+export type ProjectState = 'running' | 'starting' | 'stopped' | 'failed' | 'no_binary'
+
+export interface ProjectStatus {
+  state: ProjectState | (string & {})
+  pid: number
+  since: number
+  restarts: number
+  memory_mb: number
+  cpu_sec: number
+  last_exit: string
+  listening: boolean
+}
+
+export interface Release {
+  /** sorts by upload time */
+  id: string
+  time: number
+  size: number
+  sha256: string
+  current: boolean
+}
+
+/** `env` and `releases` are only filled by GET /api/projects/{name}. */
+export interface Project extends ProjectSettings {
+  user: string
+  dir: string
+  created_at: number
+  status: ProjectStatus
+  releases: Release[]
+}
+
+export interface ProjectDefaults {
+  memory_max_mb: number
+  cpu_cores: number
+  next_port: number
+}
+
+export interface ProjectListResp {
+  projects: Project[]
+  defaults: ProjectDefaults
+}
+
+export type ProjectAction = 'start' | 'stop' | 'restart'
+
+/** `time` is unix MILLIseconds, unlike every other timestamp. Priority follows syslog (3 = error, 4 = warning). */
+export interface LogEntry {
+  time: number
+  priority: number
+  pid: number
+  /** written by systemd about the service (started, exited, restart scheduled), not by the application */
+  system: boolean
+  message: string
+}
+
+export interface ProjectLogsResp {
+  entries: LogEntry[]
+  /** pass back as `after` to get only newer lines */
+  cursor: string
+}
+
+export interface ProjectUploadResp {
+  release: Release
+  status: ProjectStatus
+}

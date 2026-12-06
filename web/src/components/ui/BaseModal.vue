@@ -19,6 +19,8 @@ const emit = defineEmits<{ close: [] }>()
 const panel = ref<HTMLElement | null>(null)
 const titleId = useId()
 const key = Symbol('modal')
+/** position in the stack of open modals; a later one is painted above an earlier one */
+const layer = ref(1)
 let active = false
 let restoreTo: HTMLElement | null = null
 
@@ -67,7 +69,7 @@ function activate(): void {
   if (active) return
   active = true
   restoreTo = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  pushModal(key)
+  layer.value = pushModal(key)
   document.addEventListener('keydown', onKeydown)
 }
 
@@ -112,7 +114,12 @@ onBeforeUnmount(deactivate)
 <template>
   <Teleport to="body">
     <Transition name="modal">
-      <div v-if="open" class="modal-backdrop" @mousedown.self="closeOnBackdrop && requestClose()">
+      <div
+        v-if="open"
+        class="modal-backdrop"
+        :style="{ zIndex: 200 + layer }"
+        @mousedown.self="closeOnBackdrop && requestClose()"
+      >
         <div
           ref="panel"
           class="modal"

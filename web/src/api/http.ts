@@ -9,6 +9,8 @@
 //  - a 404 that is not the JSON error envelope -> the server's entrance gate
 //    has closed (its cookie expired or our IP changed): every URL now answers
 //    a bare 404 and counts as a probe, so the app must stop calling the API
+//  - upload() sends a file as the raw body over XMLHttpRequest (fetch cannot
+//    report upload progress) and follows exactly the same rules
 
 export class ApiError extends Error {
   readonly status: number
@@ -67,6 +69,8 @@ function fallbackMessage(status: number): string {
       return 'Bạn không có quyền thực hiện thao tác này'
     case 404:
       return 'Không tìm thấy dữ liệu yêu cầu'
+    case 413:
+      return 'Tệp tải lên quá lớn'
     case 429:
       return 'Bạn thao tác quá nhanh, vui lòng thử lại sau ít phút'
     default:
@@ -110,7 +114,11 @@ async function send<T>(method: string, url: string, body: unknown, signal?: Abor
     if (signal?.aborted || isAbort(e)) throw e
     throw new ApiError(0, 'network', NETWORK_MESSAGE)
   }
+  return settle<T>(res.status, text)
+}
 
+/** The answer of the server, as the decoded value or a thrown ApiError. */
+function settle<T>(status: number, text: string): T {
   let data: unknown = null
   let parsed = true
   if (text) {
@@ -121,22 +129,70 @@ async function send<T>(method: string, url: string, body: unknown, signal?: Abor
     }
   }
 
-  if (res.ok) {
-    if (!parsed) throw new ApiError(res.status, 'bad_response', 'Phản hồi từ panel không hợp lệ')
+  if (status >= 200 && status < 300) {
+    if (!parsed) throw new ApiError(status, 'bad_response', 'Phản hồi từ panel không hợp lệ')
     return (data ?? {}) as T
   }
 
   const err = isRecord(data) && isRecord(data.error) ? data.error : null
-  if (res.status === 404 && !err) {
+  if (status === 404 && !err) {
     // Real API 404s carry the error envelope; a bare one comes from the gate.
     handlers.onGateClosed()
     const gate = new ApiError(404, 'gate_closed', 'Phiên truy cập panel đã hết hạn')
     gate.silent = true
     throw gate
   }
-  const code = err && typeof err.code === 'string' && err.code ? err.code : `http_${res.status}`
-  const message = err && typeof err.message === 'string' && err.message ? err.message : fallbackMessage(res.status)
-  throw new ApiError(res.status, code, message)
+  const code = err && typeof err.code === 'string' && err.code ? err.code : `http_${status}`
+  const message = err && typeof err.message === 'string' && err.message ? err.message : fallbackMessage(status)
+  throw new ApiError(status, code, message)
+}
+
+export interface UploadOptions extends RequestOptions {
+  /** bytes handed to the network so far; starts again from 0 when the file is resent after 2FA */
+  onProgress?: (sent: number, total: number) => void
+}
+
+function sendRaw<T>(method: string, url: string, data: Blob, opts: UploadOptions): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const { signal, onProgress } = opts
+    const aborted = (): DOMException => new DOMException('Aborted', 'AbortError')
+    if (signal?.aborted) {
+      reject(aborted())
+      return
+    }
+    const xhr = new XMLHttpRequest()
+    const onAbort = (): void => xhr.abort()
+    const finish = (): void => signal?.removeEventListener('abort', onAbort)
+
+    xhr.open(method, url)
+    xhr.responseType = 'text'
+    xhr.setRequestHeader('Accept', 'application/json')
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+    xhr.setRequestHeader('X-Requested-With', 'vpanel')
+    if (onProgress) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) onProgress(e.loaded, e.total)
+      }
+    }
+    xhr.onload = () => {
+      finish()
+      try {
+        resolve(settle<T>(xhr.status, xhr.responseText))
+      } catch (e) {
+        reject(e)
+      }
+    }
+    xhr.onerror = xhr.ontimeout = () => {
+      finish()
+      reject(new ApiError(0, 'network', NETWORK_MESSAGE))
+    }
+    xhr.onabort = () => {
+      finish()
+      reject(aborted())
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    xhr.send(data)
+  })
 }
 
 // One prompt at a time: concurrent requests that all need elevation share it.
@@ -149,11 +205,20 @@ function elevate(): Promise<boolean> {
   return elevation
 }
 
-export async function request<T>(method: string, url: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
+/**
+ * Opens the 2FA prompt ahead of a request that is known to need elevation and
+ * is expensive to send twice (a large upload). Resolves true once elevated.
+ */
+export function ensureElevation(): Promise<boolean> {
+  return elevate()
+}
+
+// The rules every API call follows, whichever transport `attempt` uses.
+async function guarded<T>(attempt: () => Promise<T>, opts: RequestOptions): Promise<T> {
   let retried = false
   for (;;) {
     try {
-      return await send<T>(method, url, body, opts.signal)
+      return await attempt()
     } catch (e) {
       if (!(e instanceof ApiError)) throw e
       if (e.status === 401 && !opts.skipAuthRedirect) {
@@ -170,6 +235,19 @@ export async function request<T>(method: string, url: string, body?: unknown, op
       throw e
     }
   }
+}
+
+export function request<T>(method: string, url: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
+  return guarded(() => send<T>(method, url, body, opts.signal), opts)
+}
+
+/**
+ * Sends `data` as the raw request body (application/octet-stream) and decodes
+ * the JSON answer. Same errors, 401 handling and 2FA retry as request(): after
+ * 403 elevation_required the file is sent once more.
+ */
+export function upload<T>(method: 'PUT' | 'POST', url: string, data: Blob, opts: UploadOptions = {}): Promise<T> {
+  return guarded(() => sendRaw<T>(method, url, data, opts), opts)
 }
 
 export type Query = Record<string, string | number | undefined>

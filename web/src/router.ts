@@ -43,14 +43,17 @@ const routes: RouteRecordRaw[] = [
     path: '/',
     component: () => import('./layouts/AppLayout.vue'),
     meta: { stage: 'full' },
-    children: navItems.map(
-      (item): RouteRecordRaw => ({
-        path: item.path,
-        name: item.name,
-        component: item.component,
-        meta: { title: item.label },
-      }),
-    ),
+    children: navItems.flatMap((item): RouteRecordRaw[] => [
+      { path: item.path, name: item.name, component: item.component, meta: { title: item.label } },
+      ...(item.subPages ?? []).map(
+        (sub): RouteRecordRaw => ({
+          path: sub.path,
+          name: sub.name,
+          component: sub.component,
+          meta: { title: item.label },
+        }),
+      ),
+    ]),
   },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
