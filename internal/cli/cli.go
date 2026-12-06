@@ -124,6 +124,13 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 		if len(rest) == 1 {
 			v = rest[0]
 		}
+		if v == "-" {
+			// Read it from standard input so it never appears in the
+			// process list, where other local users could see it.
+			if v, err = readSecretLine(os.Stdin); err != nil {
+				return err
+			}
+		}
 		return e.setEntrance(v)
 	case "unban":
 		if len(rest) != 1 {
@@ -142,6 +149,30 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 		return e.firewall(rest[0], rest[1:])
 	}
 	return fmt.Errorf("lệnh không tồn tại: %s", cmd)
+}
+
+// readSecretLine reads one line from r, without the line ending.
+func readSecretLine(r io.Reader) (string, error) {
+	buf := make([]byte, 0, 64)
+	one := make([]byte, 1)
+	for len(buf) < 256 {
+		n, err := r.Read(one)
+		if n == 1 {
+			if one[0] == '\n' {
+				break
+			}
+			if one[0] != '\r' {
+				buf = append(buf, one[0])
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if len(buf) == 0 {
+		return "", errors.New("không đọc được giá trị từ đầu vào chuẩn")
+	}
+	return string(buf), nil
 }
 
 func (e *env) info() error {
@@ -183,7 +214,7 @@ func (e *env) resetPassword(name string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := e.db.ExecContext(e.ctx, "UPDATE users SET pass_hash = ?, updated_at = ? WHERE id = ?", hash, time.Now().Unix(), id); err != nil {
+	if _, err := e.db.ExecContext(e.ctx, "UPDATE users SET pass_hash = ?, mfa_fails = 0, mfa_locked_until = 0, mfa_locks = 0, updated_at = ? WHERE id = ?", hash, time.Now().Unix(), id); err != nil {
 		return err
 	}
 	if _, err := e.db.ExecContext(e.ctx, "DELETE FROM sessions WHERE user_id = ?", id); err != nil {
@@ -201,7 +232,7 @@ func (e *env) reset2FA(name string) error {
 	}
 	if _, err := e.db.ExecContext(e.ctx,
 		`UPDATE users SET totp_enabled = 0, totp_secret = '', totp_pending = '', totp_last_counter = 0,
-		 recovery = '[]', updated_at = ? WHERE id = ?`, time.Now().Unix(), id); err != nil {
+		 recovery = '[]', mfa_fails = 0, mfa_locked_until = 0, mfa_locks = 0, updated_at = ? WHERE id = ?`, time.Now().Unix(), id); err != nil {
 		return err
 	}
 	if _, err := e.db.ExecContext(e.ctx, "DELETE FROM sessions WHERE user_id = ?", id); err != nil {

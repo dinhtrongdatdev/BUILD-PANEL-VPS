@@ -3,6 +3,8 @@ package web
 import (
 	"net"
 	"sync"
+
+	"vpanel/internal/validate"
 )
 
 // Connection limits for the panel port. The web tier runs with a memory cap,
@@ -30,18 +32,18 @@ func newLimitListener(l net.Listener, maxTotal, maxPerIP int) *limitListener {
 	return &limitListener{Listener: l, maxTotal: maxTotal, maxPerIP: maxPerIP, perIP: map[string]int{}}
 }
 
-func addrHost(a net.Addr) string {
+// addrKey groups connections the same way the rate limiters group requests:
+// by IPv4 address or IPv6 /64, so one customer with a whole IPv6 block still
+// counts as one source.
+func addrKey(a net.Addr) string {
 	if t, ok := a.(*net.TCPAddr); ok {
-		if v4 := t.IP.To4(); v4 != nil {
-			return v4.String()
-		}
-		return t.IP.String()
+		return validate.AddrKey(t.AddrPort().Addr())
 	}
 	host, _, err := net.SplitHostPort(a.String())
 	if err != nil {
 		return a.String()
 	}
-	return host
+	return validate.KeyOf(host)
 }
 
 func (l *limitListener) Accept() (net.Conn, error) {
@@ -50,7 +52,7 @@ func (l *limitListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		ip := addrHost(c.RemoteAddr())
+		ip := addrKey(c.RemoteAddr())
 		l.mu.Lock()
 		if l.total >= l.maxTotal || l.perIP[ip] >= l.maxPerIP {
 			l.mu.Unlock()

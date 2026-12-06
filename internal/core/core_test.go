@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -484,5 +485,161 @@ func TestBanIsSoftWhileAdminIsSignedInFromThatAddress(t *testing.T) {
 	}
 	if err := h.db.QueryRow("SELECT soft FROM bans WHERE ip = '203.0.113.44'").Scan(&soft); err != nil || soft != 0 {
 		t.Fatalf("stranger ban: soft=%d err=%v", soft, err)
+	}
+}
+
+// loginFrom runs the password step from ip and returns the pending session.
+func (h *harness) loginFrom(ip string) rpc.Meta {
+	h.t.Helper()
+	m := rpc.Meta{ClientIP: ip}
+	lr, err := call[rpc.LoginReq, rpc.LoginResp](h, rpc.MAuthLogin, m, &rpc.LoginReq{Username: "admin", Password: h.pass})
+	if err != nil {
+		h.t.Fatalf("login from %s: %v", ip, err)
+	}
+	m.Ticket = lr.Ticket
+	return m
+}
+
+func TestSecondFactorLocksTheAccountNotJustTheAddress(t *testing.T) {
+	h := newHarness(t)
+	_, secret, _ := h.signIn()
+
+	// Someone who knows the password guesses codes from many addresses,
+	// staying under every per-address and per-session limit.
+	var lastErr error
+	for i := 0; i < mfaMaxFails; i++ {
+		m := h.loginFrom(fmt.Sprintf("203.0.113.%d", 10+i))
+		_, lastErr = call[rpc.CodeReq, rpc.StageResp](h, rpc.MAuthTOTP, m, &rpc.CodeReq{Code: "000000"})
+		if i < mfaMaxFails-1 {
+			wantCode(t, lastErr, 400, "invalid_code")
+		}
+	}
+	wantCode(t, lastErr, 429, "account_locked")
+
+	// While locked, even the right code is refused, from any address.
+	m := h.loginFrom(adminIP)
+	_, err := call[rpc.CodeReq, rpc.StageResp](h, rpc.MAuthTOTP, m, &rpc.CodeReq{Code: h.code(secret)})
+	wantCode(t, err, 429, "account_locked")
+
+	// The lock ends on its own, and a success clears the counters.
+	h.now = h.now.Add(mfaLockFor(1) + time.Second)
+	m = h.loginFrom(adminIP)
+	if _, err := call[rpc.CodeReq, rpc.StageResp](h, rpc.MAuthTOTP, m, &rpc.CodeReq{Code: h.code(secret)}); err != nil {
+		t.Fatalf("right code after the lock expired: %v", err)
+	}
+	var fails, locks int
+	h.db.QueryRow("SELECT mfa_fails, mfa_locks FROM users").Scan(&fails, &locks)
+	if fails != 0 || locks != 0 {
+		t.Fatalf("counters after success: fails=%d locks=%d", fails, locks)
+	}
+	if mfaLockFor(1) != 15*time.Minute || mfaLockFor(2) != 30*time.Minute || mfaLockFor(50) != mfaLockMax {
+		t.Fatalf("lock durations: %v %v %v", mfaLockFor(1), mfaLockFor(2), mfaLockFor(50))
+	}
+}
+
+func TestIPv6IsLimitedPerBlockNotPerAddress(t *testing.T) {
+	h := newHarness(t)
+	// Five wrong passwords, each from a different address of one /64.
+	var err error
+	for i := 0; i < maxLoginFails; i++ {
+		m := rpc.Meta{ClientIP: fmt.Sprintf("2001:db8:1:2::%x", 0x10+i)}
+		_, err = call[rpc.LoginReq, rpc.LoginResp](h, rpc.MAuthLogin, m, &rpc.LoginReq{Username: "admin", Password: "guess"})
+	}
+	wantCode(t, err, 429, "banned")
+	// A sixth address in that block is locked out too...
+	_, err = call[rpc.LoginReq, rpc.LoginResp](h, rpc.MAuthLogin, rpc.Meta{ClientIP: "2001:db8:1:2:ffff::1"}, &rpc.LoginReq{Username: "admin", Password: h.pass})
+	wantCode(t, err, 429, "banned")
+	// ...a neighbouring block is not.
+	if _, err := call[rpc.LoginReq, rpc.LoginResp](h, rpc.MAuthLogin, rpc.Meta{ClientIP: "2001:db8:1:3::1"}, &rpc.LoginReq{Username: "admin", Password: h.pass}); err != nil {
+		t.Fatalf("another /64 was affected: %v", err)
+	}
+	var key, addr string
+	if err := h.db.QueryRow("SELECT ip, addr FROM bans").Scan(&key, &addr); err != nil || key != "2001:db8:1:2::/64" || addr != "2001:db8:1:2::14" {
+		t.Fatalf("ban row: key=%q addr=%q err=%v", key, addr, err)
+	}
+
+	// A session follows its block (addresses rotate within a /64) but not beyond it.
+	m, _, _ := h.signIn()
+	h.db.Exec("UPDATE sessions SET ip = '2001:db8:9:9::10'")
+	m.ClientIP = "2001:db8:9:9:abcd::77"
+	if _, err := call[rpc.Empty, rpc.MeResp](h, rpc.MAuthMe, m, &rpc.Empty{}); err != nil {
+		t.Fatalf("same /64 should keep the session: %v", err)
+	}
+	m.ClientIP = "2001:db8:9:8::10"
+	_, err = call[rpc.Empty, rpc.MeResp](h, rpc.MAuthMe, m, &rpc.Empty{})
+	wantCode(t, err, 401, "unauthorized")
+
+	// The rescue CLI (and the panel) lift the ban by the key that is displayed.
+	if err := Unban(context.Background(), h.db, h.core.fw, "2001:db8:1:2::/64"); err != nil {
+		t.Fatal(err)
+	}
+	if h.core.isBanned(context.Background(), "2001:db8:1:2::99") {
+		t.Fatal("ban on the /64 was not lifted")
+	}
+	if err := Unban(context.Background(), h.db, h.core.fw, "10.0.0.0/8"); err == nil {
+		t.Fatal("a wide prefix was accepted as a ban key")
+	}
+}
+
+func TestBansAreEventsRateCappedAndNeverInTheAuditChain(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	// A compromised web tier fabricates probe reports for many addresses at once.
+	for i := 0; i < 60; i++ {
+		ip := fmt.Sprintf("198.18.%d.%d", i/200, 1+i%200)
+		if _, err := call[rpc.GuardReport, rpc.Empty](h, rpc.MGuardReport, rpc.Meta{}, &rpc.GuardReport{IP: ip, Kind: "entrance_probe", Count: 10000}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var bans, events, audited int
+	h.db.QueryRow("SELECT COUNT(*) FROM bans").Scan(&bans)
+	h.db.QueryRow("SELECT COUNT(*) FROM security_events WHERE kind = 'ban'").Scan(&events)
+	h.db.QueryRow("SELECT COUNT(*) FROM audit").Scan(&audited)
+	if bans != 30 || events != 30 {
+		t.Fatalf("burst should be capped at 30 bans: bans=%d events=%d", bans, events)
+	}
+	if audited != 0 {
+		t.Fatalf("automatic bans wrote %d audit rows; the audit chain must only grow with administrator actions", audited)
+	}
+	// The cap refills with time.
+	h.now = h.now.Add(10 * time.Second)
+	call[rpc.GuardReport, rpc.Empty](h, rpc.MGuardReport, rpc.Meta{}, &rpc.GuardReport{IP: "198.19.0.1", Kind: "entrance_probe", Count: 100})
+	if !h.core.isBanned(ctx, "198.19.0.1") {
+		t.Fatal("ban cap did not refill")
+	}
+	// Loopback, in any spelling, is never banned.
+	for _, ip := range []string{"127.0.0.1", "127.9.9.9", "::1"} {
+		call[rpc.GuardReport, rpc.Empty](h, rpc.MGuardReport, rpc.Meta{}, &rpc.GuardReport{IP: ip, Kind: "entrance_probe", Count: 100})
+		if h.core.isBanned(ctx, ip) {
+			t.Fatalf("%s was banned", ip)
+		}
+	}
+}
+
+func TestPasswordHashFollowsTheCurrentCost(t *testing.T) {
+	h := newHarness(t)
+	// Pretend the hash was made when the VPS was a different size.
+	old := auth.Params{MemoryKiB: 9 * 1024, Time: 1, Threads: 1}
+	oh, err := auth.Hash(h.pass, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.db.Exec("UPDATE users SET pass_hash = ?", oh)
+	h.core.refreshDecoy(context.Background())
+	if h.core.decoyParams() != old {
+		t.Fatalf("decoy should cost the same as the stored hash: %+v", h.core.decoyParams())
+	}
+	h.loginFrom(adminIP)
+	var stored string
+	h.db.QueryRow("SELECT pass_hash FROM users").Scan(&stored)
+	p, err := auth.ParamsOf(stored)
+	if err != nil || p != h.core.argonParams() {
+		t.Fatalf("hash was not brought up to the current cost: %+v (%v), want %+v", p, err, h.core.argonParams())
+	}
+	if h.core.decoyParams() != h.core.argonParams() {
+		t.Fatal("decoy cost did not follow the rehash")
+	}
+	if ok, _ := auth.Verify(h.pass, stored); !ok {
+		t.Fatal("rehashed password no longer verifies")
 	}
 }

@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
+	"time"
 
 	"vpanel/internal/auth"
 	"vpanel/internal/rpc"
@@ -45,7 +48,7 @@ func (c *Core) Authenticate(ctx context.Context, m rpc.Meta) (*rpc.Session, erro
 	// A session only works from the address it was created on, so a stolen
 	// cookie is useless elsewhere. The row is kept: someone replaying the
 	// cookie must not be able to sign the real user out.
-	if ip != m.ClientIP {
+	if validate.KeyOf(ip) != validate.KeyOf(m.ClientIP) {
 		return nil, rpc.ErrUnauthorized
 	}
 	if now-lastSeen >= 30 {
@@ -115,7 +118,7 @@ func (c *Core) login(ctx context.Context, call *rpc.Call, req *rpc.LoginReq) (*r
 	case err == nil:
 		ok, verr = auth.Verify(req.Password, hash)
 	case errors.Is(err, sql.ErrNoRows):
-		verr = auth.VerifyDummy(req.Password, c.argonParams()) // same cost as a real check
+		verr = auth.VerifyDummy(req.Password, c.decoyParams()) // same cost as a real check
 	default:
 		return nil, err
 	}
@@ -126,6 +129,17 @@ func (c *Core) login(ctx context.Context, call *rpc.Call, req *rpc.LoginReq) (*r
 	}
 	if !ok {
 		return nil, c.failedAttempt(ctx, call.Meta, username, "sai mật khẩu", errInvalidCreds)
+	}
+	// The password is right and we hold it in clear for this one moment: if
+	// the VPS was resized since the hash was made, bring the hash up to the
+	// current cost. Stored hash and decoy then always cost the same, so
+	// response time cannot tell a real username from an unknown one.
+	if p, perr := auth.ParamsOf(hash); perr == nil && p != c.argonParams() {
+		if nh, herr := auth.Hash(req.Password, c.argonParams()); herr == nil {
+			if _, uerr := c.db.ExecContext(ctx, "UPDATE users SET pass_hash = ? WHERE id = ?", nh, id); uerr == nil {
+				c.refreshDecoy(ctx)
+			}
+		}
 	}
 	stage := rpc.StageEnroll
 	if totpEnabled == 1 {
@@ -138,46 +152,105 @@ func (c *Core) login(ctx context.Context, call *rpc.Call, req *rpc.LoginReq) (*r
 	return &rpc.LoginResp{Ticket: ticket, Stage: stage}, nil
 }
 
+// Second-factor lockout for the account as a whole.
+//
+// Per-session and per-address limits alone are not enough here: someone who
+// has the password and many addresses (a botnet, an IPv6 block) could keep
+// opening fresh sessions and guessing codes. So wrong codes are also counted
+// against the account, whatever address they come from, and the second
+// factor is locked for a growing time once there are too many. Only someone
+// who already knows the password can reach this step, so a stranger cannot
+// use the lock to shut the administrator out.
+const (
+	mfaWindow   = time.Hour
+	mfaMaxFails = 10
+	mfaLockBase = 15 * time.Minute
+	mfaLockMax  = 24 * time.Hour
+)
+
+func mfaLockFor(locks int) time.Duration {
+	d := mfaLockBase
+	for i := 1; i < locks && d < mfaLockMax; i++ {
+		d *= 2
+	}
+	return min(d, mfaLockMax)
+}
+
+func errAccountLocked(until, now int64) *rpc.Error {
+	mins := (until - now + 59) / 60
+	return rpc.NewError(http.StatusTooManyRequests, "account_locked", fmt.Sprintf(
+		"Bước xác thực 2FA của tài khoản tạm khóa %d phút do nhập sai quá nhiều lần. "+
+			"Nếu không phải bạn nhập thì mật khẩu đã lộ: hãy chạy `vpanel reset-password` trên VPS.", mins))
+}
+
 // secondFactor checks code for the user inside one transaction, so the same
-// code cannot be accepted twice by concurrent requests.
+// code cannot be accepted twice by concurrent requests. While the account's
+// second factor is locked it returns the lock error without looking at code.
 func (c *Core) secondFactor(ctx context.Context, userID int64, code string, allowRecovery bool) (bool, error) {
 	ok := false
+	var locked *rpc.Error
 	err := c.db.Tx(ctx, func(tx *sql.Tx) error {
 		var (
-			secret, recJSON string
-			last            int64
+			secret, recJSON                       string
+			last, fails, windowStart, lockedUntil int64
+			locks                                 int
 		)
 		if err := tx.QueryRowContext(ctx,
-			"SELECT totp_secret, totp_last_counter, recovery FROM users WHERE id = ? AND totp_enabled = 1", userID).
-			Scan(&secret, &last, &recJSON); err != nil {
+			`SELECT totp_secret, totp_last_counter, recovery, mfa_fails, mfa_window_start, mfa_locked_until, mfa_locks
+			 FROM users WHERE id = ? AND totp_enabled = 1`, userID).
+			Scan(&secret, &last, &recJSON, &fails, &windowStart, &lockedUntil, &locks); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}
 			return err
 		}
+		now := c.now().Unix()
+		if lockedUntil > now {
+			locked = errAccountLocked(lockedUntil, now)
+			return nil
+		}
 		if step, good := auth.VerifyTOTP(secret, code, c.now(), last); good {
 			ok = true
-			_, err := tx.ExecContext(ctx, "UPDATE users SET totp_last_counter = ? WHERE id = ?", step, userID)
+			_, err := tx.ExecContext(ctx,
+				"UPDATE users SET totp_last_counter = ?, mfa_fails = 0, mfa_locks = 0 WHERE id = ?", step, userID)
 			return err
 		}
-		if !allowRecovery {
-			return nil
+		if allowRecovery {
+			var hashes []string
+			if json.Unmarshal([]byte(recJSON), &hashes) == nil {
+				if i := auth.MatchRecovery(code, hashes); i >= 0 {
+					hashes = append(hashes[:i], hashes[i+1:]...) // each recovery code works once
+					b, _ := json.Marshal(hashes)
+					ok = true
+					_, err := tx.ExecContext(ctx,
+						"UPDATE users SET recovery = ?, mfa_fails = 0, mfa_locks = 0 WHERE id = ?", string(b), userID)
+					return err
+				}
+			}
 		}
-		var hashes []string
-		if err := json.Unmarshal([]byte(recJSON), &hashes); err != nil {
-			return nil
+		// Wrong: count it against the account.
+		if now-windowStart > int64(mfaWindow.Seconds()) {
+			fails, windowStart = 0, now
 		}
-		i := auth.MatchRecovery(code, hashes)
-		if i < 0 {
-			return nil
+		fails++
+		if fails >= mfaMaxFails {
+			locks++
+			lockedUntil = now + int64(mfaLockFor(locks).Seconds())
+			fails = 0
+			locked = errAccountLocked(lockedUntil, now)
 		}
-		hashes = append(hashes[:i], hashes[i+1:]...) // each recovery code works once
-		b, _ := json.Marshal(hashes)
-		ok = true
-		_, err := tx.ExecContext(ctx, "UPDATE users SET recovery = ? WHERE id = ?", string(b), userID)
+		_, err := tx.ExecContext(ctx,
+			"UPDATE users SET mfa_fails = ?, mfa_window_start = ?, mfa_locked_until = ?, mfa_locks = ? WHERE id = ?",
+			fails, windowStart, lockedUntil, locks, userID)
 		return err
 	})
-	return ok, err
+	if err != nil {
+		return false, err
+	}
+	if locked != nil {
+		return false, locked
+	}
+	return ok, nil
 }
 
 // sessionFail counts a wrong code or password against the session (which is

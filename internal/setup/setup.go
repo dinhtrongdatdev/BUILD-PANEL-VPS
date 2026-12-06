@@ -424,13 +424,6 @@ func (r *runner) firewall(db *store.DB, panelPort int) (pending bool, err error)
 		r.warn("chưa cài nftables nên chưa bật tường lửa")
 		return false, nil
 	}
-	if res, err := r.run.Run(r.ctx, "ufw", "status"); err == nil && strings.Contains(res.Stdout, "Status: active") {
-		if _, err := r.run.Run(r.ctx, "ufw", "disable"); err != nil {
-			r.warn("không tắt được ufw: %v", firstLine(err))
-		} else {
-			r.step("đã tắt ufw (VPanel quản lý tường lửa bằng nftables)")
-		}
-	}
 	if _, err := os.Stat("/etc/iptables/rules.v4"); err == nil {
 		r.warn("máy có sẵn rule iptables (/etc/iptables/rules.v4). Nếu port 80/443 vẫn bị chặn, hãy gỡ các rule đó")
 	}
@@ -473,14 +466,27 @@ func (r *runner) firewall(db *store.DB, panelPort int) (pending bool, err error)
 	if err != nil {
 		return false, err
 	}
+	// Only now that our own policy is loaded is it safe to switch ufw off;
+	// had the load failed, the machine would still have its old protection.
+	// Both filter independently, so ufw (default deny) would otherwise keep
+	// blocking the panel port.
+	if res, err := r.run.Run(r.ctx, "ufw", "status"); err == nil && strings.Contains(res.Stdout, "Status: active") {
+		if _, err := r.run.Run(r.ctx, "ufw", "disable"); err != nil {
+			r.warn("không tắt được ufw (nó có thể đang chặn port panel): %v", firstLine(err))
+		} else {
+			r.step("đã tắt ufw (VPanel quản lý tường lửa bằng nftables)")
+		}
+	}
 	if _, err := r.run.Run(r.ctx, "systemctl", "enable", "vpanel-firewall.service"); err != nil {
 		r.warn("không bật được vpanel-firewall.service: %v", firstLine(err))
 	}
 	// The rules are already in the kernel; starting the unit (it reloads the
 	// same file) just makes systemd's view match, so it shows as active now
 	// rather than only after the next reboot.
-	if _, err := r.run.Run(r.ctx, "systemctl", "start", "vpanel-firewall.service"); err != nil {
-		r.warn("không khởi động được vpanel-firewall.service: %v", firstLine(err))
+	if confirm == 0 {
+		if _, err := r.run.Run(r.ctx, "systemctl", "start", "vpanel-firewall.service"); err != nil {
+			r.warn("không khởi động được vpanel-firewall.service: %v", firstLine(err))
+		}
 	}
 	r.step("tường lửa: chặn mọi kết nối vào, chỉ mở web %v, SSH %v, panel %d", cfg.WebPorts, cfg.SSHPorts, cfg.PanelPort)
 	return confirm > 0, nil

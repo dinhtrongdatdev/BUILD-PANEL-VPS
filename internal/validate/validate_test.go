@@ -56,8 +56,8 @@ func TestAbsPath(t *testing.T) {
 }
 
 func TestIPAndPrefix(t *testing.T) {
-	if _, err := IP("fe80::1%eth0"); err == nil {
-		t.Error("zone accepted")
+	if a, err := IP("fe80::1%eth0"); err != nil || a.String() != "fe80::1" {
+		t.Errorf("zone should be dropped: %v %v", a, err)
 	}
 	if a, err := IP("::ffff:1.2.3.4"); err != nil || a.String() != "1.2.3.4" {
 		t.Errorf("unmap: %v %v", a, err)
@@ -84,5 +84,40 @@ func TestEntranceAndPorts(t *testing.T) {
 	}
 	if UnprivilegedPort(80) == nil || UnprivilegedPort(8080) != nil {
 		t.Error("unprivileged port")
+	}
+}
+
+func TestAddrKey(t *testing.T) {
+	cases := map[string]string{
+		"203.0.113.9":          "203.0.113.9",
+		"::ffff:203.0.113.9":   "203.0.113.9",
+		"127.0.0.1":            LoopbackKey,
+		"127.44.0.9":           LoopbackKey,
+		"::1":                  LoopbackKey,
+		"2001:db8:1:2:aaaa::1": "2001:db8:1:2::/64",
+		"2001:db8:1:2:ffff::9": "2001:db8:1:2::/64",
+		"2001:db8:1:3::1":      "2001:db8:1:3::/64",
+		"fe80::1%eth0":         "fe80::/64",
+		"not-an-address":       "not-an-address",
+	}
+	for in, want := range cases {
+		if got := KeyOf(in); got != want {
+			t.Errorf("KeyOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"203.0.113.9":          "203.0.113.9",
+		"2001:db8:1:2::/64":    "2001:db8:1:2::/64",
+		"2001:db8:1:2:abcd::5": "2001:db8:1:2::/64",
+		LoopbackKey:            LoopbackKey,
+	} {
+		if got, err := ParseKey(in); err != nil || got != want {
+			t.Errorf("ParseKey(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "10.0.0.0/8", "2001:db8::/32", "1.2.3.4; drop", "x/64"} {
+		if got, err := ParseKey(bad); err == nil {
+			t.Errorf("ParseKey(%q) accepted as %q", bad, got)
+		}
 	}
 }

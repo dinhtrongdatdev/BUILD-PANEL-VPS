@@ -143,46 +143,56 @@ func parsePHC(s string) (Params, []byte, []byte, error) {
 	return Params{MemoryKiB: m, Time: t, Threads: th}, salt, key, nil
 }
 
+// ParamsOf returns the cost parameters a stored hash was made with.
+func ParamsOf(encoded string) (Params, error) {
+	p, _, _, err := parsePHC(encoded)
+	return p, err
+}
+
 var (
 	dummyMu   sync.Mutex
 	dummyHash string
+	dummyFor  Params
 )
 
-// VerifyDummy burns the same time as a real verification. Call it when the
-// account does not exist so response time does not reveal valid usernames.
-// Like Verify it returns ErrBusy when the queue is full.
-func VerifyDummy(password string, p Params) error {
+// dummy returns a throwaway hash made with exactly the cost parameters p,
+// building (and caching) it when p changes.
+func dummy(p Params) (string, error) {
 	dummyMu.Lock()
-	h := dummyHash
-	dummyMu.Unlock()
-	if h == "" {
-		// Not cached yet (WarmDummy was not called or was refused): build it
-		// now. A failure is returned rather than remembered, so the next
-		// call tries again instead of silently skipping the work.
-		nh, err := Hash("vpanel-dummy-password", p)
-		if err != nil {
-			return err
-		}
-		dummyMu.Lock()
-		if dummyHash == "" {
-			dummyHash = nh
-		}
-		h = dummyHash
+	if dummyHash != "" && dummyFor == p {
+		h := dummyHash
 		dummyMu.Unlock()
+		return h, nil
 	}
-	_, err := Verify(password, h)
+	dummyMu.Unlock()
+	// A failure is returned, not remembered, so the next call tries again
+	// instead of silently skipping the work.
+	h, err := Hash("vpanel-dummy-password", p)
+	if err != nil {
+		return "", err
+	}
+	dummyMu.Lock()
+	dummyHash, dummyFor = h, p
+	dummyMu.Unlock()
+	return h, nil
+}
+
+// VerifyDummy burns the same time as verifying a real hash made with p. Call
+// it when the account does not exist, with the parameters of the real
+// account's hash, so response time does not reveal valid usernames. Like
+// Verify it returns ErrBusy when the queue is full.
+func VerifyDummy(password string, p Params) error {
+	h, err := dummy(p)
+	if err != nil {
+		return err
+	}
+	_, err = Verify(password, h)
 	return err
 }
 
 // WarmDummy prepares the hash VerifyDummy checks against, so that the first
 // login attempt for an unknown user costs the same as every later one.
-func WarmDummy(p Params) {
-	dummyMu.Lock()
-	defer dummyMu.Unlock()
-	if dummyHash == "" {
-		dummyHash, _ = Hash("vpanel-dummy-password", p)
-	}
-}
+func WarmDummy(p Params) { _, _ = dummy(p) }
 
 // Password length limits. The upper bound keeps hashing cost predictable.
 const (

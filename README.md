@@ -30,21 +30,34 @@ Cần Go ≥ 1.25 và Node.
 pwsh scripts\build.ps1 -Version 0.1.0
 ```
 
-Kết quả: `dist\vpanel-0.1.0-linux.tar.gz` (binary amd64 + arm64, `install.sh`, `SHA256SUMS`).
+Kết quả: `dist\vpanel-0.1.0-linux.tar.gz` (binary amd64 + arm64, `install.sh`, `SHA256SUMS`). Trên Linux/macOS: build giao diện (`cd web && npm ci && npm run build`) rồi `bash scripts/build.sh 0.1.0`.
+
+Phát hành: đẩy một tag `vX.Y.Z` lên GitHub. CI tự build, chạy test, cài thử trên Ubuntu và chỉ tạo Release khi mọi bước đều qua.
 
 ## Cài lên VPS
 
+Một lệnh, chạy trên VPS Ubuntu 24.04 / 26.04 (tải bản phát hành mới nhất từ GitHub và kiểm tra SHA-256):
+
 ```bash
-scp dist/vpanel-0.1.0-linux.tar.gz root@<IP-VPS>:/root/
-ssh root@<IP-VPS>
-mkdir vpanel && tar -xzf vpanel-0.1.0-linux.tar.gz -C vpanel && bash vpanel/install.sh
+curl -fsSL https://raw.githubusercontent.com/dinhtrongdatdev/BUILD-PANEL-VPS/main/deploy/install.sh | sudo bash
+```
+
+Kèm tùy chọn, hoặc ghim một phiên bản:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dinhtrongdatdev/BUILD-PANEL-VPS/main/deploy/install.sh | sudo bash -s -- --port 23456
+curl -fsSL https://raw.githubusercontent.com/dinhtrongdatdev/BUILD-PANEL-VPS/main/deploy/install.sh | sudo VPANEL_VERSION=v0.1.1 bash
 ```
 
 Installer in ra địa chỉ panel, tài khoản và mật khẩu (**chỉ hiện một lần**), rồi tự chạy `vpanel doctor` để kiểm tra bản cài. Lần đăng nhập đầu sẽ bắt thiết lập 2FA.
 
-Tùy chọn: `--port N`, `--entrance S`, `--user S`, `--no-firewall`, `--no-tune`.
+Tùy chọn: `--port N`, `--entrance S` (`-` = đọc từ stdin), `--user S`, `--no-firewall`, `--no-tune`.
 
-Tường lửa sau khi cài chỉ mở: 80, 443, port SSH đang dùng, port panel.
+Tường lửa sau khi cài chỉ mở: 80, 443, port SSH đang dùng, port panel. Giữ sẵn một phiên SSH khác khi cài; nếu lỡ tự khóa, chạy `vpanel firewall disable`.
+
+Các bản phát hành nằm ở trang [Releases](https://github.com/dinhtrongdatdev/BUILD-PANEL-VPS/releases). Mỗi bản chỉ được phát hành sau khi CI build, chạy test đơn vị và **cài thật trên Ubuntu 24.04 và 26.04** (kèm tấn công thử và reboot) đều qua.
+
+Cài từ gói đã tải sẵn (không cần mạng tới GitHub): giải nén `vpanel-<phiên bản>-linux.tar.gz` rồi chạy `sudo bash install.sh`.
 
 ## Lệnh cứu hộ (chạy bằng root trên VPS)
 
@@ -69,4 +82,4 @@ go test ./...
 
 Trên máy không phải Linux, số liệu hệ thống là dữ liệu giả lập để làm giao diện.
 
-Test cài đặt thật trong container Ubuntu (cần Docker): `bash test/integration/run.sh`.
+Test cài đặt thật trong container Ubuntu (cần Docker; CI chạy bước này ở mỗi lần push): `bash test/integration/run.sh`.

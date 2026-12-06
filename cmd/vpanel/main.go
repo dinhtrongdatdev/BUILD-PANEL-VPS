@@ -34,7 +34,7 @@ Cứu hộ (chạy bằng root trên chính VPS):
   vpanel reset-password       sinh mật khẩu mới cho tài khoản quản trị
   vpanel reset-2fa            xóa 2FA để thiết lập lại
   vpanel set-port <port>      đổi port của panel
-  vpanel set-entrance [path]  đổi đường dẫn bí mật (bỏ trống = ngẫu nhiên)
+  vpanel set-entrance [path]  đổi đường dẫn bí mật (bỏ trống = ngẫu nhiên, "-" = đọc từ stdin)
   vpanel unban <ip>           gỡ chặn một địa chỉ IP
   vpanel firewall status|confirm|rollback|disable
   vpanel firewall apply [--confirm GIÂY]   nạp lại; tự khôi phục nếu không xác nhận
@@ -91,11 +91,18 @@ func main() {
 		fs := flag.NewFlagSet("setup", flag.ExitOnError)
 		var opt setup.Options
 		fs.IntVar(&opt.Port, "port", 0, "port của panel (mặc định: ngẫu nhiên)")
-		fs.StringVar(&opt.Entrance, "entrance", "", "đường dẫn bí mật (mặc định: ngẫu nhiên)")
+		fs.StringVar(&opt.Entrance, "entrance", "", "đường dẫn bí mật (mặc định: ngẫu nhiên; \"-\" = đọc từ stdin)")
 		fs.StringVar(&opt.Username, "user", "", "tên tài khoản quản trị (mặc định: admin)")
 		fs.BoolVar(&opt.NoFirewall, "no-firewall", false, "không đụng tới tường lửa")
 		fs.BoolVar(&opt.NoTune, "no-tune", false, "không chỉnh sysctl/swap/journald")
 		_ = fs.Parse(os.Args[2:])
+		if opt.Entrance == "-" {
+			// From standard input, so it never shows in the process list.
+			if _, serr := fmt.Fscanln(os.Stdin, &opt.Entrance); serr != nil {
+				fmt.Fprintln(os.Stderr, "Lỗi: không đọc được đường dẫn bí mật từ đầu vào chuẩn")
+				os.Exit(1)
+			}
+		}
 		err = setup.Run(ctx, opt, os.Stdout)
 	case "dev":
 		err = runDev(ctx, log)

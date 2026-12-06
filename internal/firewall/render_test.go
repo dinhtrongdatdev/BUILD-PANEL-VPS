@@ -23,6 +23,10 @@ func TestRenderDefault(t *testing.T) {
 		"table inet vpanel_ban {",
 		"flush chain inet vpanel_ban input",
 		"ip saddr @ban4 counter drop",
+		// Bans decided from web-tier data only ever cover the panel port.
+		"set pban4 {",
+		"tcp dport 34567 ip saddr @pban4 counter drop",
+		"tcp dport 34567 ip6 saddr @pban6 counter drop",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)

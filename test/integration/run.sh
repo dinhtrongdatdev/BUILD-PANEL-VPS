@@ -28,7 +28,20 @@ FAILED=0
 
 step()   { printf '\n== %s\n' "$*"; }
 ok()     { printf '   ok    %s\n' "$*"; }
-bad()    { printf '   FAIL  %s\n' "$*"; FAILED=$((FAILED + 1)); }
+FAILS=""
+bad()    { printf '   FAIL  %s\n' "$*"; FAILED=$((FAILED + 1)); FAILS="${FAILS}- $*%0A"; }
+# annot: turn multi-line text into one GitHub annotation line (%0A = newline),
+# keeping the end of it, and never the line that shows the admin password.
+annot()  { grep -av 'khẩu:' | sed -e 's/%/%25/g' | tr -d '\r' | awk '{printf "%s%%0A", $0}' | tail -c 3500; }
+# die "why" [details]: stop the run; on CI, say why in an annotation.
+die() {
+  printf '   FATAL %s\n' "$1"
+  [[ -n "${2:-}" ]] && printf '%s\n' "$2" | sed 's/^/   | /'
+  if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+    echo "::error title=Integration on Ubuntu ${UBUNTU} - $1::$(printf '%s' "${2:-}" | annot)"
+  fi
+  exit 1
+}
 # check  "what" cmd...   passes when cmd succeeds
 check()  { local d="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else bad "$d"; fi; }
 # refute "what" cmd...   passes when cmd fails
@@ -72,21 +85,21 @@ step "Build the linux/amd64 binary"
 mkdir -p "$work" && rm -f "$work"/*
 ( cd "$root" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath -ldflags "-s -w -X vpanel/internal/version.Version=it" -o "$work/vpanel-linux-amd64" ./cmd/vpanel ) \
-  || { echo "build failed"; exit 1; }
+  || die "build failed"
 cp "$root/deploy/install.sh" "$root/test/integration/inside.sh" "$work/"
 ( cd "$work" && sha256sum vpanel-linux-amd64 install.sh > SHA256SUMS )
 ok "binary: $(du -h "$work/vpanel-linux-amd64" | cut -f1)"
 
 # ---------------------------------------------------------------------------
 step "Boot a blank Ubuntu ${UBUNTU} with systemd"
-docker build -q --build-arg "UBUNTU=${UBUNTU}" -t "$TAG" "$root/test/integration" >/dev/null || { echo "image build failed"; exit 1; }
+out="$(docker build -q --build-arg "UBUNTU=${UBUNTU}" -t "$TAG" "$root/test/integration" 2>&1)" || die "image build failed" "$out"
 docker rm -f "$VPS" "$OBS" "$ATT" >/dev/null 2>&1
 docker network create "$NET" >/dev/null 2>&1
 docker run -d --name "$VPS" --hostname vps-test --network "$NET" --privileged --cgroupns=host \
-  -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock --tmpfs /tmp "$TAG" >/dev/null || { echo "cannot start the VPS container"; exit 1; }
+  -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock --tmpfs /tmp "$TAG" >/dev/null || die "cannot start the VPS container"
 docker run -d --name "$OBS" --network "$NET" "$TAG" sleep infinity >/dev/null
 docker run -d --name "$ATT" --network "$NET" "$TAG" sleep infinity >/dev/null
-wait_boot || { echo "systemd did not come up"; docker logs "$VPS" | tail -20; exit 1; }
+wait_boot || die "systemd did not come up" "$(docker logs "$VPS" 2>&1 | tail -30)"
 IP="$(ip_of "$VPS")"; AIP="$(ip_of "$ATT")"
 ok "VPS $IP, attacker $AIP, $(vsh '. /etc/os-release; echo $PRETTY_NAME'), systemd $(vsh "systemctl --version | head -1 | cut -d' ' -f2")"
 
@@ -96,9 +109,11 @@ vps mkdir -p /root/vpanel
 docker cp "$work/." "$VPS:/root/vpanel/" >/dev/null
 log="$(vps bash /root/vpanel/install.sh --port "$PORT" --entrance "$ENTRANCE" 2>&1)"; rc=$?
 sed 's/^/   | /' <<<"$log"
-[[ $rc -eq 0 ]] && ok "installer exited 0" || { bad "installer exited $rc"; exit 1; }
+[[ $rc -eq 0 ]] && ok "installer exited 0" || die "installer exited $rc" "$log
+--- journal:
+$(vsh 'journalctl -u vpanel-core -u vpanel-web -u vpanel-firewall --no-pager -n 30 -o cat' 2>&1)"
 PASS="$(grep -oE ':[[:space:]]+[A-Za-z0-9]{20}[[:space:]]*$' <<<"$log" | grep -oE '[A-Za-z0-9]{20}' | head -1)"
-[[ -n "$PASS" ]] && ok "admin password shown once" || { bad "no admin password in the installer output"; exit 1; }
+[[ -n "$PASS" ]] && ok "admin password shown once" || die "no admin password in the installer output" "$log"
 expect "panel URL printed" ":${PORT}/${ENTRANCE}" "$log"
 # Corrupt bundle is refused before anything is installed.
 vsh 'cp -r /root/vpanel /root/bad && echo x >> /root/bad/vpanel-linux-amd64'
@@ -144,7 +159,7 @@ expect "SSH port is open"              "tcp dport 22 accept"          "$rules"
 expect "panel port is open"            "tcp dport ${PORT} accept"     "$rules"
 expect "SSH is rate limited"           "ssh_meter4"                   "$rules"
 expect "ban set exists"                "set ban4"                     "$rules"
-refute "nothing is pending confirmation" vps test -f /etc/vpanel/nftables.nft.prev
+refute "nothing is pending confirmation" vps test -f /etc/vpanel/nftables.nft.pending
 refute "the distro nftables.service is not enabled" vps systemctl is-enabled --quiet nftables
 vsh 'nohup nc -lk 8081 >/dev/null 2>&1 &'
 check  "SSH is reachable from another machine"     obs "nc -z -w 3 $IP 22"
@@ -217,15 +232,15 @@ step "Rescue CLI"
 expect "'vpanel info' shows the address" ":${PORT}/${ENTRANCE}" "$(vps vpanel info)"
 check  "'vpanel doctor' passes on a healthy install" vps vpanel doctor
 vps vpanel firewall apply --confirm 8 >/dev/null
-check  "an unconfirmed firewall change is pending"   vps test -f /etc/vpanel/nftables.nft.prev
+check  "an unconfirmed firewall change is pending"   vps test -f /etc/vpanel/nftables.nft.pending
 check  "its rollback timer is armed"                 vps systemctl is-active --quiet vpanel-fw-rollback.timer
 sleep 13
-refute "the change rolled back by itself"            vps test -f /etc/vpanel/nftables.nft.prev
+refute "the change rolled back by itself"            vps test -f /etc/vpanel/nftables.nft.pending
 expect "the rollback is in the audit log"            'firewall.rollback' "$(api '/api/audit?q=firewall.rollback')"
 expect "the firewall is still loaded after rollback" "policy drop" "$(vps nft list table inet vpanel)"
 vps vpanel firewall apply --confirm 60 >/dev/null
 vps vpanel firewall confirm >/dev/null
-refute "a confirmed change is no longer pending"     vps test -f /etc/vpanel/nftables.nft.prev
+refute "a confirmed change is no longer pending"     vps test -f /etc/vpanel/nftables.nft.pending
 refute "confirming cancels the rollback timer"       vps systemctl is-active --quiet vpanel-fw-rollback.timer
 vps vpanel set-port 38444 >/dev/null
 wait_panel 38444 && ok "set-port: panel moved to 38444" || bad "set-port: panel is not on 38444"
@@ -266,6 +281,18 @@ for u in vpanel-core vpanel-web; do
   total=$((total + kb))
 done
 [[ $total -lt 60000 ]] && ok "both tiers together: $((total / 1024)) MB resident (target < ~40-60 MB)" || bad "panel uses $((total / 1024)) MB"
+
+# ---------------------------------------------------------------------------
+# On GitHub Actions, surface the outcome as annotations: they can be read
+# without opening the log (one line per message, %0A for line breaks).
+if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+  echo "::notice title=vpanel doctor on Ubuntu ${UBUNTU}::$(vps vpanel doctor 2>&1 | annot)"
+  if [[ $FAILED -gt 0 ]]; then
+    echo "::error title=Integration on Ubuntu ${UBUNTU} - ${FAILED} check(s) failed::${FAILS}"
+    echo "::warning title=service logs (Ubuntu ${UBUNTU})::$(vsh 'journalctl -u vpanel-core -u vpanel-web -u vpanel-firewall --no-pager -n 40 -o cat' 2>&1 | annot)"
+    echo "::warning title=installer output (Ubuntu ${UBUNTU})::$(printf '%s' "${log:-}" | annot)"
+  fi
+fi
 
 echo
 if [[ $FAILED -eq 0 ]]; then echo "ALL CHECKS PASSED"; else echo "$FAILED CHECK(S) FAILED"; fi

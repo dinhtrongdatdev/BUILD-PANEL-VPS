@@ -32,10 +32,12 @@ func Load() Paths {
 	}
 }
 
-func (p Paths) DB() string           { return filepath.Join(p.DataDir, "panel.db") }
-func (p Paths) Socket() string       { return filepath.Join(p.RunDir, "core.sock") }
-func (p Paths) Firewall() string     { return filepath.Join(p.ConfDir, "nftables.nft") }
-func (p Paths) FirewallPrev() string { return filepath.Join(p.ConfDir, "nftables.nft.prev") }
+func (p Paths) DB() string       { return filepath.Join(p.DataDir, "panel.db") }
+func (p Paths) Socket() string   { return filepath.Join(p.RunDir, "core.sock") }
+func (p Paths) Firewall() string { return filepath.Join(p.ConfDir, "nftables.nft") }
+
+// FirewallPending is a ruleset that is live but not yet confirmed.
+func (p Paths) FirewallPending() string { return filepath.Join(p.ConfDir, "nftables.nft.pending") }
 
 // DevMode relaxes transport security (plain HTTP on loopback, no peer
 // credential check) so the panel can run on a developer machine. The core

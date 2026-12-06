@@ -232,4 +232,18 @@ CREATE INDEX security_events_ip_ts ON security_events(ip, ts);
 `,
 	// 2: a "soft" ban refuses sign-in from an address without firewalling it.
 	`ALTER TABLE bans ADD COLUMN soft INTEGER NOT NULL DEFAULT 0;`,
+	// 3: limits and bans work on a key (IPv4 address or IPv6 /64) rather than
+	// a single address; bans remember the exact address that was firewalled;
+	// accounts get their own second-factor lockout.
+	`
+ALTER TABLE login_attempts ADD COLUMN ipkey TEXT NOT NULL DEFAULT '';
+CREATE INDEX login_attempts_key_ts ON login_attempts(ipkey, ts);
+ALTER TABLE security_events ADD COLUMN ipkey TEXT NOT NULL DEFAULT '';
+CREATE INDEX security_events_key_ts ON security_events(ipkey, ts);
+ALTER TABLE bans ADD COLUMN addr TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN mfa_fails INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN mfa_window_start INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN mfa_locked_until INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN mfa_locks INTEGER NOT NULL DEFAULT 0;
+`,
 }

@@ -249,6 +249,17 @@ func Render(c Config) (string, error) {
 	w("\t\tsize 65535")
 	w("\t\tflags timeout")
 	w("\t}")
+	// pban*: banned from the panel port only (see ScopePanel).
+	w("\tset pban4 {")
+	w("\t\ttype ipv4_addr")
+	w("\t\tsize 65535")
+	w("\t\tflags timeout")
+	w("\t}")
+	w("\tset pban6 {")
+	w("\t\ttype ipv6_addr")
+	w("\t\tsize 65535")
+	w("\t\tflags timeout")
+	w("\t}")
 	w("\tchain input {")
 	w("\t\ttype filter hook input priority -10; policy accept;")
 	w("\t}")
@@ -257,6 +268,8 @@ func Render(c Config) (string, error) {
 	w("add rule inet %s input iif \"lo\" accept", BanTable)
 	w("add rule inet %s input ip saddr @ban4 counter drop", BanTable)
 	w("add rule inet %s input ip6 saddr @ban6 counter drop", BanTable)
+	w("add rule inet %s input tcp dport %d ip saddr @pban4 counter drop", BanTable, c.PanelPort)
+	w("add rule inet %s input tcp dport %d ip6 saddr @pban6 counter drop", BanTable, c.PanelPort)
 	return b.String(), nil
 }
 

@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net"
 	"strconv"
 	"strings"
@@ -279,34 +281,52 @@ func (c *Core) firewallStatus(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*
 	return out, rows.Err()
 }
 
+// removeBan deletes the ban on key and lifts it at the firewall.
+func removeBan(ctx context.Context, db *store.DB, fw *firewall.Manager, key string) (found bool, err error) {
+	var addr string
+	if err := db.QueryRowContext(ctx, "SELECT addr FROM bans WHERE ip = ?", key).Scan(&addr); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if _, err := db.ExecContext(ctx, "DELETE FROM bans WHERE ip = ?", key); err != nil {
+		return false, err
+	}
+	if a, perr := validate.IP(addr); perr == nil {
+		if err := fw.Unban(ctx, a); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
 func (c *Core) firewallUnban(ctx context.Context, call *rpc.Call, req *rpc.UnbanReq) (*rpc.Empty, error) {
-	addr, err := validate.IP(req.IP)
+	key, err := validate.ParseKey(req.IP)
 	if err != nil {
 		return nil, rpc.Invalid(err.Error())
 	}
-	ip := addr.String()
-	res, err := c.db.ExecContext(ctx, "DELETE FROM bans WHERE ip = ?", ip)
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	found, err := removeBan(ctx, c.db, c.fw, key)
+	if !found && err == nil {
 		return nil, rpc.ErrNotFound
 	}
-	if err := c.fw.Unban(ctx, addr); err != nil {
-		c.log.Warn("firewall unban failed", "ip", ip, "err", err)
+	if err != nil && !found {
+		return nil, err
 	}
-	c.record(ctx, call, "firewall.unban", ip, "", true)
+	if err != nil {
+		c.log.Warn("firewall unban failed", "key", key, "err", err)
+	}
+	c.record(ctx, call, "firewall.unban", key, "", true)
 	return &rpc.Empty{}, nil
 }
 
-// Unban is the rescue-CLI entry: it lifts a ban without a session.
+// Unban is the rescue-CLI entry: it lifts a ban without a session. ip may be
+// an address or a key as shown in the panel (an IPv6 /64).
 func Unban(ctx context.Context, db *store.DB, fw *firewall.Manager, ip string) error {
-	addr, err := validate.IP(ip)
+	key, err := validate.ParseKey(ip)
 	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, "DELETE FROM bans WHERE ip = ?", addr.String()); err != nil {
-		return err
-	}
-	return fw.Unban(ctx, addr)
+	_, err = removeBan(ctx, db, fw, key)
+	return err
 }

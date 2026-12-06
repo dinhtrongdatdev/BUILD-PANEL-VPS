@@ -15,12 +15,14 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"strings"
 	"time"
 
 	"vpanel/internal/config"
 	"vpanel/internal/rpc"
+	"vpanel/internal/validate"
 	"vpanel/internal/webui"
 )
 
@@ -188,18 +190,14 @@ func (s *Server) Background(ctx context.Context) {
 	go s.probes.run(ctx, s.limAll, s.limAuth, s.limProbe)
 }
 
+// clientIP returns the peer address in canonical form: IPv4-mapped
+// addresses as IPv4, no interface zone.
 func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		if v4 := ip.To4(); v4 != nil {
-			return v4.String()
-		}
-		return ip.String()
-	}
-	return host
+	return ap.Addr().Unmap().WithZone("").String()
 }
 
 const csp = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; " +
@@ -239,6 +237,16 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter) {
 	s.setCookie(w, s.cookieSession, "", -1, http.SameSiteStrictMode)
 }
 
+// crossSite reports whether the browser says this request was triggered by
+// a different site (or a different port of this host).
+func crossSite(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "cross-site", "same-site":
+		return true
+	}
+	return false
+}
+
 // notFound is the answer to everything that has not passed the entrance. It
 // is deliberately identical to Go's stock 404.
 func notFound(w http.ResponseWriter) {
@@ -260,6 +268,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	ip := clientIP(r)
+	// Limits and the gate cookie work per key (an IPv4 address, an IPv6 /64,
+	// or all of loopback), so rotating through one's own address block buys
+	// nothing; the exact address is still what gets reported and logged.
+	key := validate.KeyOf(ip)
 	now := s.now()
 
 	// ---- entrance ----
@@ -279,15 +291,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// would be withheld from the redirect that follows, leaving the
 		// administrator staring at a 404. This cookie only reveals that a
 		// panel exists; the session cookie, which grants access, is Strict.
-		s.setCookie(w, s.cookieGate, newGateToken(s.gateKey, ip, now), int(gateTTL.Seconds()), http.SameSiteLaxMode)
+		s.setCookie(w, s.cookieGate, newGateToken(s.gateKey, key, now), int(gateTTL.Seconds()), http.SameSiteLaxMode)
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
 	gc, err := r.Cookie(s.cookieGate)
-	if err != nil || !validGateToken(s.gateKey, ip, gc.Value, now) {
-		if s.limProbe.allow(ip, now) {
+	if err != nil || !validGateToken(s.gateKey, key, gc.Value, now) {
+		// A request a browser made on behalf of another site is not this
+		// client probing. Any web page can make a visitor's browser fire
+		// requests at this port (<img src=...>), and those never carry the
+		// gate cookie; counting them would let that page get its visitor,
+		// possibly the administrator, banned. Real scanners are not browsers
+		// and send no such header; one that fakes it merely goes uncounted,
+		// which costs nothing because the entrance cannot be guessed anyway.
+		if !crossSite(r) && s.limProbe.allow(key, now) {
 			s.probes.add(ip, "entrance_probe", cleanHeader(r.Method+" "+r.URL.Path, 120))
 		}
 		notFound(w)
@@ -295,7 +314,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ---- past the gate ----
-	if !s.limAll.allow(ip, now) {
+	if !s.limAll.allow(key, now) {
 		s.writeError(w, rpc.ErrRateLimited)
 		return
 	}
@@ -340,7 +359,7 @@ func (s *Server) logAPI(r *http.Request, status int, start time.Time) {
 func (s *Server) limited(l *limiter, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip := clientIP(r)
-		if !l.allow(ip, s.now()) {
+		if !l.allow(validate.KeyOf(ip), s.now()) {
 			s.probes.add(ip, "rate_limited", cleanHeader(r.URL.Path, 120))
 			s.writeError(w, rpc.ErrRateLimited)
 			return

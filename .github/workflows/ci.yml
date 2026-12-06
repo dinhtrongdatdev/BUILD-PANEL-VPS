@@ -1,0 +1,110 @@
+name: CI
+
+# Every push is built and tested, including a real installation on Ubuntu.
+# Pushing a tag vX.Y.Z additionally publishes a GitHub Release, but only if
+# all of that passed: the one-line installer never serves an untested build.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build frontend
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Vet
+        run: go vet ./...
+      - name: Unit tests
+        run: go test ./...
+      - name: Build release bundle
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.0.0-${GITHUB_SHA::7}"
+          fi
+          bash scripts/build.sh "${version}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  integration:
+    name: Install on Ubuntu ${{ matrix.ubuntu }}
+    runs-on: ubuntu-24.04
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ['24.04', '26.04']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build frontend
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build
+      # Boots a throwaway Ubuntu with systemd, runs the real installer in it,
+      # then checks it from inside and attacks it from other containers.
+      - name: Real installation, attack and reboot
+        env:
+          UBUNTU: ${{ matrix.ubuntu }}
+        run: bash test/integration/run.sh
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, integration]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundle
+          path: dist
+      - name: Verify checksums
+        working-directory: dist
+        run: sha256sum --check SHA256SUMS
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/vpanel-linux-amd64 dist/vpanel-linux-arm64 dist/install.sh dist/SHA256SUMS dist/vpanel-*-linux.tar.gz \
+            --title "VPanel ${GITHUB_REF_NAME}" \
+            --notes "Cài đặt: \`curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/deploy/install.sh | sudo bash\`
+
+          Bản này đã qua test đơn vị và test cài đặt thật trên Ubuntu 24.04 và 26.04 trong CI." \
+            --verify-tag

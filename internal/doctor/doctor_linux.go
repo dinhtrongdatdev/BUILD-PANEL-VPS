@@ -81,7 +81,7 @@ func (r *report) check(ok bool, what, detail string) {
 // Run performs every check and returns the number of failures.
 func Run(ctx context.Context, db *store.DB, out io.Writer) int {
 	r := &report{out: out}
-	run := execx.New("systemctl", "nft", "timedatectl")
+	run := execx.New("systemctl", "nft", "timedatectl", "ss")
 	paths := config.Load()
 
 	// ---- services ----
@@ -188,6 +188,22 @@ func Run(ctx context.Context, db *store.DB, out io.Writer) int {
 		}
 	}
 
+	// The port is above 1024, so any local account could bind it during a
+	// moment when the web tier is down and impersonate the panel. Make sure
+	// the process listening there is ours.
+	if res, err := run.Run(ctx, "ss", "-ltnpH"); err == nil {
+		owner := listenerPID(res.Stdout, port)
+		webPID := mainPID(ctx, run, "vpanel-web.service")
+		switch {
+		case owner == 0:
+			r.add(warn, "không xác định được tiến trình đang giữ port "+port, "")
+		case owner == webPID:
+			r.add(pass, "port "+port+" do chính tầng web của panel giữ", "")
+		default:
+			r.add(fail, fmt.Sprintf("port %s đang do tiến trình LẠ giữ (pid %d), không phải vpanel-web", port, owner), "")
+		}
+	}
+
 	// ---- host ----
 	r.section("Hệ thống")
 	if v := strings.TrimSpace(readFile("/proc/sys/net/ipv4/tcp_syncookies")); v == "1" {
@@ -258,6 +274,30 @@ func (r *report) perm(path string, wantUID int, wantMode os.FileMode, what strin
 	}
 	r.check(uid == wantUID && mode == wantMode, what,
 		fmt.Sprintf("%s đang là uid %d, quyền %04o (cần uid %d, %04o)", path, uid, mode, wantUID, wantMode))
+}
+
+// listenerPID finds the process listening on the TCP port in `ss -ltnpH`
+// output. It returns 0 when there is none or it cannot be read.
+func listenerPID(ssOut, port string) int {
+	for _, line := range strings.Split(ssOut, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 5 || !strings.HasSuffix(f[3], ":"+port) {
+			continue
+		}
+		i := strings.Index(line, "pid=")
+		if i < 0 {
+			continue
+		}
+		rest := line[i+len("pid="):]
+		end := strings.IndexAny(rest, ",)")
+		if end < 0 {
+			continue
+		}
+		if pid, err := strconv.Atoi(rest[:end]); err == nil {
+			return pid
+		}
+	}
+	return 0
 }
 
 func readFile(p string) string {

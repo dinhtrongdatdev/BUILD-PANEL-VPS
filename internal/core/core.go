@@ -58,6 +58,10 @@ type Core struct {
 	svcAt    time.Time
 
 	stmtSession *sql.Stmt
+	banCap      *rateCap
+	// decoy holds the cost parameters of the stored password hash; the
+	// unknown-user decoy check is made to cost exactly the same.
+	decoy auth.Params
 	// hostname is read once: asking the OS on every request is a syscall
 	// (or a file read) for a value that almost never changes.
 	hostname string
@@ -83,6 +87,8 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 		dev:     dev,
 		now:     time.Now,
 		idle:    defaultIdle,
+		// At most a burst of 30 bans, then one every two seconds.
+		banCap: &rateCap{rate: 0.5, burst: 30},
 	}
 	if err := c.reload(ctx); err != nil {
 		return nil, err
@@ -95,7 +101,8 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 	}
 	c.hostname, _ = os.Hostname()
 	// Pay for the unknown-user decoy hash now rather than on the first login.
-	auth.WarmDummy(c.argonParams())
+	c.refreshDecoy(ctx)
+	auth.WarmDummy(c.decoyParams())
 	return c, nil
 }
 
@@ -127,6 +134,26 @@ func (c *Core) argonParams() auth.Params {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.argon
+}
+
+// refreshDecoy reads the cost parameters of the administrator's stored hash.
+func (c *Core) refreshDecoy(ctx context.Context) {
+	p := c.argonParams()
+	var hash string
+	if err := c.db.QueryRowContext(ctx, "SELECT pass_hash FROM users ORDER BY id LIMIT 1").Scan(&hash); err == nil {
+		if hp, err := auth.ParamsOf(hash); err == nil {
+			p = hp
+		}
+	}
+	c.mu.Lock()
+	c.decoy = p
+	c.mu.Unlock()
+}
+
+func (c *Core) decoyParams() auth.Params {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.decoy
 }
 
 func (c *Core) idleTimeout() time.Duration {
@@ -202,6 +229,11 @@ func Run(ctx context.Context, log *slog.Logger) error {
 
 	go c.sampler.Run(ctx)
 	go c.janitor(ctx)
+	// A firewall change that was never confirmed must not outlive its timer
+	// (for example across a reboot).
+	if err := c.fw.DropStalePending(ctx); err != nil {
+		log.Warn("could not roll back an unconfirmed firewall change", "err", err)
+	}
 	c.restoreBans(ctx)
 
 	uid := uint32(0)
@@ -279,6 +311,10 @@ func (c *Core) prune(ctx context.Context) {
 		{"DELETE FROM security_events WHERE ts < ?", []any{now - 30*86400}},
 		// Expired bans are kept a week so repeat offenders get longer bans.
 		{"DELETE FROM bans WHERE until < ?", []any{now - 7*86400}},
+		// Hard ceilings: these tables grow with attacker activity, so age
+		// alone must not be what bounds them.
+		{"DELETE FROM security_events WHERE id <= (SELECT MAX(id) FROM security_events) - ?", []any{maxEventRows}},
+		{"DELETE FROM login_attempts WHERE id <= (SELECT MAX(id) FROM login_attempts) - ?", []any{maxEventRows}},
 	}
 	for _, s := range stmts {
 		if _, err := c.db.ExecContext(ctx, s.q, s.args...); err != nil && ctx.Err() == nil {

@@ -81,13 +81,70 @@ func UnprivilegedPort(p int) error {
 	return nil
 }
 
-// IP parses a single address and returns its canonical form.
+// IP parses a single address and returns its canonical form: IPv4-mapped
+// addresses become plain IPv4, and an interface zone (fe80::1%eth0) is
+// dropped, so one peer always has one spelling.
 func IP(s string) (netip.Addr, error) {
 	a, err := netip.ParseAddr(s)
-	if err != nil || a.Zone() != "" {
+	if err != nil {
 		return netip.Addr{}, errors.New("địa chỉ IP không hợp lệ")
 	}
-	return a.Unmap(), nil
+	return a.Unmap().WithZone(""), nil
+}
+
+// LoopbackKey is the key shared by every loopback address.
+const LoopbackKey = "loopback"
+
+// AddrKey returns the unit that rate limits, lockouts and bans apply to.
+//
+// For IPv4 that is the address. For IPv6 it is the /64: a single customer
+// routinely holds a whole /64 (and devices rotate within it), so limiting
+// per address would hand an attacker 2^64 fresh identities. All loopback
+// addresses share one key, since 127.0.0.2 is no different a client from
+// 127.0.0.1.
+func AddrKey(a netip.Addr) string {
+	a = a.Unmap().WithZone("")
+	switch {
+	case a.IsLoopback():
+		return LoopbackKey
+	case a.Is4():
+		return a.String()
+	}
+	p, err := a.Prefix(64)
+	if err != nil {
+		return a.String()
+	}
+	return p.String()
+}
+
+// KeyOf is AddrKey for an address in text form. Text that is not an address
+// is returned unchanged, so it still works as a (useless but harmless) key.
+func KeyOf(s string) string {
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return s
+	}
+	return AddrKey(a)
+}
+
+// ParseKey accepts what AddrKey produces (an IPv4 address, an IPv6 /64) or
+// any single address, and returns the canonical key.
+func ParseKey(s string) (string, error) {
+	if s == LoopbackKey {
+		return s, nil
+	}
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		if err != nil || p.Addr().Is4() || p.Bits() != 64 {
+			return "", errors.New("địa chỉ IP không hợp lệ")
+		}
+		return AddrKey(p.Addr()), nil
+	}
+	a, err := IP(s)
+	if err != nil {
+		return "", err
+	}
+	return AddrKey(a), nil
 }
 
 // Prefix parses an address or CIDR block and returns the masked prefix.

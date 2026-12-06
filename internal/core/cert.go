@@ -11,8 +11,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
-	"net"
-	"os"
 	"strings"
 	"time"
 )
@@ -29,28 +27,19 @@ func selfSignedCert() (certPEM, keyPEM string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	host, _ := os.Hostname()
-	if host == "" {
-		host = "vpanel"
-	}
+	// The certificate is the one thing a scanner sees before the entrance,
+	// so it says nothing: no product name, no hostname, no addresses. A
+	// browser warns about a self-signed certificate whatever it contains.
 	now := time.Now()
 	tpl := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: host, Organization: []string{"VPanel self-signed"}},
+		Subject:               pkix.Name{CommonName: "localhost"},
 		NotBefore:             now.Add(-time.Hour),
 		NotAfter:              now.AddDate(5, 0, 0),
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
-		DNSNames:              []string{host, "localhost"},
-		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
-	}
-	if addrs, err := net.InterfaceAddrs(); err == nil {
-		for _, a := range addrs {
-			if n, ok := a.(*net.IPNet); ok && !n.IP.IsLoopback() && !n.IP.IsLinkLocalUnicast() {
-				tpl.IPAddresses = append(tpl.IPAddresses, n.IP)
-			}
-		}
+		DNSNames:              []string{"localhost"},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
 	if err != nil {

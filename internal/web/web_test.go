@@ -556,3 +556,35 @@ func TestConnectionLimit(t *testing.T) {
 		t.Fatalf("bookkeeping: total=%d addresses=%d", total, n)
 	}
 }
+
+func TestRequestsAnotherSiteTriggersAreNotCountedAsProbes(t *testing.T) {
+	s := newStack(t)
+	pending := func() int {
+		s.srv.probes.mu.Lock()
+		defer s.srv.probes.mu.Unlock()
+		n := 0
+		for _, e := range s.srv.probes.counts {
+			n += e.count
+		}
+		return n
+	}
+	// What <img src="https://panel:port/x"> on someone else's page produces:
+	// a browser request without the gate cookie, marked cross-site.
+	for _, site := range []string{"cross-site", "same-site"} {
+		for i := 0; i < 40; i++ {
+			r := s.do("GET", "/x.png", nil, map[string]string{"Sec-Fetch-Site": site, "Sec-Fetch-Dest": "image"})
+			if r.status != 404 {
+				t.Fatalf("status %d", r.status)
+			}
+		}
+	}
+	if n := pending(); n != 0 {
+		t.Fatalf("%d cross-site requests were counted as probes; a web page could get its visitor banned", n)
+	}
+	// A scanner (no fetch metadata) and a mistyped address-bar URL still count.
+	s.do("GET", "/admin", nil, nil)
+	s.do("GET", "/admin", nil, map[string]string{"Sec-Fetch-Site": "none"})
+	if n := pending(); n != 2 {
+		t.Fatalf("direct probes counted = %d, want 2", n)
+	}
+}
