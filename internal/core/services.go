@@ -293,7 +293,11 @@ func removeBan(ctx context.Context, db *store.DB, fw *firewall.Manager, key stri
 	// Keep the row, expired: the offence count survives (a repeat is banned
 	// for longer) and cleared_at tells the counters to start afresh, so the
 	// address is not banned again by the very events that were just forgiven.
-	if _, err := db.ExecContext(ctx, "UPDATE bans SET until = ?, cleared_at = ? WHERE ip = ?", now-1, now, key); err != nil {
+	if _, err := db.ExecContext(ctx,
+		`UPDATE bans SET until = ?, cleared_at = ?,
+		   cleared_login_id = COALESCE((SELECT MAX(id) FROM login_attempts), 0),
+		   cleared_event_id = COALESCE((SELECT MAX(id) FROM security_events), 0)
+		 WHERE ip = ?`, now-1, now, key); err != nil {
 		return false, err
 	}
 	if a, perr := validate.IP(addr); perr == nil {

@@ -662,8 +662,8 @@ func TestLiftedBanStartsCountingAfreshButRemembersTheOffence(t *testing.T) {
 	if found, err := removeBan(ctx, h.db, h.core.fw, guesser.ClientIP, h.now.Unix()); !found || err != nil {
 		t.Fatalf("removeBan: %v %v", found, err)
 	}
-	// One more mistake must not ban again on the strength of the old ones...
-	h.now = h.now.Add(time.Second)
+	// One more mistake, even within the same second, must not ban again on
+	// the strength of the old ones...
 	wantCode(t, fail(), 401, "invalid_credentials")
 	if h.core.isBanned(ctx, guesser.ClientIP) {
 		t.Fatal("re-banned immediately by failures that were already forgiven")

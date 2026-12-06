@@ -210,7 +210,7 @@ func (c *Core) failedAttempt(ctx context.Context, m rpc.Meta, username, reason s
 		`SELECT COUNT(*) FROM login_attempts
 		 WHERE ipkey = ? AND ok = 0 AND ts > ?
 		   AND ts > COALESCE((SELECT MAX(ts) FROM login_attempts WHERE ipkey = ? AND ok = 1), 0)
-		   AND ts > COALESCE((SELECT cleared_at FROM bans WHERE ip = ?), 0)`,
+		   AND id > COALESCE((SELECT cleared_login_id FROM bans WHERE ip = ?), 0)`,
 		key, now-int64(failWindow.Seconds()), key, key).Scan(&fails)
 	if err != nil {
 		c.log.Error("count failures", "err", err)
@@ -247,7 +247,7 @@ func (c *Core) guardReport(ctx context.Context, _ *rpc.Call, req *rpc.GuardRepor
 		var total sql.NullInt64
 		if err := c.db.QueryRowContext(ctx,
 			`SELECT SUM(count) FROM security_events WHERE ipkey = ? AND kind = 'entrance_probe' AND ts > ?
-			   AND ts > COALESCE((SELECT cleared_at FROM bans WHERE ip = ?), 0)`,
+			   AND id > COALESCE((SELECT cleared_event_id FROM bans WHERE ip = ?), 0)`,
 			key, now-int64(probeWindow.Seconds()), key).Scan(&total); err != nil {
 			return nil, err
 		}
