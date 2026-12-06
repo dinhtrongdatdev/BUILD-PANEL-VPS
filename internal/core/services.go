@@ -282,15 +282,18 @@ func (c *Core) firewallStatus(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*
 }
 
 // removeBan deletes the ban on key and lifts it at the firewall.
-func removeBan(ctx context.Context, db *store.DB, fw *firewall.Manager, key string) (found bool, err error) {
+func removeBan(ctx context.Context, db *store.DB, fw *firewall.Manager, key string, now int64) (found bool, err error) {
 	var addr string
-	if err := db.QueryRowContext(ctx, "SELECT addr FROM bans WHERE ip = ?", key).Scan(&addr); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT addr FROM bans WHERE ip = ? AND until > ?", key, now).Scan(&addr); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return false, err
 	}
-	if _, err := db.ExecContext(ctx, "DELETE FROM bans WHERE ip = ?", key); err != nil {
+	// Keep the row, expired: the offence count survives (a repeat is banned
+	// for longer) and cleared_at tells the counters to start afresh, so the
+	// address is not banned again by the very events that were just forgiven.
+	if _, err := db.ExecContext(ctx, "UPDATE bans SET until = ?, cleared_at = ? WHERE ip = ?", now-1, now, key); err != nil {
 		return false, err
 	}
 	if a, perr := validate.IP(addr); perr == nil {
@@ -306,7 +309,7 @@ func (c *Core) firewallUnban(ctx context.Context, call *rpc.Call, req *rpc.Unban
 	if err != nil {
 		return nil, rpc.Invalid(err.Error())
 	}
-	found, err := removeBan(ctx, c.db, c.fw, key)
+	found, err := removeBan(ctx, c.db, c.fw, key, c.now().Unix())
 	if !found && err == nil {
 		return nil, rpc.ErrNotFound
 	}
@@ -327,6 +330,6 @@ func Unban(ctx context.Context, db *store.DB, fw *firewall.Manager, ip string) e
 	if err != nil {
 		return err
 	}
-	_, err = removeBan(ctx, db, fw, key)
+	_, err = removeBan(ctx, db, fw, key, time.Now().Unix())
 	return err
 }

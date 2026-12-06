@@ -20,7 +20,7 @@ func benchStack(b *testing.B) *stack {
 	// One client address hammering the server is exactly what the limiters
 	// exist to stop; lift them so the code underneath can be measured.
 	// (Changed in place: the routes hold on to these limiter objects.)
-	for _, l := range []*limiter{s.srv.limAll, s.srv.limAuth, s.srv.limProbe} {
+	for _, l := range []*limiter{s.srv.limAll, s.srv.limAuth} {
 		l.rate, l.burst = 1e12, 1e12
 	}
 	if tr, ok := s.http.Transport.(*http.Transport); ok {

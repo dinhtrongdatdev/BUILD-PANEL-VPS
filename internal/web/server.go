@@ -37,13 +37,12 @@ type Server struct {
 	cookieSession string
 	cookieGate    string
 
-	limAll   *limiter // every request
-	limAuth  *limiter // sign-in and other secret-guessing endpoints
-	limProbe *limiter // requests that never passed the entrance
-	probes   *probeReporter
-	static   http.Handler
-	api      http.Handler
-	xorigin  *http.CrossOriginProtection
+	limAll  *limiter // every request
+	limAuth *limiter // sign-in and other secret-guessing endpoints
+	probes  *probeReporter
+	static  http.Handler
+	api     http.Handler
+	xorigin *http.CrossOriginProtection
 }
 
 // Run is the entry point of `vpanel web`.
@@ -171,7 +170,6 @@ func New(core *rpc.Client, cfg *rpc.WebConfig, dev bool, log *slog.Logger) (*Ser
 		cookieGate:    "__Host-vp_g",
 		limAll:        newLimiter(40, 160),
 		limAuth:       newLimiter(10.0/60, 10),
-		limProbe:      newLimiter(2, 20),
 		probes:        newProbeReporter(core),
 		static:        static,
 		xorigin:       http.NewCrossOriginProtection(),
@@ -187,7 +185,7 @@ func New(core *rpc.Client, cfg *rpc.WebConfig, dev bool, log *slog.Logger) (*Ser
 // Background starts the periodic work: reporting probes to the core and
 // sweeping idle rate-limit buckets.
 func (s *Server) Background(ctx context.Context) {
-	go s.probes.run(ctx, s.limAll, s.limAuth, s.limProbe)
+	go s.probes.run(ctx, s.limAll, s.limAuth)
 }
 
 // clientIP returns the peer address in canonical form: IPv4-mapped
@@ -306,7 +304,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// possibly the administrator, banned. Real scanners are not browsers
 		// and send no such header; one that fakes it merely goes uncounted,
 		// which costs nothing because the entrance cannot be guessed anyway.
-		if !crossSite(r) && s.limProbe.allow(key, now) {
+		if !crossSite(r) {
 			s.probes.add(ip, "entrance_probe", cleanHeader(r.Method+" "+r.URL.Path, 120))
 		}
 		notFound(w)

@@ -246,4 +246,7 @@ ALTER TABLE users ADD COLUMN mfa_window_start INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN mfa_locked_until INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN mfa_locks INTEGER NOT NULL DEFAULT 0;
 `,
+	// 4: lifting a ban keeps the row (so a repeat offender still escalates)
+	// and records when, so that what happened before does not count again.
+	`ALTER TABLE bans ADD COLUMN cleared_at INTEGER NOT NULL DEFAULT 0;`,
 }

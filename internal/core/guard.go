@@ -209,8 +209,9 @@ func (c *Core) failedAttempt(ctx context.Context, m rpc.Meta, username, reason s
 	err := c.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM login_attempts
 		 WHERE ipkey = ? AND ok = 0 AND ts > ?
-		   AND ts > COALESCE((SELECT MAX(ts) FROM login_attempts WHERE ipkey = ? AND ok = 1), 0)`,
-		key, now-int64(failWindow.Seconds()), key).Scan(&fails)
+		   AND ts > COALESCE((SELECT MAX(ts) FROM login_attempts WHERE ipkey = ? AND ok = 1), 0)
+		   AND ts > COALESCE((SELECT cleared_at FROM bans WHERE ip = ?), 0)`,
+		key, now-int64(failWindow.Seconds()), key, key).Scan(&fails)
 	if err != nil {
 		c.log.Error("count failures", "err", err)
 		return fallback
@@ -245,8 +246,9 @@ func (c *Core) guardReport(ctx context.Context, _ *rpc.Call, req *rpc.GuardRepor
 	if req.Kind == "entrance_probe" && !c.isBanned(ctx, ip) {
 		var total sql.NullInt64
 		if err := c.db.QueryRowContext(ctx,
-			"SELECT SUM(count) FROM security_events WHERE ipkey = ? AND kind = 'entrance_probe' AND ts > ?",
-			key, now-int64(probeWindow.Seconds())).Scan(&total); err != nil {
+			`SELECT SUM(count) FROM security_events WHERE ipkey = ? AND kind = 'entrance_probe' AND ts > ?
+			   AND ts > COALESCE((SELECT cleared_at FROM bans WHERE ip = ?), 0)`,
+			key, now-int64(probeWindow.Seconds()), key).Scan(&total); err != nil {
 			return nil, err
 		}
 		if total.Int64 >= maxProbes {

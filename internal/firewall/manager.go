@@ -150,6 +150,9 @@ func (m *Manager) Apply(ctx context.Context, cfg Config, confirm time.Duration) 
 	if _, err := m.run.Run(ctx, "systemd-run", "--quiet", "--collect",
 		"--unit="+unit,
 		fmt.Sprintf("--on-active=%ds", int(confirm.Seconds())),
+		// Timers are coalesced to the minute by default; a safety net that
+		// may fire a minute late is not what the caller asked for.
+		"--timer-property=AccuracySec=1s",
 		m.SelfPath, "firewall", "rollback"); err != nil {
 		return fmt.Errorf("firewall: không đặt được hẹn giờ rollback: %w", err)
 	}

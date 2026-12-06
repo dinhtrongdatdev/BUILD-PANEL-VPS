@@ -643,3 +643,43 @@ func TestPasswordHashFollowsTheCurrentCost(t *testing.T) {
 		t.Fatal("rehashed password no longer verifies")
 	}
 }
+
+func TestLiftedBanStartsCountingAfreshButRemembersTheOffence(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	guesser := rpc.Meta{ClientIP: "203.0.113.150"}
+	fail := func() error {
+		_, err := call[rpc.LoginReq, rpc.LoginResp](h, rpc.MAuthLogin, guesser, &rpc.LoginReq{Username: "admin", Password: "guess"})
+		return err
+	}
+	for i := 0; i < maxLoginFails; i++ {
+		fail()
+	}
+	if !h.core.isBanned(ctx, guesser.ClientIP) {
+		t.Fatal("not banned after repeated failures")
+	}
+	// The administrator lifts the ban.
+	if found, err := removeBan(ctx, h.db, h.core.fw, guesser.ClientIP, h.now.Unix()); !found || err != nil {
+		t.Fatalf("removeBan: %v %v", found, err)
+	}
+	// One more mistake must not ban again on the strength of the old ones...
+	h.now = h.now.Add(time.Second)
+	wantCode(t, fail(), 401, "invalid_credentials")
+	if h.core.isBanned(ctx, guesser.ClientIP) {
+		t.Fatal("re-banned immediately by failures that were already forgiven")
+	}
+	// ...but a real repeat is, and for longer than the first time.
+	for i := 0; i < maxLoginFails; i++ {
+		fail()
+	}
+	var count int
+	var until int64
+	h.db.QueryRow("SELECT count, until FROM bans WHERE ip = ?", guesser.ClientIP).Scan(&count, &until)
+	if count != 2 || until != h.now.Add(banSteps[1]).Unix() {
+		t.Fatalf("repeat offence: count=%d until=%d (want count 2, until %d)", count, until, h.now.Add(banSteps[1]).Unix())
+	}
+	// Lifting a ban that does not exist reports that, without error.
+	if found, err := removeBan(ctx, h.db, h.core.fw, "198.51.100.200", h.now.Unix()); found || err != nil {
+		t.Fatalf("removeBan on an unknown key: %v %v", found, err)
+	}
+}

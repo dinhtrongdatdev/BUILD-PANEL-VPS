@@ -158,7 +158,7 @@ expect "web ports are open"            "tcp dport { 80, 443 } accept" "$rules"
 expect "SSH port is open"              "tcp dport 22 accept"          "$rules"
 expect "panel port is open"            "tcp dport ${PORT} accept"     "$rules"
 expect "SSH is rate limited"           "ssh_meter4"                   "$rules"
-expect "ban set exists"                "set ban4"                     "$rules"
+expect "panel-port ban set exists"     "set pban4"                    "$rules"
 refute "nothing is pending confirmation" vps test -f /etc/vpanel/nftables.nft.pending
 refute "the distro nftables.service is not enabled" vps systemctl is-enabled --quiet nftables
 vsh 'nohup nc -lk 8081 >/dev/null 2>&1 &'
@@ -196,9 +196,11 @@ step "Attack from another machine"
 # 1. Scanning for the panel without knowing the entrance.
 att "for i in \$(seq 1 45); do curl -sk -m 3 -o /dev/null https://$IP:$PORT/admin\$i; done; true"
 sleep 13   # the web tier reports probes in batches
-expect "the scanner is in the kernel ban set" "$AIP" "$(vps nft list set inet vpanel_ban ban4)"
+expect "the scanner is in the kernel ban set" "$AIP" "$(vps nft list set inet vpanel_ban pban4)"
 refute "the scanner can no longer connect"    att "nc -z -w 3 $IP $PORT"
-refute "the scanner cannot reach SSH either"  att "nc -z -w 3 $IP 22"
+# A ban decided from what the web tier reports covers the panel port only:
+# it must never be able to cut SSH.
+check  "the ban does not touch SSH"           att "nc -z -w 3 $IP 22"
 check  "other machines are unaffected"        obs "nc -z -w 3 $IP $PORT"
 expect "the ban shows up in the panel"        "$AIP" "$(api /api/firewall/status)"
 vps vpanel unban "$AIP" >/dev/null
@@ -212,7 +214,7 @@ att "curl -sk -m 5 -c /tmp/j -o /dev/null https://$IP:$PORT/$ENTRANCE
 expect "wrong passwords are rejected"            'invalid_credentials' "$(cat "$work/bruteforce.log")"
 expect "the fifth failure triggers a ban notice" '"code":"banned"'     "$(cat "$work/bruteforce.log")"
 refute "the guesser is cut off at the firewall"  att "nc -z -w 3 $IP $PORT"
-expect "a repeat offender is banned for longer"  '"count":2'           "$(api /api/firewall/status)"
+expect "the guesser is listed as banned"         "$AIP"                "$(api /api/firewall/status)"
 expect "failed logins are in the login history"  '"ok":false'          "$(api /api/logins)"
 
 # ---------------------------------------------------------------------------
@@ -225,7 +227,7 @@ vps kill -9 "$CPID"; sleep 5
 NC="$(mainpid vpanel-core)"
 [[ -n "$NC" && "$NC" != 0 && "$NC" != "$CPID" ]] && ok "systemd restarted the core after kill -9" || bad "core was not restarted"
 expect "the session survived the core restart" '"stage":"full"' "$(api /api/auth/me)"
-expect "the ban survived the core restart"     "$AIP" "$(vps nft list set inet vpanel_ban ban4)"
+expect "the ban survived the core restart"     "$AIP" "$(vps nft list set inet vpanel_ban pban4)"
 
 # ---------------------------------------------------------------------------
 step "Rescue CLI"
@@ -233,7 +235,7 @@ expect "'vpanel info' shows the address" ":${PORT}/${ENTRANCE}" "$(vps vpanel in
 check  "'vpanel doctor' passes on a healthy install" vps vpanel doctor
 vps vpanel firewall apply --confirm 8 >/dev/null
 check  "an unconfirmed firewall change is pending"   vps test -f /etc/vpanel/nftables.nft.pending
-check  "its rollback timer is armed"                 vps systemctl is-active --quiet vpanel-fw-rollback.timer
+check  "its rollback timer is armed"                 vsh 'systemctl is-active --quiet "$(cat /etc/vpanel/nftables.nft.pending.timer).timer"' 
 sleep 13
 refute "the change rolled back by itself"            vps test -f /etc/vpanel/nftables.nft.pending
 expect "the rollback is in the audit log"            'firewall.rollback' "$(api '/api/audit?q=firewall.rollback')"
@@ -241,7 +243,7 @@ expect "the firewall is still loaded after rollback" "policy drop" "$(vps nft li
 vps vpanel firewall apply --confirm 60 >/dev/null
 vps vpanel firewall confirm >/dev/null
 refute "a confirmed change is no longer pending"     vps test -f /etc/vpanel/nftables.nft.pending
-refute "confirming cancels the rollback timer"       vps systemctl is-active --quiet vpanel-fw-rollback.timer
+refute "confirming cancels the rollback timer"       vsh 'systemctl list-timers --all --no-legend | grep -q vpanel-fw-rollback' 
 vps vpanel set-port 38444 >/dev/null
 wait_panel 38444 && ok "set-port: panel moved to 38444" || bad "set-port: panel is not on 38444"
 check  "set-port: new port is open from outside"     obs "nc -z -w 3 $IP 38444"
@@ -253,7 +255,7 @@ ov="$(vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$NEWPASS" 2>&1)" && o
 refute "the old password no longer works" vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$PASS"
 vps vpanel reset-2fa >/dev/null
 ov="$(vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$NEWPASS" 2>&1)" && ok "after reset-2fa the next sign-in enrols again" || bad "sign-in after reset-2fa failed: $ov"
-vps vpanel set-entrance >/dev/null
+vps vpanel set-entrance >/dev/null; wait_panel
 expect "set-entrance: the old entrance is dead" '404' "$(vsh "curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:${PORT}/${ENTRANCE}")"
 vps vpanel set-entrance "$ENTRANCE" >/dev/null; wait_panel
 
@@ -266,7 +268,7 @@ check  "core active after reboot"     vps systemctl is-active --quiet vpanel-cor
 check  "web active after reboot"      vps systemctl is-active --quiet vpanel-web
 check  "firewall active after reboot" vps systemctl is-active --quiet vpanel-firewall
 expect "ruleset loaded at boot"       "policy drop" "$(vps nft list table inet vpanel 2>&1)"
-expect "ban restored after reboot"    "$AIP" "$(vps nft list set inet vpanel_ban ban4 2>&1)"
+expect "ban restored after reboot"    "$AIP" "$(vps nft list set inet vpanel_ban pban4 2>&1)"
 refute "the attacker is still locked out" att "nc -z -w 3 $IP $PORT"
 check  "everyone else can still connect"  obs "nc -z -w 3 $IP $PORT"
 ov="$(vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$NEWPASS" 2>&1)" && ok "sign-in works after the reboot" || bad "sign-in after reboot failed: $ov"
