@@ -218,7 +218,13 @@ up="$(papi PUT /api/projects/demo/binary @/root/vpanel/testapp-v1)"
 expect "binary uploaded and made current" '"current":true' "$up"
 REL1="$(grep -oE '"id":"[0-9-]+"' <<<"$up" | head -1 | cut -d'"' -f4)"
 sleep 2
-check  "the service is running"                    vps systemctl is-active --quiet "$APP"
+if vps systemctl is-active --quiet "$APP"; then
+  ok "the service is running"
+else
+  # Say why, so one cause does not hide behind dozens of follow-on failures.
+  why="$(vsh "systemctl show $APP -p Result,ExecMainStatus --value | tr '\n' ' '; ls -ld /srv/apps /srv/apps/demo /srv/apps/demo/releases/* 2>&1 | awk '{print \$1,\$3,\$NF}' | tr '\n' ';'; journalctl -u $APP -n 6 --no-pager -o cat 2>&1 | tr '\n' '|'" | cut -c1-900)"
+  bad "the service is running: ${why}"
+fi
 APID="$(mainpid "$APP")"
 expect "it runs as the project user, not root"     "app-demo" "$(vps ps -o user= -p "$APID")"
 home="$(app /)"

@@ -109,7 +109,13 @@ func (m *Manager) Create(ctx context.Context, s rpc.ProjectSettings) error {
 			return err
 		}
 	}
+	// The core runs with a restrictive umask, so every directory an app has
+	// to pass through gets its mode set explicitly; relying on the mode
+	// given to Mkdir would leave them root-only and the app unable to start.
 	if err := os.MkdirAll(m.Root, 0o755); err != nil {
+		return err
+	}
+	if err := os.Chmod(m.Root, 0o755); err != nil {
 		return err
 	}
 	// Only root and the project's own group may enter its directory, so one
@@ -311,6 +317,12 @@ func (m *Manager) Upload(ctx context.Context, name string, r io.Reader) (rpc.Rel
 	}
 	relDir := filepath.Join(releases, id)
 	if err := os.Mkdir(relDir, 0o755); err != nil {
+		return rel, err
+	}
+	// Explicit, for the same umask reason as in Create: the app's user must
+	// be able to enter the release directory to execute the binary.
+	if err := os.Chmod(relDir, 0o755); err != nil {
+		os.RemoveAll(relDir)
 		return rel, err
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
