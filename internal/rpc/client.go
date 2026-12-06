@@ -1,0 +1,115 @@
+package rpc
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"time"
+)
+
+const (
+	hdrTicket   = "X-Vp-Ticket"
+	hdrClientIP = "X-Vp-Client-Ip"
+	hdrUA       = "X-Vp-Ua"
+)
+
+// Client calls the core over its unix socket.
+type Client struct {
+	hc *http.Client
+}
+
+func NewClient(socket string) *Client {
+	return NewClientDial(func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", socket)
+	})
+}
+
+// NewClientDial builds a client over an arbitrary connection factory.
+func NewClientDial(dial func(ctx context.Context) (net.Conn, error)) *Client {
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
+		// Connections to the core are kept open and reused. The pool is sized
+		// for a burst of concurrent requests so they do not each pay for a
+		// new connection; idle ones cost a few kilobytes and are dropped
+		// after a minute.
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 64,
+		IdleConnTimeout:     time.Minute,
+		DisableCompression:  true,
+	}
+	return &Client{hc: &http.Client{Transport: tr}}
+}
+
+// maxReply bounds what the web tier will buffer from the core.
+const maxReply = 32 << 20
+
+// roundTrip sends one call and returns the raw JSON reply. Errors returned by
+// the core come back as *Error; transport failures become ErrUnavailable.
+func (c *Client) roundTrip(ctx context.Context, method string, m Meta, body []byte) ([]byte, error) {
+	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://core/rpc/"+method, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	hr.Header.Set("Content-Type", "application/json")
+	if m.Ticket != "" {
+		hr.Header.Set(hdrTicket, m.Ticket)
+	}
+	hr.Header.Set(hdrClientIP, m.ClientIP)
+	hr.Header.Set(hdrUA, m.UserAgent)
+
+	res, err := c.hc.Do(hr)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, ErrUnavailable
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxReply))
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	if res.StatusCode != http.StatusOK {
+		var eb ErrorBody
+		if json.Unmarshal(data, &eb) != nil || eb.Error == nil {
+			return nil, ErrInternal
+		}
+		eb.Error.Status = res.StatusCode
+		return nil, eb.Error
+	}
+	return data, nil
+}
+
+// Invoke calls method with req and decodes the reply into Resp. Use it when
+// the caller needs to look inside the reply.
+func Invoke[Req, Resp any](ctx context.Context, c *Client, method string, m Meta, req *Req) (*Resp, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	data, err := c.roundTrip(ctx, method, m, body)
+	if err != nil {
+		return nil, err
+	}
+	out := new(Resp)
+	if err := json.Unmarshal(data, out); err != nil {
+		return nil, errors.New("rpc: malformed response from core")
+	}
+	return out, nil
+}
+
+// InvokeRaw calls method with req and returns the core's JSON reply as is.
+// The web tier uses it for replies it only relays to the browser, which
+// saves decoding and re-encoding every response.
+func InvokeRaw[Req any](ctx context.Context, c *Client, method string, m Meta, req *Req) ([]byte, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	return c.roundTrip(ctx, method, m, body)
+}

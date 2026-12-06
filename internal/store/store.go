@@ -1,0 +1,235 @@
+// Package store owns the panel's SQLite database.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	_ "modernc.org/sqlite"
+)
+
+type DB struct{ *sql.DB }
+
+// Open opens (creating if needed) the database at path with owner-only
+// permissions and applies pending migrations.
+func Open(path string) (*DB, error) {
+	// The DSN below is a file: URI, which has no notion of a relative path.
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	f.Close()
+	_ = os.Chmod(path, 0o600)
+
+	p := filepath.ToSlash(path)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p // Windows drive path -> file:///C:/...
+	}
+	u := url.URL{Scheme: "file", Path: p}
+	// _txlock=immediate: a transaction takes the write lock when it begins,
+	// so two writers queue on busy_timeout instead of failing halfway
+	// through with a snapshot conflict.
+	dsn := u.String() + "?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
+
+	sdb, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	// WAL lets readers run alongside the single writer; a few connections
+	// are plenty for a panel and keep memory low.
+	sdb.SetMaxOpenConns(4)
+	// Keep every connection open between requests. Opening one is expensive
+	// (it re-applies the pragmas and loses its prepared statements), and
+	// with fewer idle slots than open ones the pool closes and reopens
+	// connections on every burst.
+	sdb.SetMaxIdleConns(4)
+	db := &DB{sdb}
+	if err := db.migrate(context.Background()); err != nil {
+		sdb.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return db, nil
+}
+
+func (db *DB) migrate(ctx context.Context) error {
+	var v int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	for i := v; i < len(migrations); i++ {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Tx runs fn inside a transaction, rolling back on error.
+func (db *DB) Tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// ---- settings (key/value) ----
+
+func (db *DB) Setting(ctx context.Context, key string) (string, bool, error) {
+	var v string
+	err := db.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?", key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return v, err == nil, err
+}
+
+func (db *DB) SetSetting(ctx context.Context, key, value string) error {
+	_, err := db.ExecContext(ctx,
+		"INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+		key, value)
+	return err
+}
+
+// SettingJSON decodes a JSON setting into dst; found is false when unset.
+func (db *DB) SettingJSON(ctx context.Context, key string, dst any) (found bool, err error) {
+	v, ok, err := db.Setting(ctx, key)
+	if err != nil || !ok {
+		return false, err
+	}
+	return true, json.Unmarshal([]byte(v), dst)
+}
+
+func (db *DB) SetSettingJSON(ctx context.Context, key string, src any) error {
+	b, err := json.Marshal(src)
+	if err != nil {
+		return err
+	}
+	return db.SetSetting(ctx, key, string(b))
+}
+
+// Setting keys.
+const (
+	KeyPanelPort    = "panel.port"
+	KeyEntrance     = "panel.entrance"
+	KeyGateKey      = "panel.gate_key"
+	KeyTLSCert      = "panel.tls_cert"
+	KeyTLSKey       = "panel.tls_key"
+	KeySessionIdle  = "panel.session_idle_sec"
+	KeyHardware     = "tuner.hardware"
+	KeyPlan         = "tuner.plan"
+	KeyProfile      = "tuner.profile"
+	KeyFirewall     = "firewall.config"
+	KeySetupVersion = "setup.version"
+)
+
+var migrations = []string{
+	`
+CREATE TABLE settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE users (
+  id                INTEGER PRIMARY KEY,
+  username          TEXT NOT NULL UNIQUE,
+  pass_hash         TEXT NOT NULL,
+  totp_secret       TEXT NOT NULL DEFAULT '',
+  totp_pending      TEXT NOT NULL DEFAULT '',
+  totp_enabled      INTEGER NOT NULL DEFAULT 0,
+  totp_last_counter INTEGER NOT NULL DEFAULT 0,
+  recovery          TEXT NOT NULL DEFAULT '[]',
+  created_at        INTEGER NOT NULL,
+  updated_at        INTEGER NOT NULL
+);
+
+CREATE TABLE sessions (
+  hash           TEXT PRIMARY KEY,
+  pub_id         TEXT NOT NULL UNIQUE,
+  user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  stage          TEXT NOT NULL,
+  ip             TEXT NOT NULL,
+  ua             TEXT NOT NULL,
+  created_at     INTEGER NOT NULL,
+  last_seen      INTEGER NOT NULL,
+  expires_at     INTEGER NOT NULL,
+  elevated_until INTEGER NOT NULL DEFAULT 0,
+  fails          INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+CREATE TABLE audit (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts        INTEGER NOT NULL,
+  actor     TEXT NOT NULL,
+  ip        TEXT NOT NULL,
+  action    TEXT NOT NULL,
+  target    TEXT NOT NULL,
+  detail    TEXT NOT NULL,
+  ok        INTEGER NOT NULL,
+  prev_hash TEXT NOT NULL,
+  hash      TEXT NOT NULL
+);
+CREATE INDEX audit_ts ON audit(ts);
+
+CREATE TABLE login_attempts (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts       INTEGER NOT NULL,
+  ip       TEXT NOT NULL,
+  username TEXT NOT NULL,
+  ok       INTEGER NOT NULL,
+  reason   TEXT NOT NULL,
+  ua       TEXT NOT NULL
+);
+CREATE INDEX login_attempts_ip_ts ON login_attempts(ip, ts);
+
+CREATE TABLE bans (
+  ip         TEXT PRIMARY KEY,
+  reason     TEXT NOT NULL,
+  until      INTEGER NOT NULL,
+  count      INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE security_events (
+  id     INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts     INTEGER NOT NULL,
+  ip     TEXT NOT NULL,
+  kind   TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  count  INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX security_events_ip_ts ON security_events(ip, ts);
+`,
+	// 2: a "soft" ban refuses sign-in from an address without firewalling it.
+	`ALTER TABLE bans ADD COLUMN soft INTEGER NOT NULL DEFAULT 0;`,
+}

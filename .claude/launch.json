@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "vpanel-dev",
+      "runtimeExecutable": "go",
+      "runtimeArgs": ["run", "./cmd/vpanel", "dev"],
+      "port": 8787
+    }
+  ]
+}

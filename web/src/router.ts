@@ -1,0 +1,83 @@
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { navItems } from './nav'
+import { currentStage, ensureSession, session, stagePath, type SessionStage } from './state/session'
+import { toast } from './state/toast'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    /** session stage a route requires; defaults to "full" (signed in) */
+    stage?: SessionStage
+    title?: string
+    /** login screens: a 401 here is shown inline instead of redirecting */
+    guest?: boolean
+  }
+}
+
+const routes: RouteRecordRaw[] = [
+  {
+    path: '/login',
+    component: () => import('./layouts/AuthLayout.vue'),
+    meta: { guest: true },
+    children: [
+      {
+        path: '',
+        name: 'login',
+        component: () => import('./pages/auth/LoginPage.vue'),
+        meta: { stage: 'none', title: 'Đăng nhập' },
+      },
+      {
+        path: 'totp',
+        name: 'login-totp',
+        component: () => import('./pages/auth/TotpPage.vue'),
+        meta: { stage: 'totp', title: 'Xác thực hai bước' },
+      },
+      {
+        path: 'enroll',
+        name: 'login-enroll',
+        component: () => import('./pages/auth/EnrollPage.vue'),
+        meta: { stage: 'enroll', title: 'Thiết lập xác thực hai bước' },
+      },
+    ],
+  },
+  {
+    path: '/',
+    component: () => import('./layouts/AppLayout.vue'),
+    meta: { stage: 'full' },
+    children: navItems.map(
+      (item): RouteRecordRaw => ({
+        path: item.path,
+        name: item.name,
+        component: item.component,
+        meta: { title: item.label },
+      }),
+    ),
+  },
+  { path: '/:pathMatch(.*)*', redirect: '/' },
+]
+
+export const router = createRouter({
+  history: createWebHistory('/'),
+  routes,
+  scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 },
+})
+
+// /api/auth/me is asked once (ensureSession caches); after that every
+// navigation is checked against the stage the session is in, so a half-done
+// login can only see its own screen and a signed-in user never sees /login.
+router.beforeEach(async (to) => {
+  await ensureSession()
+  const stage = currentStage()
+  const required = to.meta.stage ?? 'full'
+  if (required === stage) return true
+  if (required === 'full' && stage === 'none') session.returnTo = to.fullPath
+  return { path: stagePath(stage), replace: true }
+})
+
+router.afterEach((to) => {
+  document.title = to.meta.title ? `${to.meta.title} · VPanel` : 'VPanel'
+})
+
+router.onError(() => {
+  // Typically a lazy chunk that no longer exists after the panel was upgraded.
+  toast.error('Không tải được trang. Hãy tải lại trình duyệt (F5).')
+})

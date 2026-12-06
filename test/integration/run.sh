@@ -1,0 +1,272 @@
+#!/usr/bin/env bash
+# End-to-end test of a real installation.
+#
+# Builds the Linux binary, boots a throwaway Ubuntu "VPS" with systemd, runs
+# the real installer in it, then checks it from the inside (privileges,
+# firewall, login) and from two other machines on the same network (an
+# observer and an attacker), and finally reboots it.
+#
+#   bash test/integration/run.sh                 # Ubuntu 24.04
+#   UBUNTU=26.04 bash test/integration/run.sh
+#   KEEP=1 bash test/integration/run.sh          # leave the containers running
+#
+# Needs Docker. Run from Git Bash on Windows or any Linux shell.
+set -uo pipefail
+export MSYS_NO_PATHCONV=1
+
+UBUNTU="${UBUNTU:-24.04}"
+TAG="vpanel-it:${UBUNTU}"
+VPS="vpanel-it-vps"
+OBS="vpanel-it-observer"
+ATT="vpanel-it-attacker"
+NET="vpanel-it-net"
+PORT=38443
+ENTRANCE="itEntrance2026"
+root="$(cd "$(dirname "$0")/../.." && (pwd -W 2>/dev/null || pwd))"
+work="$root/dist/it"
+FAILED=0
+
+step()   { printf '\n== %s\n' "$*"; }
+ok()     { printf '   ok    %s\n' "$*"; }
+bad()    { printf '   FAIL  %s\n' "$*"; FAILED=$((FAILED + 1)); }
+# check  "what" cmd...   passes when cmd succeeds
+check()  { local d="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else bad "$d"; fi; }
+# refute "what" cmd...   passes when cmd fails
+refute() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$d"; else ok "$d"; fi; }
+# expect "what" "needle" "haystack"
+expect() { if grep -qF -- "$2" <<<"$3"; then ok "$1"; else bad "$1 (wanted: $2)"; fi; }
+absent() { if grep -qF -- "$2" <<<"$3"; then bad "$1 (found: $2)"; else ok "$1"; fi; }
+
+vps() { docker exec "$VPS" "$@"; }
+vsh() { docker exec "$VPS" bash -c "$1"; }
+obs() { docker exec "$OBS" bash -c "$1"; }
+att() { docker exec "$ATT" bash -c "$1"; }
+api() { vsh "curl -sk -m 15 -b /root/panel.jar 'https://127.0.0.1:${PORT}$1'"; }
+ip_of() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
+mainpid() { vps systemctl show -p MainPID --value "$1" | tr -d '\r'; }
+wait_boot() {
+  local s
+  for _ in $(seq 1 90); do
+    s="$(vps systemctl is-system-running 2>/dev/null | tr -d '\r')"
+    [[ "$s" == running || "$s" == degraded ]] && return 0
+    sleep 1
+  done
+  return 1
+}
+wait_panel() {
+  for _ in $(seq 1 40); do
+    [[ "$(vsh "curl -sk -m 3 -o /dev/null -w '%{http_code}' https://127.0.0.1:${1:-$PORT}/" 2>/dev/null)" == 404 ]] && return 0
+    sleep 1
+  done
+  return 1
+}
+cleanup() {
+  [[ "${KEEP:-0}" == 1 ]] && { echo; echo "Containers kept: $VPS $OBS $ATT (network $NET)"; return; }
+  docker rm -f "$VPS" "$OBS" "$ATT" >/dev/null 2>&1
+  docker network rm "$NET" >/dev/null 2>&1
+}
+trap cleanup EXIT
+
+# ---------------------------------------------------------------------------
+step "Build the linux/amd64 binary"
+mkdir -p "$work" && rm -f "$work"/*
+( cd "$root" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags "-s -w -X vpanel/internal/version.Version=it" -o "$work/vpanel-linux-amd64" ./cmd/vpanel ) \
+  || { echo "build failed"; exit 1; }
+cp "$root/deploy/install.sh" "$root/test/integration/inside.sh" "$work/"
+( cd "$work" && sha256sum vpanel-linux-amd64 install.sh > SHA256SUMS )
+ok "binary: $(du -h "$work/vpanel-linux-amd64" | cut -f1)"
+
+# ---------------------------------------------------------------------------
+step "Boot a blank Ubuntu ${UBUNTU} with systemd"
+docker build -q --build-arg "UBUNTU=${UBUNTU}" -t "$TAG" "$root/test/integration" >/dev/null || { echo "image build failed"; exit 1; }
+docker rm -f "$VPS" "$OBS" "$ATT" >/dev/null 2>&1
+docker network create "$NET" >/dev/null 2>&1
+docker run -d --name "$VPS" --hostname vps-test --network "$NET" --privileged --cgroupns=host \
+  -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock --tmpfs /tmp "$TAG" >/dev/null || { echo "cannot start the VPS container"; exit 1; }
+docker run -d --name "$OBS" --network "$NET" "$TAG" sleep infinity >/dev/null
+docker run -d --name "$ATT" --network "$NET" "$TAG" sleep infinity >/dev/null
+wait_boot || { echo "systemd did not come up"; docker logs "$VPS" | tail -20; exit 1; }
+IP="$(ip_of "$VPS")"; AIP="$(ip_of "$ATT")"
+ok "VPS $IP, attacker $AIP, $(vsh '. /etc/os-release; echo $PRETTY_NAME'), systemd $(vsh "systemctl --version | head -1 | cut -d' ' -f2")"
+
+# ---------------------------------------------------------------------------
+step "Run the installer"
+vps mkdir -p /root/vpanel
+docker cp "$work/." "$VPS:/root/vpanel/" >/dev/null
+log="$(vps bash /root/vpanel/install.sh --port "$PORT" --entrance "$ENTRANCE" 2>&1)"; rc=$?
+sed 's/^/   | /' <<<"$log"
+[[ $rc -eq 0 ]] && ok "installer exited 0" || { bad "installer exited $rc"; exit 1; }
+PASS="$(grep -oE ':[[:space:]]+[A-Za-z0-9]{20}[[:space:]]*$' <<<"$log" | grep -oE '[A-Za-z0-9]{20}' | head -1)"
+[[ -n "$PASS" ]] && ok "admin password shown once" || { bad "no admin password in the installer output"; exit 1; }
+expect "panel URL printed" ":${PORT}/${ENTRANCE}" "$log"
+# Corrupt bundle is refused before anything is installed.
+vsh 'cp -r /root/vpanel /root/bad && echo x >> /root/bad/vpanel-linux-amd64'
+refute "a corrupted binary is refused" vps bash /root/bad/install.sh
+# Running the installer again must be harmless and must not reset the password.
+again="$(vps bash /root/vpanel/install.sh --port "$PORT" --entrance "$ENTRANCE" 2>&1)"
+absent "re-running the installer keeps the existing password" "$PASS" "$again"
+wait_panel || bad "panel did not come up after install"
+
+# ---------------------------------------------------------------------------
+step "Services and privilege separation"
+check "vpanel-core is active"            vps systemctl is-active --quiet vpanel-core
+check "vpanel-web is active"             vps systemctl is-active --quiet vpanel-web
+check "vpanel-firewall is active"        vps systemctl is-active --quiet vpanel-firewall
+check "all three are enabled at boot"    vps systemctl is-enabled --quiet vpanel-core vpanel-web vpanel-firewall
+WPID="$(mainpid vpanel-web)"; CPID="$(mainpid vpanel-core)"
+expect "web tier runs as vpanel-web"     "vpanel-web" "$(vps ps -o user= -p "$WPID")"
+expect "core runs as root"               "root"       "$(vps ps -o user= -p "$CPID")"
+st="$(vps cat "/proc/$WPID/status")"
+expect "web tier has no effective capabilities" "CapEff:	0000000000000000" "$st"
+expect "web tier has an empty bounding set"     "CapBnd:	0000000000000000" "$st"
+expect "web tier cannot gain privileges"        "NoNewPrivs:	1" "$st"
+expect "web tier runs under a seccomp filter"   "Seccomp:	2" "$st"
+expect "socket is owned by the web user, 0600"  "vpanel-web 600" "$(vps stat -c '%U %a' /run/vpanel/core.sock)"
+expect "database is root-only"                  "root 600"       "$(vps stat -c '%U %a' /var/lib/vpanel/panel.db)"
+expect "config directory is root-only"          "root 700"       "$(vps stat -c '%U %a' /etc/vpanel)"
+refute "web user cannot read the database"      vps sudo -u vpanel-web cat /var/lib/vpanel/panel.db
+refute "web user cannot read the firewall file" vps sudo -u vpanel-web cat /etc/vpanel/nftables.nft
+refute "other users cannot reach the core socket" vps sudo -u nobody curl -s --fail --unix-socket /run/vpanel/core.sock -X POST http://core/rpc/Web.Config
+# Even the legitimate web uid gets nothing privileged without a session.
+expect "core refuses the web uid without a session (read)" '"code":"unauthorized"' \
+  "$(vps sudo -u vpanel-web curl -s --unix-socket /run/vpanel/core.sock -X POST http://core/rpc/System.Overview)"
+expect "core refuses the web uid without a session (write)" '"code":"unauthorized"' \
+  "$(vps sudo -u vpanel-web curl -s --unix-socket /run/vpanel/core.sock -X POST -d '{"ip":"1.2.3.4"}' http://core/rpc/Firewall.Unban)"
+check "core listens on no TCP port" vsh "! ss -ltnpH | grep -q 'pid=${CPID},'"
+
+# ---------------------------------------------------------------------------
+step "Firewall"
+rules="$(vps nft list ruleset)"
+expect "default policy is drop"        "policy drop"                  "$rules"
+expect "web ports are open"            "tcp dport { 80, 443 } accept" "$rules"
+expect "SSH port is open"              "tcp dport 22 accept"          "$rules"
+expect "panel port is open"            "tcp dport ${PORT} accept"     "$rules"
+expect "SSH is rate limited"           "ssh_meter4"                   "$rules"
+expect "ban set exists"                "set ban4"                     "$rules"
+refute "nothing is pending confirmation" vps test -f /etc/vpanel/nftables.nft.prev
+refute "the distro nftables.service is not enabled" vps systemctl is-enabled --quiet nftables
+vsh 'nohup nc -lk 8081 >/dev/null 2>&1 &'
+check  "SSH is reachable from another machine"     obs "nc -z -w 3 $IP 22"
+check  "panel is reachable from another machine"   obs "nc -z -w 3 $IP $PORT"
+refute "an unlisted port (8081) is filtered"       obs "nc -z -w 3 $IP 8081"
+check  "that port does have a listener locally"    vsh "nc -z -w 2 127.0.0.1 8081"
+expect "port 80 passes the firewall (refused: nothing listens yet)" "refused" "$(obs "timeout 4 bash -c '</dev/tcp/$IP/80' 2>&1")"
+
+# ---------------------------------------------------------------------------
+step "Sign in over HTTPS with 2FA"
+ov="$(vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$PASS" 2>&1)"; rc=$?
+[[ $rc -eq 0 ]] && ok "password + TOTP enrolment + dashboard" || bad "login flow failed: $ov"
+expect "dashboard reports the real hostname"   '"hostname":"vps-test"' "$ov"
+expect "dashboard reports running services"    '"state":"active"'      "$ov"
+absent "dashboard shows no synthetic data"     'Synthetic'             "$ov"
+refute "TLS 1.1 is refused"  vps curl -sk -m 5 --tls-max 1.1 -o /dev/null "https://127.0.0.1:${PORT}/"
+check  "TLS 1.3 is accepted" vps curl -sk -m 5 --tlsv1.3 -o /dev/null "https://127.0.0.1:${PORT}/"
+expect "audit chain verifies"            '"ok":true'         "$(api /api/audit/verify)"
+expect "audit recorded the 2FA enrolment" 'auth.2fa_enable'  "$(api /api/audit)"
+expect "tuning plan is served"           '"buffer_pool_mb"'  "$(api /api/system/tuning)"
+expect "firewall status says active"     '"active":true'     "$(api /api/firewall/status)"
+expect "history is being sampled"        '"step_sec":5'      "$(api /api/system/history)"
+expect "a state change without the CSRF header is refused" 'bad_origin' \
+  "$(vsh "curl -sk -b /root/panel.jar -H 'Content-Type: application/json' -d '{}' https://127.0.0.1:${PORT}/api/auth/logout")"
+expect "sensitive action needs 2FA again" 'elevation_required' \
+  "$(vsh "curl -sk -b /root/panel.jar -H 'Content-Type: application/json' -H 'X-Requested-With: vpanel' -d '{\"ip\":\"1.2.3.4\"}' https://127.0.0.1:${PORT}/api/firewall/unban")"
+# A session cookie stolen and replayed from another address is useless.
+vsh 'cat /root/panel.jar' | docker exec -i "$OBS" bash -c 'cat > /tmp/stolen.jar'
+expect "a stolen cookie replayed from another machine gets nothing" '404' \
+  "$(obs "curl -sk -m 5 -b /tmp/stolen.jar -o /dev/null -w '%{http_code}' https://$IP:$PORT/api/system/overview")"
+
+# ---------------------------------------------------------------------------
+step "Attack from another machine"
+# 1. Scanning for the panel without knowing the entrance.
+att "for i in \$(seq 1 45); do curl -sk -m 3 -o /dev/null https://$IP:$PORT/admin\$i; done; true"
+sleep 13   # the web tier reports probes in batches
+expect "the scanner is in the kernel ban set" "$AIP" "$(vps nft list set inet vpanel_ban ban4)"
+refute "the scanner can no longer connect"    att "nc -z -w 3 $IP $PORT"
+refute "the scanner cannot reach SSH either"  att "nc -z -w 3 $IP 22"
+check  "other machines are unaffected"        obs "nc -z -w 3 $IP $PORT"
+expect "the ban shows up in the panel"        "$AIP" "$(api /api/firewall/status)"
+vps vpanel unban "$AIP" >/dev/null
+check  "after 'vpanel unban' it can connect again" att "nc -z -w 3 $IP $PORT"
+# 2. Password guessing by someone who does know the entrance.
+att "curl -sk -m 5 -c /tmp/j -o /dev/null https://$IP:$PORT/$ENTRANCE
+     for i in 1 2 3 4 5 6; do
+       curl -sk -m 4 -b /tmp/j -H 'Content-Type: application/json' -H 'X-Requested-With: vpanel' \
+         -d '{\"username\":\"admin\",\"password\":\"guess-number-'\$i'\"}' https://$IP:$PORT/api/auth/login; echo
+     done" > "$work/bruteforce.log" 2>&1
+expect "wrong passwords are rejected"            'invalid_credentials' "$(cat "$work/bruteforce.log")"
+expect "the fifth failure triggers a ban notice" '"code":"banned"'     "$(cat "$work/bruteforce.log")"
+refute "the guesser is cut off at the firewall"  att "nc -z -w 3 $IP $PORT"
+expect "a repeat offender is banned for longer"  '"count":2'           "$(api /api/firewall/status)"
+expect "failed logins are in the login history"  '"ok":false'          "$(api /api/logins)"
+
+# ---------------------------------------------------------------------------
+step "Crash recovery"
+vps kill -9 "$WPID"; sleep 5
+NW="$(mainpid vpanel-web)"
+[[ -n "$NW" && "$NW" != 0 && "$NW" != "$WPID" ]] && ok "systemd restarted the web tier after kill -9" || bad "web tier was not restarted"
+wait_panel && ok "panel answers again" || bad "panel does not answer after the web tier restart"
+vps kill -9 "$CPID"; sleep 5
+NC="$(mainpid vpanel-core)"
+[[ -n "$NC" && "$NC" != 0 && "$NC" != "$CPID" ]] && ok "systemd restarted the core after kill -9" || bad "core was not restarted"
+expect "the session survived the core restart" '"stage":"full"' "$(api /api/auth/me)"
+expect "the ban survived the core restart"     "$AIP" "$(vps nft list set inet vpanel_ban ban4)"
+
+# ---------------------------------------------------------------------------
+step "Rescue CLI"
+expect "'vpanel info' shows the address" ":${PORT}/${ENTRANCE}" "$(vps vpanel info)"
+check  "'vpanel doctor' passes on a healthy install" vps vpanel doctor
+vps vpanel firewall apply --confirm 8 >/dev/null
+check  "an unconfirmed firewall change is pending"   vps test -f /etc/vpanel/nftables.nft.prev
+check  "its rollback timer is armed"                 vps systemctl is-active --quiet vpanel-fw-rollback.timer
+sleep 13
+refute "the change rolled back by itself"            vps test -f /etc/vpanel/nftables.nft.prev
+expect "the rollback is in the audit log"            'firewall.rollback' "$(api '/api/audit?q=firewall.rollback')"
+expect "the firewall is still loaded after rollback" "policy drop" "$(vps nft list table inet vpanel)"
+vps vpanel firewall apply --confirm 60 >/dev/null
+vps vpanel firewall confirm >/dev/null
+refute "a confirmed change is no longer pending"     vps test -f /etc/vpanel/nftables.nft.prev
+refute "confirming cancels the rollback timer"       vps systemctl is-active --quiet vpanel-fw-rollback.timer
+vps vpanel set-port 38444 >/dev/null
+wait_panel 38444 && ok "set-port: panel moved to 38444" || bad "set-port: panel is not on 38444"
+check  "set-port: new port is open from outside"     obs "nc -z -w 3 $IP 38444"
+refute "set-port: old port is closed"                obs "nc -z -w 3 $IP $PORT"
+vps vpanel set-port "$PORT" >/dev/null; wait_panel || bad "panel did not return to $PORT"
+NEWPASS="$(vps vpanel reset-password | grep -oE '[A-Za-z0-9]{20}[[:space:]]*$' | grep -oE '[A-Za-z0-9]{20}' | head -1)"
+expect "reset-password ends existing sessions" 'unauthorized' "$(api /api/auth/me)"
+ov="$(vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$NEWPASS" 2>&1)" && ok "sign-in with the new password and existing 2FA" || bad "sign-in after reset-password failed: $ov"
+refute "the old password no longer works" vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$PASS"
+vps vpanel reset-2fa >/dev/null
+ov="$(vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$NEWPASS" 2>&1)" && ok "after reset-2fa the next sign-in enrols again" || bad "sign-in after reset-2fa failed: $ov"
+vps vpanel set-entrance >/dev/null
+expect "set-entrance: the old entrance is dead" '404' "$(vsh "curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:${PORT}/${ENTRANCE}")"
+vps vpanel set-entrance "$ENTRANCE" >/dev/null; wait_panel
+
+# ---------------------------------------------------------------------------
+step "Reboot"
+docker restart "$VPS" >/dev/null
+wait_boot || bad "systemd did not come back after the reboot"
+wait_panel && ok "panel is back after the reboot" || bad "panel is not back after the reboot"
+check  "core active after reboot"     vps systemctl is-active --quiet vpanel-core
+check  "web active after reboot"      vps systemctl is-active --quiet vpanel-web
+check  "firewall active after reboot" vps systemctl is-active --quiet vpanel-firewall
+expect "ruleset loaded at boot"       "policy drop" "$(vps nft list table inet vpanel 2>&1)"
+expect "ban restored after reboot"    "$AIP" "$(vps nft list set inet vpanel_ban ban4 2>&1)"
+refute "the attacker is still locked out" att "nc -z -w 3 $IP $PORT"
+check  "everyone else can still connect"  obs "nc -z -w 3 $IP $PORT"
+ov="$(vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$NEWPASS" 2>&1)" && ok "sign-in works after the reboot" || bad "sign-in after reboot failed: $ov"
+expect "audit chain is still intact" '"ok":true' "$(api /api/audit/verify)"
+
+# ---------------------------------------------------------------------------
+step "Footprint"
+total=0
+for u in vpanel-core vpanel-web; do
+  kb="$(vsh "awk '/VmRSS/{print \$2}' /proc/\$(systemctl show -p MainPID --value $u)/status" | tr -d '\r')"
+  printf '   %-12s %6s kB resident\n' "$u" "$kb"
+  total=$((total + kb))
+done
+[[ $total -lt 60000 ]] && ok "both tiers together: $((total / 1024)) MB resident (target < ~40-60 MB)" || bad "panel uses $((total / 1024)) MB"
+
+echo
+if [[ $FAILED -eq 0 ]]; then echo "ALL CHECKS PASSED"; else echo "$FAILED CHECK(S) FAILED"; fi
+exit $(( FAILED > 0 ))

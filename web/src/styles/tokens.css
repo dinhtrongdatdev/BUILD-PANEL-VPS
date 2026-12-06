@@ -1,0 +1,132 @@
+/* Design tokens. Everything else styles against these custom properties;
+   the dark theme only swaps values (data-theme on <html>, set in state/theme.ts). */
+
+:root {
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', Consolas, 'Liberation Mono', Menlo, monospace;
+
+  /* rem so the UI follows the browser's font-size setting; 0.875rem = 14px base */
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.875rem;
+  --fs-lg: 1rem;
+  --fs-xl: 1.25rem;
+  --fs-2xl: 1.5rem;
+
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 8px;
+
+  --sidebar-w: 216px;
+  --topbar-h: 52px;
+
+  /* ---- light theme ---- */
+  color-scheme: light;
+
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-2: #f4f5f7;
+  --surface-3: #e9ebef;
+  --border: #e1e4e8;
+  --border-strong: #c6ccd4;
+
+  --text: #1b1f24;
+  --text-2: #4d555e;
+  --text-3: #656d76;
+
+  --accent: #1f5fd1;
+  --accent-solid: #1f5fd1;
+  --accent-solid-hover: #1a50b3;
+  --on-accent: #ffffff;
+  --accent-soft: #e8f0fd;
+  --accent-border: #bcd2f7;
+  --focus: #1f5fd1;
+
+  --ok: #1a7f37;
+  --ok-solid: #1f9d45;
+  --ok-soft: #e7f5eb;
+  --ok-border: #b5dfc1;
+  --warn: #8a5a00;
+  --warn-soft: #fdf4dc;
+  --warn-border: #ecd28c;
+  --danger: #c5221f;
+  --danger-solid: #c5221f;
+  --danger-solid-hover: #a91c1a;
+  --danger-soft: #fdecea;
+  --danger-border: #f2bbb7;
+
+  /* meters: accent -> warning -> danger */
+  --meter-ok: #257de0;
+  --meter-warn: #cf8500;
+  --meter-danger: #d1342f;
+
+  /* chart series (categorical, CVD-checked pair) and chrome */
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-grid: #e7e9ed;
+
+  --shadow-pop: 0 8px 24px rgba(16, 24, 40, 0.14), 0 1px 2px rgba(16, 24, 40, 0.08);
+  --scrim: rgba(17, 20, 24, 0.5);
+  /* --scrim composited over the page: paints the scrollbar gutter while a modal is open */
+  --scrim-flat: #86888b;
+  --skeleton: #e6e8ec;
+  --skeleton-shine: #f2f3f5;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #0e1013;
+  --surface: #171a1e;
+  --surface-2: #1d2126;
+  --surface-3: #272c33;
+  --border: #2a2f36;
+  --border-strong: #3d444d;
+
+  --text: #e6e8eb;
+  --text-2: #aab2bc;
+  --text-3: #8b939e;
+
+  --accent: #6ea8fe;
+  --accent-solid: #2f6fde;
+  --accent-solid-hover: #3b7be8;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(110, 168, 254, 0.14);
+  --accent-border: rgba(110, 168, 254, 0.4);
+  --focus: #6ea8fe;
+
+  --ok: #4cc26a;
+  --ok-solid: #3fb45c;
+  --ok-soft: rgba(76, 194, 106, 0.13);
+  --ok-border: rgba(76, 194, 106, 0.38);
+  --warn: #e3b341;
+  --warn-soft: rgba(227, 179, 65, 0.13);
+  --warn-border: rgba(227, 179, 65, 0.38);
+  --danger: #ff7b72;
+  --danger-solid: #c93c37;
+  --danger-solid-hover: #d64a45;
+  --danger-soft: rgba(255, 123, 114, 0.13);
+  --danger-border: rgba(255, 123, 114, 0.4);
+
+  --meter-ok: #338ced;
+  --meter-warn: #e3a52a;
+  --meter-danger: #f0605a;
+
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-grid: #2a2f36;
+
+  --shadow-pop: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --scrim: rgba(0, 0, 0, 0.62);
+  --scrim-flat: #070809;
+  --skeleton: #23282e;
+  --skeleton-shine: #2c3239;
+}
+
+/* Before the script has set data-theme: at least paint the right page colour. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg: #0e1013;
+  }
+}

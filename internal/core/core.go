@@ -1,0 +1,302 @@
+// Package core is the privileged half of the panel. It runs as root, does
+// not listen on the network, and only acts on typed RPC calls arriving over
+// its unix socket. Every privileged method requires a session ticket that
+// this package itself issued after checking the password and 2FA code, so a
+// bug in the internet-facing web tier cannot reach root on its own.
+package core
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/user"
+	"strconv"
+	"sync"
+	"time"
+
+	"vpanel/internal/audit"
+	"vpanel/internal/auth"
+	"vpanel/internal/config"
+	"vpanel/internal/execx"
+	"vpanel/internal/firewall"
+	"vpanel/internal/rpc"
+	"vpanel/internal/store"
+	"vpanel/internal/sysinfo"
+	"vpanel/internal/tuner"
+)
+
+// Session lifetimes.
+const (
+	pendingTTL  = 10 * time.Minute // password accepted, 2FA not yet done
+	sessionTTL  = 12 * time.Hour   // absolute lifetime of a full session
+	elevateTTL  = 15 * time.Minute // how long a 2FA re-check unlocks sensitive actions
+	defaultIdle = 30 * time.Minute
+)
+
+type Core struct {
+	paths   config.Paths
+	db      *store.DB
+	audit   *audit.Log
+	run     *execx.Runner
+	fw      *firewall.Manager
+	sampler *sysinfo.Sampler
+	log     *slog.Logger
+	dev     bool
+	now     func() time.Time
+
+	mu    sync.RWMutex
+	argon auth.Params
+	idle  time.Duration
+	plan  tuner.Plan
+	hw    tuner.Hardware
+
+	svcMu    sync.Mutex
+	svcCache []sysinfo.Service
+	svcAt    time.Time
+
+	stmtSession *sql.Stmt
+	// hostname is read once: asking the OS on every request is a syscall
+	// (or a file read) for a value that almost never changes.
+	hostname string
+}
+
+// NewRunner returns the command runner with every program the core may start.
+func NewRunner() *execx.Runner {
+	return execx.New("nft", "systemctl", "systemd-run", "sshd", "ss", "sysctl",
+		"useradd", "usermod", "ufw", "swapon", "mkswap", "fallocate", "journalctl")
+}
+
+// New builds a Core on an open database.
+func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger, dev bool) (*Core, error) {
+	run := NewRunner()
+	c := &Core{
+		paths:   paths,
+		db:      db,
+		audit:   audit.New(db.DB),
+		run:     run,
+		fw:      firewall.NewManager(run, paths),
+		sampler: sysinfo.NewSampler(),
+		log:     log,
+		dev:     dev,
+		now:     time.Now,
+		idle:    defaultIdle,
+	}
+	if err := c.reload(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	if c.stmtSession, err = db.PrepareContext(ctx,
+		`SELECT s.pub_id, s.user_id, u.username, s.stage, s.ip, s.last_seen, s.expires_at, s.elevated_until
+		 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ?`); err != nil {
+		return nil, err
+	}
+	c.hostname, _ = os.Hostname()
+	// Pay for the unknown-user decoy hash now rather than on the first login.
+	auth.WarmDummy(c.argonParams())
+	return c, nil
+}
+
+// reload refreshes the values cached from the settings table.
+func (c *Core) reload(ctx context.Context) error {
+	plan, err := RefreshPlan(ctx, c.db)
+	if err != nil {
+		return err
+	}
+	var hw tuner.Hardware
+	if _, err := c.db.SettingJSON(ctx, store.KeyHardware, &hw); err != nil {
+		return err
+	}
+	idle := defaultIdle
+	if v, ok, err := c.db.Setting(ctx, store.KeySessionIdle); err != nil {
+		return err
+	} else if ok {
+		if n, err := strconv.Atoi(v); err == nil && n >= 60 {
+			idle = time.Duration(n) * time.Second
+		}
+	}
+	c.mu.Lock()
+	c.plan, c.hw, c.argon, c.idle = plan, hw, argonParams(plan), idle
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *Core) argonParams() auth.Params {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.argon
+}
+
+func (c *Core) idleTimeout() time.Duration {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.idle
+}
+
+// Run is the entry point of `vpanel core`.
+func Run(ctx context.Context, log *slog.Logger) error {
+	paths := config.Load()
+	dev := config.DevMode()
+	euid := os.Geteuid()
+	if dev && euid == 0 {
+		return errors.New("refusing to run in development mode as root")
+	}
+	if !dev && euid != 0 {
+		return errors.New("vpanel core must run as root")
+	}
+
+	db, err := store.Open(paths.DB())
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer db.Close()
+
+	if dev {
+		res, err := Bootstrap(ctx, db, BootstrapOptions{Port: 8787, Entrance: "devdevdev"})
+		if err != nil {
+			return err
+		}
+		if res.Password != "" {
+			log.Info("development account created", "username", res.Username, "password", res.Password)
+		}
+	} else if _, ok, err := db.Setting(ctx, store.KeySetupVersion); err != nil {
+		return err
+	} else if !ok {
+		return errors.New("panel is not set up yet: run `vpanel setup` first")
+	}
+
+	c, err := New(ctx, paths, db, log, dev)
+	if err != nil {
+		return err
+	}
+
+	webUID := -1
+	if !dev {
+		u, err := user.Lookup(config.WebUser)
+		if err != nil {
+			return fmt.Errorf("account %s is missing: %w", config.WebUser, err)
+		}
+		webUID, _ = strconv.Atoi(u.Uid)
+		gid, _ := strconv.Atoi(u.Gid)
+		// The socket directory is root-owned; the web tier may enter it but
+		// not list or create anything.
+		if err := os.MkdirAll(paths.RunDir, 0o750); err != nil {
+			return err
+		}
+		if err := os.Chown(paths.RunDir, 0, gid); err != nil {
+			return err
+		}
+		if err := os.Chmod(paths.RunDir, 0o750); err != nil {
+			return err
+		}
+	} else if err := os.MkdirAll(paths.RunDir, 0o700); err != nil {
+		return err
+	}
+
+	l, err := rpc.Listen(paths.Socket(), webUID)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", paths.Socket(), err)
+	}
+
+	go c.sampler.Run(ctx)
+	go c.janitor(ctx)
+	c.restoreBans(ctx)
+
+	uid := uint32(0)
+	if webUID > 0 {
+		uid = uint32(webUID)
+	}
+	srv := c.RPCServer(uid)
+	log.Info("core ready", "socket", paths.Socket(), "dev", dev)
+	return srv.Serve(ctx, l)
+}
+
+// RPCServer returns the dispatcher with every method registered. webUID is
+// the only non-root uid allowed to call it.
+func (c *Core) RPCServer(webUID uint32) *rpc.Server {
+	srv := rpc.NewServer(c, webUID, c.dev, c.log)
+	c.register(srv)
+	return srv
+}
+
+// SetClock replaces the time source. Tests use it to step through TOTP
+// periods and session timeouts.
+func (c *Core) SetClock(now func() time.Time) { c.now = now }
+
+func (c *Core) register(s *rpc.Server) {
+	rpc.Register(s, rpc.MWebConfig, rpc.LevelPeer, c.webConfig)
+	rpc.Register(s, rpc.MGuardReport, rpc.LevelPeer, c.guardReport)
+
+	rpc.Register(s, rpc.MAuthLogin, rpc.LevelPeer, c.login)
+	rpc.Register(s, rpc.MAuthTOTP, rpc.LevelPending, c.totp)
+	rpc.Register(s, rpc.MAuthEnrollStart, rpc.LevelPending, c.enrollStart)
+	rpc.Register(s, rpc.MAuthEnrollConfirm, rpc.LevelPending, c.enrollConfirm)
+	rpc.Register(s, rpc.MAuthMe, rpc.LevelPending, c.me)
+	rpc.Register(s, rpc.MAuthLogout, rpc.LevelPending, c.logout)
+	rpc.Register(s, rpc.MAuthElevate, rpc.LevelSession, c.elevate)
+	rpc.Register(s, rpc.MAuthPassword, rpc.LevelSession, c.changePassword)
+	rpc.Register(s, rpc.MAuthRecoveryRegen, rpc.LevelSession, c.recoveryRegenerate)
+	rpc.Register(s, rpc.MAuthSessions, rpc.LevelSession, c.sessions)
+	rpc.Register(s, rpc.MAuthSessionRevoke, rpc.LevelSession, c.sessionRevoke)
+
+	rpc.Register(s, rpc.MSystemOverview, rpc.LevelSession, c.overview)
+	rpc.Register(s, rpc.MSystemHistory, rpc.LevelSession, c.history)
+	rpc.Register(s, rpc.MSystemTuning, rpc.LevelSession, c.tuning)
+
+	rpc.Register(s, rpc.MAuditList, rpc.LevelSession, c.auditList)
+	rpc.Register(s, rpc.MAuditVerify, rpc.LevelSession, c.auditVerify)
+	rpc.Register(s, rpc.MLoginsList, rpc.LevelSession, c.loginsList)
+
+	rpc.Register(s, rpc.MFirewallStatus, rpc.LevelSession, c.firewallStatus)
+	rpc.Register(s, rpc.MFirewallUnban, rpc.LevelElevated, c.firewallUnban)
+}
+
+// janitor prunes rows that have outlived their purpose.
+func (c *Core) janitor(ctx context.Context) {
+	t := time.NewTicker(10 * time.Minute)
+	defer t.Stop()
+	for {
+		c.prune(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (c *Core) prune(ctx context.Context) {
+	now := c.now().Unix()
+	idle := int64(c.idleTimeout().Seconds())
+	stmts := []struct {
+		q    string
+		args []any
+	}{
+		{"DELETE FROM sessions WHERE expires_at < ? OR (stage = 'full' AND last_seen < ?)", []any{now, now - idle}},
+		{"DELETE FROM login_attempts WHERE ts < ?", []any{now - 90*86400}},
+		{"DELETE FROM security_events WHERE ts < ?", []any{now - 30*86400}},
+		// Expired bans are kept a week so repeat offenders get longer bans.
+		{"DELETE FROM bans WHERE until < ?", []any{now - 7*86400}},
+	}
+	for _, s := range stmts {
+		if _, err := c.db.ExecContext(ctx, s.q, s.args...); err != nil && ctx.Err() == nil {
+			c.log.Warn("prune failed", "err", err)
+		}
+	}
+}
+
+// record writes an audit entry; a failure to audit is logged, not fatal.
+func (c *Core) record(ctx context.Context, call *rpc.Call, action, target, detail string, ok bool) {
+	e := audit.Entry{Actor: "system", Action: action, Target: target, Detail: detail, OK: ok}
+	if call != nil {
+		e.IP = call.ClientIP
+		if call.Session != nil {
+			e.Actor = call.Session.Username
+		}
+	}
+	if err := c.audit.Append(ctx, e); err != nil {
+		c.log.Error("audit append failed", "action", action, "err", err)
+	}
+}

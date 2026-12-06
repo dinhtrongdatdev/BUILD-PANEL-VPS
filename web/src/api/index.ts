@@ -1,0 +1,94 @@
+// One function per endpoint. Go encodes nil slices as JSON null, so every
+// array in a response is normalised to [] here and pages can iterate freely.
+
+import { get, post, type RequestOptions } from './http'
+import type {
+  AuditEntry,
+  AuditVerifyResp,
+  ChangePasswordReq,
+  ElevateResp,
+  EnrollConfirmResp,
+  EnrollStartResp,
+  FirewallStatus,
+  History,
+  ListParams,
+  LoginAttempt,
+  MeResp,
+  Overview,
+  Page,
+  RecoveryCodesResp,
+  SessionInfo,
+  SessionsResp,
+  StageResp,
+  TuningResp,
+} from './types'
+
+function list<T>(v: T[] | null | undefined): T[] {
+  return Array.isArray(v) ? v : []
+}
+
+function page<T>(p: Page<T>): Page<T> {
+  return { items: list(p.items), next_before: p.next_before || 0 }
+}
+
+function listQuery(p: ListParams): Record<string, string | number | undefined> {
+  return { before: p.before || undefined, limit: p.limit, q: p.q?.trim() || undefined }
+}
+
+export const api = {
+  // ---- auth ----
+  login: (username: string, password: string) =>
+    post<StageResp>('/api/auth/login', { username, password }, { skipAuthRedirect: true }),
+  totp: (code: string) => post<StageResp>('/api/auth/totp', { code }),
+  enrollStart: () => post<EnrollStartResp>('/api/auth/enroll/start'),
+  enrollConfirm: async (code: string): Promise<EnrollConfirmResp> => {
+    const r = await post<EnrollConfirmResp>('/api/auth/enroll/confirm', { code })
+    r.recovery_codes = list(r.recovery_codes)
+    return r
+  },
+  me: (opts?: RequestOptions) => get<MeResp>('/api/auth/me', undefined, opts),
+  logout: () => post<unknown>('/api/auth/logout', {}, { skipAuthRedirect: true }),
+  elevate: (code: string) => post<ElevateResp>('/api/auth/elevate', { code }, { skipElevation: true }),
+  changePassword: (req: ChangePasswordReq) => post<unknown>('/api/auth/password', req),
+  regenerateRecovery: async (code: string): Promise<string[]> =>
+    list((await post<RecoveryCodesResp>('/api/auth/recovery/regenerate', { code })).recovery_codes),
+  sessions: async (): Promise<SessionInfo[]> => list((await get<SessionsResp>('/api/auth/sessions')).sessions),
+  revokeSession: (id: string) => post<unknown>('/api/auth/sessions/revoke', { id }),
+
+  // ---- system ----
+  overview: async (opts?: RequestOptions): Promise<Overview> => {
+    const o = await get<Overview>('/api/system/overview', undefined, opts)
+    o.disks = list(o.disks)
+    o.procs = list(o.procs)
+    o.services = list(o.services)
+    return o
+  },
+  history: async (opts?: RequestOptions): Promise<History> => {
+    const h = await get<History>('/api/system/history', undefined, opts)
+    h.t = list(h.t)
+    h.cpu = list(h.cpu)
+    h.mem = list(h.mem)
+    h.load = list(h.load)
+    h.rx = list(h.rx)
+    h.tx = list(h.tx)
+    h.disk_read = list(h.disk_read)
+    h.disk_write = list(h.disk_write)
+    return h
+  },
+  tuning: () => get<TuningResp>('/api/system/tuning'),
+
+  // ---- audit & login history ----
+  audit: async (p: ListParams) => page(await get<Page<AuditEntry>>('/api/audit', listQuery(p))),
+  auditVerify: () => get<AuditVerifyResp>('/api/audit/verify'),
+  logins: async (p: ListParams) => page(await get<Page<LoginAttempt>>('/api/logins', listQuery(p))),
+
+  // ---- firewall ----
+  firewallStatus: async (): Promise<FirewallStatus> => {
+    const s = await get<FirewallStatus>('/api/firewall/status')
+    s.ssh_ports = list(s.ssh_ports)
+    s.web_ports = list(s.web_ports)
+    s.bans = list(s.bans)
+    return s
+  },
+  firewallUnban: (ip: string) => post<unknown>('/api/firewall/unban', { ip }),
+}
