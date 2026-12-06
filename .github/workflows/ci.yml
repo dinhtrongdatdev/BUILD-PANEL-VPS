@@ -22,11 +22,11 @@ jobs:
     name: Build and unit tests
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -37,7 +37,14 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Unit tests
-        run: go test ./...
+        run: |
+          set -o pipefail
+          if ! go test ./... 2>&1 | tee test.log; then
+            # Put the failures where they can be read without opening the log.
+            msg="$(grep -aE '^(--- FAIL|FAIL|panic:)|_test\.go:[0-9]+:' test.log | head -40 | sed -e 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            echo "::error title=Unit tests failed::${msg}"
+            exit 1
+          fi
       - name: Build release bundle
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
@@ -46,7 +53,7 @@ jobs:
             version="0.0.0-${GITHUB_SHA::7}"
           fi
           bash scripts/build.sh "${version}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bundle
           path: dist/
@@ -62,11 +69,11 @@ jobs:
       matrix:
         ubuntu: ['24.04', '26.04']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -89,7 +96,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: bundle
           path: dist

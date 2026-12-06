@@ -76,6 +76,12 @@ func NewRunner() *execx.Runner {
 // New builds a Core on an open database.
 func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger, dev bool) (*Core, error) {
 	run := NewRunner()
+	if dev {
+		// Development mode (and every test) runs with an empty allowlist: it
+		// must never reach into the host's firewall or service manager, even
+		// on a machine where nft and systemctl exist.
+		run = execx.New()
+	}
 	c := &Core{
 		paths:   paths,
 		db:      db,

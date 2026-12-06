@@ -342,6 +342,10 @@ func TestLoginFlowOverHTTP(t *testing.T) {
 
 func TestLoginEndpointIsRateLimited(t *testing.T) {
 	s := newStack(t)
+	// Freeze the web tier's clock so the limiter cannot refill mid-test,
+	// however slow the machine is at hashing passwords.
+	frozen := time.Now()
+	s.srv.now = func() time.Time { return frozen }
 	s.passGate()
 	limited := 0
 	for i := 0; i < 14; i++ {
