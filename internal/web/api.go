@@ -253,31 +253,90 @@ func (s *Server) projectLogs(w http.ResponseWriter, r *http.Request) {
 	writeRaw(w, r, data)
 }
 
-// maxUpload is the largest binary accepted (the core enforces it again).
-const maxUpload = 300 << 20
+// maxUpload is the largest file accepted (the core enforces it again).
+const maxUpload = 2 << 30
 
-// projectUpload streams a binary to the core. The file is never buffered or
-// inspected here: the root tier validates it.
-func (s *Server) projectUpload(w http.ResponseWriter, r *http.Request) {
-	if r.ContentLength > maxUpload {
-		s.writeError(w, rpc.NewError(http.StatusRequestEntityTooLarge, "too_large", "File lớn hơn giới hạn 300 MB"))
-		return
-	}
-	// A large upload over a slow link takes longer than the server's normal
-	// request deadline; extend it for this request only.
+// longRequest lifts the server's normal deadlines for one transfer, which
+// over a slow link can take far longer.
+func longRequest(w http.ResponseWriter) {
 	rc := http.NewResponseController(w)
-	deadline := time.Now().Add(20 * time.Minute)
+	deadline := time.Now().Add(2 * time.Hour)
 	_ = rc.SetReadDeadline(deadline)
 	_ = rc.SetWriteDeadline(deadline)
+}
 
-	params := url.Values{"name": {r.PathValue("name")}}
-	data, err := s.core.InvokeStream(r.Context(), rpc.MProjectsUpload, s.meta(r), params,
+// fileUpload streams a file to the core. It is never buffered or inspected
+// here: the root tier writes it, inside /www/wwwroot only.
+func (s *Server) fileUpload(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength > maxUpload {
+		s.writeError(w, rpc.NewError(http.StatusRequestEntityTooLarge, "too_large", "File lớn hơn giới hạn 2 GB"))
+		return
+	}
+	longRequest(w)
+	q := r.URL.Query()
+	params := url.Values{"dir": {q.Get("dir")}, "name": {q.Get("name")}, "overwrite": {q.Get("overwrite")}}
+	data, err := s.core.InvokeStream(r.Context(), rpc.MFilesUpload, s.meta(r), params,
 		http.MaxBytesReader(w, r.Body, maxUpload), r.ContentLength)
 	if err != nil {
 		s.writeError(w, err)
 		return
 	}
 	writeRaw(w, r, data)
+}
+
+// asciiName is a filename safe for the plain filename= parameter.
+func asciiName(n string) string {
+	var b strings.Builder
+	for _, r := range n {
+		if r >= 0x20 && r < 0x7f && r != '"' && r != '\\' && r != ';' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "download"
+	}
+	return b.String()
+}
+
+// fileDownload streams a file (or a directory as .zip) from the core as an
+// attachment. The browser is told never to render it: a downloaded HTML or
+// SVG file must not run in the panel's origin.
+func (s *Server) fileDownload(w http.ResponseWriter, r *http.Request) {
+	longRequest(w)
+	body, name, size, err := s.core.InvokeDownload(r.Context(), rpc.MFilesDownload, s.meta(r),
+		url.Values{"path": {r.URL.Query().Get("path")}})
+	if err != nil {
+		s.writeError(w, err)
+		return
+	}
+	defer body.Close()
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Content-Disposition", `attachment; filename="`+asciiName(name)+`"; filename*=UTF-8''`+url.PathEscape(name))
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	if size >= 0 {
+		h.Set("Content-Length", strconv.FormatInt(size, 10))
+	}
+	_, _ = io.Copy(w, body)
+}
+
+// query exposes a GET RPC method whose request is filled from the query
+// string by fill.
+func query[Req any](s *Server, method string, fill func(url.Values, *Req)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		req := new(Req)
+		fill(r.URL.Query(), req)
+		data, err := rpc.InvokeRaw(r.Context(), s.core, method, s.meta(r), req)
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+		writeRaw(w, r, data)
+	}
 }
 
 // routes builds the /api mux. Every route names exactly one RPC method; the
@@ -329,9 +388,33 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/projects/{name}", named[rpc.ProjectSettings](s, rpc.MProjectsUpdate, true))
 	mux.Handle("POST /api/projects/{name}/delete", named[rpc.ProjectNameReq](s, rpc.MProjectsDelete, true))
 	mux.Handle("POST /api/projects/{name}/action", named[rpc.ProjectActionReq](s, rpc.MProjectsAction, true))
-	mux.Handle("POST /api/projects/{name}/rollback", named[rpc.ProjectRollbackReq](s, rpc.MProjectsRollback, true))
+	mux.Handle("POST /api/projects/{name}/fix-permissions", named[rpc.ProjectNameReq](s, rpc.MProjectsFixPerms, true))
 	mux.Handle("GET /api/projects/{name}/logs", http.HandlerFunc(s.projectLogs))
-	mux.Handle("PUT /api/projects/{name}/binary", http.HandlerFunc(s.projectUpload))
+
+	// File manager.
+	byPath := func(q url.Values, r *rpc.FilePathReq) { r.Path = q.Get("path") }
+	mux.Handle("GET /api/files", query(s, rpc.MFilesList, byPath))
+	mux.Handle("GET /api/files/read", query(s, rpc.MFilesRead, byPath))
+	mux.Handle("GET /api/files/size", query(s, rpc.MFilesSize, byPath))
+	mux.Handle("GET /api/files/search", query(s, rpc.MFilesSearch, func(q url.Values, r *rpc.FileSearchReq) {
+		r.Path, r.Query = q.Get("path"), q.Get("q")
+	}))
+	mux.Handle("GET /api/files/owners", get(s, rpc.MFilesOwners))
+	mux.Handle("GET /api/files/trash", get(s, rpc.MFilesTrash))
+	mux.Handle("GET /api/files/download", http.HandlerFunc(s.fileDownload))
+	mux.Handle("PUT /api/files/upload", http.HandlerFunc(s.fileUpload))
+	mux.Handle("POST /api/files/write", post[rpc.FileWriteReq](s, rpc.MFilesWrite))
+	mux.Handle("POST /api/files/mkdir", post[rpc.FilePathReq](s, rpc.MFilesMkdir))
+	mux.Handle("POST /api/files/rename", post[rpc.FileRenameReq](s, rpc.MFilesRename))
+	mux.Handle("POST /api/files/copy", post[rpc.FileTransferReq](s, rpc.MFilesCopy))
+	mux.Handle("POST /api/files/move", post[rpc.FileTransferReq](s, rpc.MFilesMove))
+	mux.Handle("POST /api/files/delete", post[rpc.FileDeleteReq](s, rpc.MFilesDelete))
+	mux.Handle("POST /api/files/chmod", post[rpc.FileChmodReq](s, rpc.MFilesChmod))
+	mux.Handle("POST /api/files/chown", post[rpc.FileChownReq](s, rpc.MFilesChown))
+	mux.Handle("POST /api/files/extract", post[rpc.FileExtractReq](s, rpc.MFilesExtract))
+	mux.Handle("POST /api/files/compress", post[rpc.FileCompressReq](s, rpc.MFilesCompress))
+	mux.Handle("POST /api/files/trash/restore", post[rpc.TrashIDReq](s, rpc.MFilesRestore))
+	mux.Handle("POST /api/files/trash/purge", post[rpc.TrashIDReq](s, rpc.MFilesPurge))
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, rpc.ErrNotFound)

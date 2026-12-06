@@ -16,7 +16,41 @@ const (
 	hdrTicket   = "X-Vp-Ticket"
 	hdrClientIP = "X-Vp-Client-Ip"
 	hdrUA       = "X-Vp-Ua"
+	hdrName     = "X-Vp-Name"
 )
+
+// InvokeDownload calls a download method. On success the caller must close
+// the returned body; size is -1 when unknown.
+func (c *Client) InvokeDownload(ctx context.Context, method string, m Meta, params url.Values) (body io.ReadCloser, name string, size int64, err error) {
+	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://core/rpc/"+method+"?"+params.Encode(), http.NoBody)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if m.Ticket != "" {
+		hr.Header.Set(hdrTicket, m.Ticket)
+	}
+	hr.Header.Set(hdrClientIP, m.ClientIP)
+	hr.Header.Set(hdrUA, m.UserAgent)
+	res, err := c.hc.Do(hr)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, "", 0, ctx.Err()
+		}
+		return nil, "", 0, ErrUnavailable
+	}
+	if res.StatusCode != http.StatusOK {
+		defer res.Body.Close()
+		var eb ErrorBody
+		data, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+		if json.Unmarshal(data, &eb) != nil || eb.Error == nil {
+			return nil, "", 0, ErrInternal
+		}
+		eb.Error.Status = res.StatusCode
+		return nil, "", 0, eb.Error
+	}
+	name, _ = url.PathUnescape(res.Header.Get(hdrName))
+	return res.Body, name, res.ContentLength, nil
+}
 
 // Client calls the core over its unix socket.
 type Client struct {

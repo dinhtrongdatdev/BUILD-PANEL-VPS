@@ -5,9 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -17,31 +15,60 @@ import (
 	"vpanel/internal/validate"
 )
 
-// Go projects. Reading (list, status, logs) and start/stop/restart need a
-// signed-in session. Anything that changes what code runs on the server or
-// as whom (create, settings, upload, rollback, delete) needs the 2FA
-// re-check as well.
+// Go projects, aaPanel style. Reading (list, status, logs) and
+// start/stop/restart need a signed-in session. Anything that changes what
+// runs on the server or as whom (create, settings, permissions, delete)
+// needs the 2FA re-check as well.
 
 var errNoProject = rpc.NewError(http.StatusNotFound, "not_found", "Không tìm thấy project")
 
 // projectFail turns an error from the project manager into something the
-// administrator can act on. These messages are for a root-level operator.
+// administrator can act on.
 func projectFail(err error) error {
 	var e *rpc.Error
 	if errors.As(err, &e) {
 		return e
 	}
-	msg := err.Error()
-	if i := strings.IndexByte(msg, '\n'); i >= 0 {
-		msg = msg[:i]
+	return rpc.NewError(http.StatusBadRequest, "project_error", validate.Clip(firstLineOf(err), 300))
+}
+
+func firstLineOf(err error) string {
+	s := err.Error()
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
 	}
-	return rpc.NewError(http.StatusBadRequest, "project_error", validate.Clip(msg, 300))
+	return s
 }
 
 func (c *Core) cores() int {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return max(c.hw.Cores, 1)
+}
+
+type projectRow struct {
+	s       rpc.ProjectSettings
+	created int64
+}
+
+func (c *Core) allProjects(ctx context.Context) ([]projectRow, error) {
+	rows, err := c.db.QueryContext(ctx, "SELECT settings, created_at FROM projects ORDER BY name")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []projectRow
+	for rows.Next() {
+		var raw string
+		var r projectRow
+		if err := rows.Scan(&raw, &r.created); err != nil {
+			return nil, err
+		}
+		if json.Unmarshal([]byte(raw), &r.s) == nil {
+			out = append(out, r)
+		}
+	}
+	return out, rows.Err()
 }
 
 func (c *Core) loadProject(ctx context.Context, name string) (rpc.ProjectSettings, int64, error) {
@@ -64,83 +91,58 @@ func (c *Core) loadProject(ctx context.Context, name string) (rpc.ProjectSetting
 	return s, created, nil
 }
 
+func (c *Core) saveProject(ctx context.Context, s rpc.ProjectSettings) error {
+	raw, _ := json.Marshal(s)
+	_, err := c.db.ExecContext(ctx, "UPDATE projects SET settings = ? WHERE name = ?", string(raw), s.Name)
+	return err
+}
+
 // view builds the API representation. full adds the environment (which may
-// hold secrets) and the release list.
+// hold secrets).
 func (c *Core) view(ctx context.Context, s rpc.ProjectSettings, created int64, full bool) rpc.Project {
 	p := rpc.Project{
 		ProjectSettings: s,
 		User:            goapp.UserName(s.Name),
-		Dir:             c.apps.Dir(s.Name),
 		CreatedAt:       created,
-		Status:          c.apps.Status(ctx, s.Name, s.Port),
-		Releases:        []rpc.Release{},
+		Status:          c.apps.Status(ctx, s),
 	}
 	if p.Args == nil {
 		p.Args = []string{}
 	}
-	if p.Writable == nil {
-		p.Writable = []string{}
-	}
-	if full {
-		p.Releases = c.apps.Releases(s.Name)
-		if p.Env == nil {
-			p.Env = []rpc.EnvVar{}
-		}
-	} else {
+	if !full || p.Env == nil {
 		p.Env = []rpc.EnvVar{}
 	}
 	return p
 }
 
-// portFree reports whether port can be given to project name.
-func (c *Core) portFree(ctx context.Context, name string, port int) error {
-	if v, ok, _ := c.db.Setting(ctx, store.KeyPanelPort); ok && v == strconv.Itoa(port) {
+// checkConflicts refuses a port or folder another project already uses.
+func (c *Core) checkConflicts(ctx context.Context, s rpc.ProjectSettings) error {
+	if v, ok, _ := c.db.Setting(ctx, store.KeyPanelPort); ok && v == strconv.Itoa(s.Port) {
 		return rpc.Invalid("Port này đang là port của panel")
 	}
-	rows, err := c.db.QueryContext(ctx, "SELECT name, settings FROM projects")
+	all, err := c.allProjects(ctx)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var other, raw string
-		if err := rows.Scan(&other, &raw); err != nil {
-			return err
+	for _, o := range all {
+		if o.s.Name == s.Name {
+			continue
 		}
-		var s rpc.ProjectSettings
-		if json.Unmarshal([]byte(raw), &s) == nil && other != name && s.Port == port {
-			return rpc.Invalid("Port " + strconv.Itoa(port) + " đã được project " + other + " dùng")
+		if o.s.Port == s.Port {
+			return rpc.Invalid("Port " + strconv.Itoa(s.Port) + " đã được project " + o.s.Name + " dùng")
+		}
+		if o.s.Dir != "" && (goapp.Contains(o.s.Dir, s.Dir) || goapp.Contains(s.Dir, o.s.Dir)) {
+			return rpc.Invalid("Thư mục chạy trùng hoặc lồng với thư mục của project " + o.s.Name + " (" + o.s.Dir + ")")
 		}
 	}
-	return rows.Err()
+	return nil
 }
 
 func (c *Core) projectsList(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.ProjectListResp, error) {
-	rows, err := c.db.QueryContext(ctx, "SELECT settings, created_at FROM projects ORDER BY name")
+	all, err := c.allProjects(ctx)
 	if err != nil {
 		return nil, err
 	}
-	type row struct {
-		s       rpc.ProjectSettings
-		created int64
-	}
-	var all []row
-	for rows.Next() {
-		var raw string
-		var r row
-		if err := rows.Scan(&raw, &r.created); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if json.Unmarshal([]byte(raw), &r.s) == nil {
-			all = append(all, r)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
 	out := &rpc.ProjectListResp{Projects: make([]rpc.Project, 0, len(all))}
 	used := map[int]bool{}
 	for _, r := range all {
@@ -157,7 +159,7 @@ func (c *Core) projectsList(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rp
 		next++
 	}
 	c.mu.RLock()
-	out.Defaults = rpc.ProjectDefaults{MemoryMaxMB: c.plan.GoApp.MemoryMaxMB, CPUCores: max(c.hw.Cores, 1), NextPort: next}
+	out.Defaults = rpc.ProjectDefaults{MemoryMaxMB: c.plan.GoApp.MemoryMaxMB, CPUCores: max(c.hw.Cores, 1), NextPort: next, Root: goapp.Root}
 	c.mu.RUnlock()
 	return out, nil
 }
@@ -171,6 +173,10 @@ func (c *Core) projectsGet(ctx context.Context, _ *rpc.Call, req *rpc.ProjectNam
 	return &p, nil
 }
 
+func describe(s rpc.ProjectSettings) string {
+	return "chạy " + s.Exec + " trong " + s.Dir + ", port " + strconv.Itoa(s.Port) + ", sandbox " + s.Sandbox
+}
+
 func (c *Core) projectsCreate(ctx context.Context, call *rpc.Call, req *rpc.ProjectSettings) (*rpc.Project, error) {
 	c.projMu.Lock()
 	defer c.projMu.Unlock()
@@ -180,76 +186,81 @@ func (c *Core) projectsCreate(ctx context.Context, call *rpc.Call, req *rpc.Proj
 	if _, _, err := c.loadProject(ctx, req.Name); err == nil {
 		return nil, rpc.NewError(http.StatusConflict, "exists", "Đã có project tên "+req.Name)
 	}
-	if err := c.portFree(ctx, req.Name, req.Port); err != nil {
+	if err := c.checkConflicts(ctx, *req); err != nil {
 		return nil, err
-	}
-	if err := c.apps.Create(ctx, *req); err != nil {
-		// Leave nothing half-made behind.
-		_ = c.apps.Delete(ctx, req.Name)
-		c.record(ctx, call, "project.create", req.Name, firstLineOf(err), false)
-		return nil, projectFail(err)
 	}
 	raw, _ := json.Marshal(req)
 	created := c.now().Unix()
 	if _, err := c.db.ExecContext(ctx, "INSERT INTO projects(name, settings, created_at) VALUES(?, ?, ?)",
 		req.Name, string(raw), created); err != nil {
-		_ = c.apps.Delete(ctx, req.Name)
 		return nil, err
 	}
-	c.record(ctx, call, "project.create", req.Name,
-		"port "+strconv.Itoa(req.Port)+", user "+goapp.UserName(req.Name)+", sandbox "+req.Sandbox, true)
+	if err := c.apps.Create(ctx, *req); err != nil {
+		// Leave nothing half-made behind (the folder and its files stay).
+		_ = c.apps.Delete(ctx, *req)
+		_, _ = c.db.ExecContext(ctx, "DELETE FROM projects WHERE name = ?", req.Name)
+		c.record(ctx, call, "project.create", req.Name, firstLineOf(err), false)
+		return nil, projectFail(err)
+	}
+	c.record(ctx, call, "project.create", req.Name, describe(*req)+", user "+goapp.UserName(req.Name), true)
 	p := c.view(ctx, *req, created, true)
 	return &p, nil
-}
-
-func firstLineOf(err error) string {
-	s := err.Error()
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		s = s[:i]
-	}
-	return s
 }
 
 func (c *Core) projectsUpdate(ctx context.Context, call *rpc.Call, req *rpc.ProjectSettings) (*rpc.Project, error) {
 	c.projMu.Lock()
 	defer c.projMu.Unlock()
-	_, created, err := c.loadProject(ctx, req.Name)
+	prev, created, err := c.loadProject(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
 	if err := goapp.Validate(req, c.cores()); err != nil {
 		return nil, rpc.Invalid(err.Error())
 	}
-	if err := c.portFree(ctx, req.Name, req.Port); err != nil {
+	if err := c.checkConflicts(ctx, *req); err != nil {
 		return nil, err
 	}
-	if _, err := c.apps.Apply(ctx, *req); err != nil {
+	if err := c.apps.Apply(ctx, prev, *req); err != nil {
 		c.record(ctx, call, "project.update", req.Name, firstLineOf(err), false)
 		return nil, projectFail(err)
 	}
-	raw, _ := json.Marshal(req)
-	if _, err := c.db.ExecContext(ctx, "UPDATE projects SET settings = ? WHERE name = ?", string(raw), req.Name); err != nil {
+	if err := c.saveProject(ctx, *req); err != nil {
 		return nil, err
 	}
-	c.record(ctx, call, "project.update", req.Name, "port "+strconv.Itoa(req.Port)+", sandbox "+req.Sandbox, true)
+	c.record(ctx, call, "project.update", req.Name, describe(*req), true)
 	p := c.view(ctx, *req, created, true)
+	return &p, nil
+}
+
+func (c *Core) projectsFixPerms(ctx context.Context, call *rpc.Call, req *rpc.ProjectNameReq) (*rpc.Project, error) {
+	s, created, err := c.loadProject(ctx, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.apps.FixPermissions(s); err != nil {
+		c.record(ctx, call, "project.fix_permissions", s.Name, firstLineOf(err), false)
+		return nil, projectFail(err)
+	}
+	c.record(ctx, call, "project.fix_permissions", s.Name, s.Dir+" → "+goapp.UserName(s.Name), true)
+	p := c.view(ctx, s, created, true)
 	return &p, nil
 }
 
 func (c *Core) projectsDelete(ctx context.Context, call *rpc.Call, req *rpc.ProjectNameReq) (*rpc.Empty, error) {
 	c.projMu.Lock()
 	defer c.projMu.Unlock()
-	if _, _, err := c.loadProject(ctx, req.Name); err != nil {
+	s, _, err := c.loadProject(ctx, req.Name)
+	if err != nil {
 		return nil, err
 	}
-	if err := c.apps.Delete(ctx, req.Name); err != nil {
+	if err := c.apps.Delete(ctx, s); err != nil {
 		c.record(ctx, call, "project.delete", req.Name, firstLineOf(err), false)
 		return nil, projectFail(err)
 	}
 	if _, err := c.db.ExecContext(ctx, "DELETE FROM projects WHERE name = ?", req.Name); err != nil {
 		return nil, err
 	}
-	c.record(ctx, call, "project.delete", req.Name, "", true)
+	c.record(ctx, call, "project.delete", req.Name, "thư mục "+s.Dir+" được giữ lại", true)
 	return &rpc.Empty{}, nil
 }
 
@@ -258,29 +269,13 @@ func (c *Core) projectsAction(ctx context.Context, call *rpc.Call, req *rpc.Proj
 	if err != nil {
 		return nil, err
 	}
-	if err := c.apps.Action(ctx, req.Name, req.Action); err != nil {
+	if err := c.apps.Action(ctx, s, req.Action); err != nil {
 		c.record(ctx, call, "project."+validate.Clip(req.Action, 16), req.Name, firstLineOf(err), false)
 		return nil, projectFail(err)
 	}
 	c.record(ctx, call, "project."+req.Action, req.Name, "", true)
-	st := c.apps.Status(ctx, s.Name, s.Port)
+	st := c.apps.Status(ctx, s)
 	return &st, nil
-}
-
-func (c *Core) projectsRollback(ctx context.Context, call *rpc.Call, req *rpc.ProjectRollbackReq) (*rpc.Project, error) {
-	c.projMu.Lock()
-	defer c.projMu.Unlock()
-	s, created, err := c.loadProject(ctx, req.Name)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := c.apps.Activate(ctx, s, req.Release); err != nil {
-		c.record(ctx, call, "project.rollback", req.Name, firstLineOf(err), false)
-		return nil, projectFail(err)
-	}
-	c.record(ctx, call, "project.rollback", req.Name, "bản "+req.Release, true)
-	p := c.view(ctx, s, created, true)
-	return &p, nil
 }
 
 func (c *Core) projectsLogs(ctx context.Context, _ *rpc.Call, req *rpc.ProjectLogsReq) (*rpc.ProjectLogsResp, error) {
@@ -294,29 +289,31 @@ func (c *Core) projectsLogs(ctx context.Context, _ *rpc.Call, req *rpc.ProjectLo
 	return &rpc.ProjectLogsResp{Entries: entries, Cursor: cursor}, nil
 }
 
-// projectsUpload receives a binary as the raw request body.
-func (c *Core) projectsUpload(ctx context.Context, call *rpc.Call, params url.Values, body io.Reader) (any, error) {
-	c.projMu.Lock()
-	defer c.projMu.Unlock()
-	s, _, err := c.loadProject(ctx, params.Get("name"))
+// migrateProjects moves projects made by 0.2 to the aaPanel-style layout.
+func (c *Core) migrateProjects(ctx context.Context) {
+	all, err := c.allProjects(ctx)
 	if err != nil {
-		return nil, err
+		c.log.Error("migrate projects: list", "err", err)
+		return
 	}
-	rel, notes, err := c.apps.Upload(ctx, s, body)
-	if err != nil && rel.ID == "" {
-		c.record(ctx, call, "project.upload", s.Name, firstLineOf(err), false)
-		return nil, projectFail(err)
+	for _, r := range all {
+		if !goapp.IsLegacy(r.s) {
+			continue
+		}
+		s, err := c.apps.Migrate(ctx, r.s, goapp.LegacyRoot)
+		if err != nil {
+			c.log.Error("migrate project", "name", r.s.Name, "err", err)
+			c.record(ctx, nil, "project.migrate", r.s.Name, firstLineOf(err), false)
+			continue
+		}
+		if err := c.saveProject(ctx, s); err != nil {
+			c.log.Error("migrate project: save", "name", s.Name, "err", err)
+			continue
+		}
+		if err := c.apps.FinishMigration(s.Name, goapp.LegacyRoot); err != nil {
+			c.log.Warn("migrate project: remove old layout", "name", s.Name, "err", err)
+		}
+		c.record(ctx, nil, "project.migrate", s.Name, "chuyển sang "+s.Dir+", chạy "+s.Exec, true)
+		c.log.Info("project migrated", "name", s.Name, "dir", s.Dir, "exec", s.Exec)
 	}
-	detail := "bản " + rel.ID + ", " + strconv.FormatInt(rel.Size, 10) + " byte, " + strconv.Itoa(rel.Files) +
-		" tệp, chạy " + rel.Exec + ", sha256 " + rel.SHA256
-	if err != nil {
-		// The binary is in place but the service did not (re)start.
-		c.record(ctx, call, "project.upload", s.Name, detail+"; khởi động lỗi: "+firstLineOf(err), false)
-		return nil, projectFail(err)
-	}
-	c.record(ctx, call, "project.upload", s.Name, detail, true)
-	if notes == nil {
-		notes = []string{}
-	}
-	return &rpc.ProjectUploadResp{Release: rel, Status: c.apps.Status(ctx, s.Name, s.Port), Notes: notes}, nil
 }

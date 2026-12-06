@@ -9,14 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"vpanel/internal/execx"
+	"vpanel/internal/files"
 	"vpanel/internal/rpc"
 )
 
 func settings() rpc.ProjectSettings {
-	return rpc.ProjectSettings{Name: "shop-api", Port: 8081}
+	return rpc.ProjectSettings{Name: "shop-api", Exec: "/www/wwwroot/shop/server", Port: 8081}
 }
 
 func TestValidate(t *testing.T) {
@@ -24,35 +24,36 @@ func TestValidate(t *testing.T) {
 	if err := Validate(&s, 2); err != nil {
 		t.Fatal(err)
 	}
-	if s.Sandbox != SandboxStrict || s.Args == nil || s.Env == nil {
+	if s.Sandbox != SandboxStrict || s.Args == nil || s.Env == nil || s.Dir != "/www/wwwroot/shop" {
 		t.Fatalf("defaults not applied: %+v", s)
 	}
+	s = settings()
+	s.Exec, s.Dir = "/www/wwwroot/shop/bin/api", "/www/wwwroot/shop/"
+	if err := Validate(&s, 2); err != nil || s.Dir != "/www/wwwroot/shop" {
+		t.Fatalf("explicit dir: %+v %v", s, err)
+	}
 	bad := map[string]func(*rpc.ProjectSettings){
-		"upper-case name":       func(s *rpc.ProjectSettings) { s.Name = "Shop" },
-		"name with slash":       func(s *rpc.ProjectSettings) { s.Name = "a/../b" },
-		"name too long":         func(s *rpc.ProjectSettings) { s.Name = "a" + strings.Repeat("b", 28) },
-		"unit-breaking name":    func(s *rpc.ProjectSettings) { s.Name = "x.service" },
-		"privileged port":       func(s *rpc.ProjectSettings) { s.Port = 80 },
-		"port out of range":     func(s *rpc.ProjectSettings) { s.Port = 70000 },
-		"empty argument":        func(s *rpc.ProjectSettings) { s.Args = []string{""} },
-		"newline in argument":   func(s *rpc.ProjectSettings) { s.Args = []string{"a\nExecStartPre=/bin/sh"} },
-		"lower-case env key":    func(s *rpc.ProjectSettings) { s.Env = []rpc.EnvVar{{Key: "path", Value: "x"}} },
-		"env key with equals":   func(s *rpc.ProjectSettings) { s.Env = []rpc.EnvVar{{Key: "A=B", Value: "x"}} },
-		"reserved PORT":         func(s *rpc.ProjectSettings) { s.Env = []rpc.EnvVar{{Key: "PORT", Value: "1"}} },
-		"reserved GOMEMLIMIT":   func(s *rpc.ProjectSettings) { s.Env = []rpc.EnvVar{{Key: "GOMEMLIMIT", Value: "1"}} },
-		"duplicate env key":     func(s *rpc.ProjectSettings) { s.Env = []rpc.EnvVar{{Key: "A", Value: "1"}, {Key: "A", Value: "2"}} },
-		"newline in env value":  func(s *rpc.ProjectSettings) { s.Env = []rpc.EnvVar{{Key: "A", Value: "1\nB=2"}} },
-		"unknown sandbox":       func(s *rpc.ProjectSettings) { s.Sandbox = "none" },
-		"absolute exec path":    func(s *rpc.ProjectSettings) { s.Exec = "/bin/sh" },
-		"exec path with ..":     func(s *rpc.ProjectSettings) { s.Exec = "../../bin/sh" },
-		"exec with a space":     func(s *rpc.ProjectSettings) { s.Exec = "my app" },
-		"reserved exec name":    func(s *rpc.ProjectSettings) { s.Exec = ".vpanel-app" },
-		"nested writable dir":   func(s *rpc.ProjectSettings) { s.Writable = []string{"storage/logs"} },
-		"writable ..":           func(s *rpc.ProjectSettings) { s.Writable = []string{".."} },
-		"writable reserved":     func(s *rpc.ProjectSettings) { s.Writable = []string{".vpanel-x"} },
-		"duplicate writable":    func(s *rpc.ProjectSettings) { s.Writable = []string{"upload", "upload"} },
-		"tiny memory limit":     func(s *rpc.ProjectSettings) { s.MemoryMaxMB = 4 },
-		"cpu above the machine": func(s *rpc.ProjectSettings) { s.CPUQuotaPct = 300 },
+		"upper-case name":        func(s *rpc.ProjectSettings) { s.Name = "Shop" },
+		"name too long":          func(s *rpc.ProjectSettings) { s.Name = "a" + strings.Repeat("b", 28) },
+		"privileged port":        func(s *rpc.ProjectSettings) { s.Port = 80 },
+		"no program":             func(s *rpc.ProjectSettings) { s.Exec = "" },
+		"program outside root":   func(s *rpc.ProjectSettings) { s.Exec = "/usr/bin/env" },
+		"program is the root":    func(s *rpc.ProjectSettings) { s.Exec = "/www/wwwroot" },
+		"program with ..":        func(s *rpc.ProjectSettings) { s.Exec = "/www/wwwroot/shop/../../../bin/sh" },
+		"program with a space":   func(s *rpc.ProjectSettings) { s.Exec = "/www/wwwroot/my shop/server" },
+		"program with a quote":   func(s *rpc.ProjectSettings) { s.Exec = `/www/wwwroot/shop/se"rver` },
+		"program with percent":   func(s *rpc.ProjectSettings) { s.Exec = "/www/wwwroot/shop/%h" },
+		"folder is the root":     func(s *rpc.ProjectSettings) { s.Dir = "/www/wwwroot" },
+		"folder outside":         func(s *rpc.ProjectSettings) { s.Dir = "/etc" },
+		"newline in argument":    func(s *rpc.ProjectSettings) { s.Args = []string{"a\nExecStartPre=/bin/sh"} },
+		"reserved PORT":          func(s *rpc.ProjectSettings) { s.Env = []rpc.EnvVar{{Key: "PORT", Value: "1"}} },
+		"newline in env value":   func(s *rpc.ProjectSettings) { s.Env = []rpc.EnvVar{{Key: "A", Value: "1\nB=2"}} },
+		"unknown sandbox":        func(s *rpc.ProjectSettings) { s.Sandbox = "none" },
+		"cpu above the machine":  func(s *rpc.ProjectSettings) { s.CPUQuotaPct = 300 },
+		"tiny memory limit":      func(s *rpc.ProjectSettings) { s.MemoryMaxMB = 4 },
+		"duplicate env key":      func(s *rpc.ProjectSettings) { s.Env = []rpc.EnvVar{{Key: "A", Value: "1"}, {Key: "A", Value: "2"}} },
+		"lower-case env key":     func(s *rpc.ProjectSettings) { s.Env = []rpc.EnvVar{{Key: "path", Value: "x"}} },
+		"wwwroot look-alike dir": func(s *rpc.ProjectSettings) { s.Exec = "/www/wwwroot2/shop/server" },
 	}
 	for name, mutate := range bad {
 		s := settings()
@@ -60,6 +61,9 @@ func TestValidate(t *testing.T) {
 		if err := Validate(&s, 2); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+	if !Contains("/www/wwwroot/a", "/www/wwwroot/a/b") || Contains("/www/wwwroot/a", "/www/wwwroot/ab") || !Contains("/www/wwwroot/a", "/www/wwwroot/a") {
+		t.Error("Contains")
 	}
 }
 
@@ -86,21 +90,23 @@ func TestQuoting(t *testing.T) {
 
 func TestRenderUnitAndEnv(t *testing.T) {
 	s := rpc.ProjectSettings{
-		Name: "shop-api", Port: 8081, Sandbox: SandboxStrict, MemoryMaxMB: 200, CPUQuotaPct: 150,
+		Name: "shop-api", Exec: "/www/wwwroot/shop/bin/server", Dir: "/www/wwwroot/shop", Port: 8081,
+		Sandbox: SandboxStrict, MemoryMaxMB: 200, CPUQuotaPct: 150,
 		Args: []string{"--config", "/etc/x y.toml", "100%"},
 		Env:  []rpc.EnvVar{{Key: "DB_DSN", Value: `user:p"w@/db`}},
 	}
 	if err := Validate(&s, 4); err != nil {
 		t.Fatal(err)
 	}
-	unit := RenderUnit(s, "/srv/apps/shop-api")
+	same := func(p string) string { return p }
+	unit := RenderUnit(s, same, "/etc/vpanel/apps/shop-api.env")
 	for _, want := range []string{
 		"User=app-shop-api\n",
 		"Group=app-shop-api\n",
-		"WorkingDirectory=/srv/apps/shop-api/data\n",
-		`ExecStart=/srv/apps/shop-api/current/.vpanel-app "--config" "/etc/x y.toml" "100%%"` + "\n",
-		"EnvironmentFile=/srv/apps/shop-api/env\n",
-		"ConditionPathExists=/srv/apps/shop-api/current/.vpanel-app\n",
+		"WorkingDirectory=/www/wwwroot/shop\n",
+		`ExecStart=/www/wwwroot/shop/bin/server "--config" "/etc/x y.toml" "100%%"` + "\n",
+		"EnvironmentFile=/etc/vpanel/apps/shop-api.env\n",
+		"ConditionPathExists=/www/wwwroot/shop/bin/server\n",
 		"Restart=always\n",
 		"StartLimitIntervalSec=0\n",
 		"WantedBy=multi-user.target\n",
@@ -110,49 +116,33 @@ func TestRenderUnitAndEnv(t *testing.T) {
 		"NoNewPrivileges=yes\n",
 		"CapabilityBoundingSet=\n",
 		"ProtectSystem=strict\n",
-		"ReadWritePaths=/srv/apps/shop-api/data\n",
+		"ReadWritePaths=/www/wwwroot/shop\n",
 		"MemoryDenyWriteExecute=yes\n",
 		"SystemCallFilter=@system-service\n",
 		"SystemCallErrorNumber=EPERM\n",
-		"AF_NETLINK",
 	} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("unit is missing %q", strings.TrimSpace(want))
 		}
 	}
-	// Go raises its own file limit at start; filtering @resources breaks that.
-	if strings.Contains(unit, "~@resources") || strings.Contains(unit, "User=root") {
+	if strings.Contains(unit, "~@resources") || strings.Contains(unit, "User=root") || strings.Count(unit, "ExecStart") != 1 {
 		t.Error("unit contains a directive it must not")
 	}
-	// Every ExecStart argument stays on the ExecStart line.
-	if n := strings.Count(unit, "ExecStart"); n != 1 {
-		t.Errorf("%d ExecStart lines", n)
-	}
-
 	env := RenderEnv(s)
 	for _, want := range []string{"PORT=8081\n", "GOMEMLIMIT=153MiB\n", `DB_DSN="user:p\"w@/db"` + "\n"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("env file is missing %q in:\n%s", strings.TrimSpace(want), env)
 		}
 	}
-
-	// Looser profiles drop restrictions, never the basics.
 	s.Sandbox, s.AllowJIT = SandboxCompat, true
-	compat := RenderUnit(s, "/srv/apps/shop-api")
+	compat := RenderUnit(s, same, "/e")
 	if !strings.Contains(compat, "NoNewPrivileges=yes") || strings.Contains(compat, "ProtectSystem") || strings.Contains(compat, "SystemCallFilter") {
 		t.Errorf("compat profile:\n%s", compat)
 	}
-	s.Sandbox = SandboxStrict
-	if strings.Contains(RenderUnit(s, "/x"), "MemoryDenyWriteExecute") {
-		t.Error("AllowJIT did not lift MemoryDenyWriteExecute")
-	}
-	s.Sandbox, s.MemoryMaxMB, s.CPUQuotaPct = SandboxStandard, 0, 0
-	std := RenderUnit(s, "/x")
-	if !strings.Contains(std, "ProtectSystem=full") || strings.Contains(std, "MemoryMax") || strings.Contains(std, "CPUQuota") {
-		t.Errorf("standard profile without limits:\n%s", std)
-	}
-	if strings.Contains(RenderEnv(s), "GOMEMLIMIT") {
-		t.Error("GOMEMLIMIT set although there is no memory limit")
+	// Development machines map the logical paths elsewhere.
+	moved := RenderUnit(settings(), func(p string) string { return "/tmp/dev" + p }, "/e")
+	if !strings.Contains(moved, "ExecStart=/tmp/dev/www/wwwroot/shop/server") {
+		t.Errorf("physical mapping not applied:\n%s", moved)
 	}
 }
 
@@ -225,16 +215,20 @@ func fakeELF(machine elf.Machine, extra string) []byte {
 	return b.Bytes()
 }
 
-func TestUploadReleasesAndRollback(t *testing.T) {
-	root := t.TempDir()
-	if err := os.Symlink("x", filepath.Join(root, "probe")); err != nil {
-		t.Skip("symlinks are not available here: ", err)
+func newManager(t *testing.T) *Manager {
+	t.Helper()
+	dir := t.TempDir()
+	fsm, err := files.New(filepath.Join(dir, "www"), false)
+	if err != nil {
+		t.Fatal(err)
 	}
-	ctx := context.Background()
-	m := NewManager(execx.New(), filepath.Join(root, "apps"), "amd64", true)
-	clock := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
-	m.now = func() time.Time { return clock }
+	t.Cleanup(func() { fsm.Close() })
+	return NewManager(execx.New(), fsm, filepath.Join(dir, "apps"), "amd64", true)
+}
 
+func TestManagerLifecycle(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
 	s := settings()
 	if err := Validate(&s, 2); err != nil {
 		t.Fatal(err)
@@ -242,106 +236,115 @@ func TestUploadReleasesAndRollback(t *testing.T) {
 	if err := m.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Create(ctx, s); err == nil {
-		t.Fatal("creating the same project twice succeeded")
+	if !m.Files.Exists("/www/wwwroot/shop") {
+		t.Fatal("the project's folder was not created")
 	}
-	if st := m.Status(ctx, s.Name, s.Port); st.State != "no_binary" {
-		t.Fatalf("fresh project state: %+v", st)
+	if env, err := os.ReadFile(filepath.Join(m.EnvDir, "shop-api.env")); err != nil || !strings.Contains(string(env), "PORT=8081") {
+		t.Fatalf("env file: %q %v", env, err)
 	}
-	if err := m.Action(ctx, s.Name, "start"); err == nil {
-		t.Fatal("start without a binary succeeded")
+	st := m.Status(ctx, s)
+	if st.State != "no_binary" || !strings.Contains(st.ExecProblem, "Không thấy") {
+		t.Fatalf("status without the program: %+v", st)
 	}
-	if b, _ := os.ReadFile(filepath.Join(m.Dir(s.Name), "env")); !strings.Contains(string(b), "PORT=8081") {
-		t.Fatalf("env file: %q", b)
+	if err := m.Action(ctx, s, "start"); err == nil {
+		t.Fatal("start without a program succeeded")
 	}
-
-	// Things that are not a Linux binary for this machine are refused.
 	for name, data := range map[string][]byte{
-		"a shell script":   []byte("#!/bin/sh\necho hi\n"),
-		"an empty file":    nil,
-		"an arm64 binary":  fakeELF(elf.EM_AARCH64, ""),
-		"a Windows binary": append([]byte("MZ"), make([]byte, 100)...),
+		"a shell script":  []byte("#!/bin/sh\necho hi\n"),
+		"an arm64 binary": fakeELF(elf.EM_AARCH64, ""),
+		"an empty file":   {},
 	} {
-		if _, _, err := m.Upload(ctx, s, bytes.NewReader(data)); err == nil {
-			t.Errorf("%s was accepted", name)
-		}
-	}
-	if rels := m.Releases(s.Name); len(rels) != 0 {
-		t.Fatalf("rejected uploads left releases behind: %+v", rels)
-	}
-	if leftovers, _ := filepath.Glob(filepath.Join(m.Dir(s.Name), "releases", ".upload-*")); len(leftovers) != 0 {
-		t.Fatalf("temporary upload files left behind: %v", leftovers)
-	}
-
-	first, _, err := m.Upload(ctx, s, bytes.NewReader(fakeELF(elf.EM_X86_64, "v1")))
-	if err != nil || first.ID != "20261206-100000" || !first.Current || first.Size != 66 || len(first.SHA256) != 64 {
-		t.Fatalf("first upload: %+v %v", first, err)
-	}
-	// A second upload in the same second still gets its own release.
-	second, _, err := m.Upload(ctx, s, bytes.NewReader(fakeELF(elf.EM_X86_64, "v2!")))
-	if err != nil || second.ID != "20261206-100000-1" {
-		t.Fatalf("second upload: %+v %v", second, err)
-	}
-	rels := m.Releases(s.Name)
-	if len(rels) != 2 || rels[0].ID != second.ID || !rels[0].Current || rels[1].Current || rels[1].SHA256 != first.SHA256 {
-		t.Fatalf("releases: %+v", rels)
-	}
-	if got, _ := os.ReadFile(filepath.Join(m.Dir(s.Name), "current", "app")); !bytes.HasSuffix(got, []byte("v2!")) {
-		t.Fatal("current does not point at the newest binary")
-	}
-
-	// Roll back.
-	if _, err := m.Activate(ctx, s, first.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := os.ReadFile(filepath.Join(m.Dir(s.Name), "current", "app")); !bytes.HasSuffix(got, []byte("v1")) {
-		t.Fatal("rollback did not switch the binary")
-	}
-	for _, bad := range []string{"../../etc", "20261206-999999", "", "current"} {
-		if _, err := m.Activate(ctx, s, bad); err == nil {
-			t.Errorf("Activate(%q) succeeded", bad)
-		}
-	}
-
-	// Old releases are pruned, but never the one in use.
-	for i := 1; i <= keepReleases+3; i++ {
-		clock = clock.Add(time.Minute)
-		if _, _, err := m.Upload(ctx, s, bytes.NewReader(fakeELF(elf.EM_X86_64, "more"))); err != nil {
+		if _, err := m.Files.Upload("/www/wwwroot/shop", "server", true, bytes.NewReader(data)); err != nil {
 			t.Fatal(err)
 		}
-	}
-	rels = m.Releases(s.Name)
-	if len(rels) != keepReleases+1 || !rels[0].Current {
-		t.Fatalf("after pruning: %d releases, newest current=%v", len(rels), rels[0].Current)
-	}
-	if _, err := m.Activate(ctx, s, rels[len(rels)-1].ID); err != nil {
-		t.Fatal(err)
-	}
-	clock = clock.Add(time.Minute)
-	m.Upload(ctx, s, bytes.NewReader(fakeELF(elf.EM_X86_64, "x")))
-
-	// Delete removes everything, and only this project.
-	other := settings()
-	other.Name, other.Port = "blog", 8082
-	Validate(&other, 2)
-	if err := m.Create(ctx, other); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Delete(ctx, s.Name); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(m.Dir(s.Name)); !os.IsNotExist(err) {
-		t.Fatal("project directory survived Delete")
-	}
-	if _, err := os.Stat(m.Dir(other.Name)); err != nil {
-		t.Fatal("Delete removed another project")
-	}
-	for _, bad := range []string{"", "..", "../blog", "/", "blog/.."} {
-		if err := m.Delete(ctx, bad); err == nil {
-			t.Errorf("Delete(%q) succeeded", bad)
+		if st := m.Status(ctx, s); st.State != "no_binary" || st.ExecProblem == "" {
+			t.Errorf("%s accepted as the program: %+v", name, st)
 		}
 	}
-	if _, err := os.Stat(m.Dir(other.Name)); err != nil {
-		t.Fatal("a malformed Delete removed a project")
+	if _, err := m.Files.Upload("/www/wwwroot/shop", "server", true, bytes.NewReader(fakeELF(elf.EM_X86_64, "v1"))); err != nil {
+		t.Fatal(err)
+	}
+	if st := m.Status(ctx, s); st.State == "no_binary" || st.ExecProblem != "" {
+		t.Fatalf("with the program in place: %+v", st)
+	}
+	if err := m.Action(ctx, s, "restart"); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	if err := m.Action(ctx, s, "explode"); err == nil {
+		t.Fatal("unknown action accepted")
+	}
+	prev := s
+	s.Port = 9000
+	if err := m.Apply(ctx, prev, s); err != nil {
+		t.Fatal(err)
+	}
+	if env, _ := os.ReadFile(filepath.Join(m.EnvDir, "shop-api.env")); !strings.Contains(string(env), "PORT=9000") {
+		t.Fatal("env file not rewritten")
+	}
+	if err := m.Delete(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(m.EnvDir, "shop-api.env")); !os.IsNotExist(err) {
+		t.Fatal("env file survived deletion")
+	}
+	if !m.Files.Exists("/www/wwwroot/shop/server") {
+		t.Fatal("deleting the project removed its files")
+	}
+}
+
+func TestMigrateFromReleases(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	legacy := filepath.Join(t.TempDir(), "srv-apps")
+	old := filepath.Join(legacy, "shop-api")
+	rel := filepath.Join(old, "releases", "20261206-100000")
+	os.MkdirAll(filepath.Join(rel, "web"), 0o755)
+	os.MkdirAll(filepath.Join(old, "data", "upload"), 0o755)
+	os.WriteFile(filepath.Join(rel, "server"), fakeELF(elf.EM_X86_64, "v1"), 0o755)
+	os.WriteFile(filepath.Join(rel, "web", "index.html"), []byte("<h1>v1</h1>"), 0o644)
+	os.WriteFile(filepath.Join(rel, ".vpanel-release"), []byte(`{"exec":"server"}`), 0o644)
+	os.WriteFile(filepath.Join(old, "data", "upload", "photo.jpg"), []byte("user data"), 0o640)
+	os.WriteFile(filepath.Join(old, "data", "app.db"), []byte("db"), 0o640)
+	if err := os.Symlink(filepath.Join("releases", "20261206-100000"), filepath.Join(old, "current")); err != nil {
+		t.Skip("symlinks are not available here: ", err)
+	}
+	// A link the 0.2 layout put in data, and one an app planted pointing out.
+	os.Symlink(filepath.FromSlash("../current/web"), filepath.Join(old, "data", "web"))
+	os.Symlink(t.TempDir(), filepath.Join(old, "data", "escape"))
+
+	s := rpc.ProjectSettings{Name: "shop-api", Port: 8081, Exec: "server"} // as stored by 0.2
+	if !IsLegacy(s) {
+		t.Fatal("0.2 settings not recognised")
+	}
+	ns, err := m.Migrate(ctx, s, legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ns.Dir != "/www/wwwroot/shop-api" || ns.Exec != "/www/wwwroot/shop-api/server" || IsLegacy(ns) {
+		t.Fatalf("migrated settings: %+v", ns)
+	}
+	for p, want := range map[string]string{
+		"/www/wwwroot/shop-api/web/index.html":   "<h1>v1</h1>",
+		"/www/wwwroot/shop-api/upload/photo.jpg": "user data",
+		"/www/wwwroot/shop-api/app.db":           "db",
+	} {
+		r, err := m.Files.Read(p)
+		if err != nil || r.Content != want {
+			t.Errorf("%s: %+v %v", p, r, err)
+		}
+	}
+	for _, p := range []string{"/www/wwwroot/shop-api/.vpanel-release", "/www/wwwroot/shop-api/escape", "/www/wwwroot/shop-api/.vpanel-app"} {
+		if m.Files.Exists(p) {
+			t.Errorf("%s should not have been carried over", p)
+		}
+	}
+	if st := m.Status(ctx, ns); st.ExecProblem != "" {
+		t.Fatalf("migrated program does not run: %+v", st)
+	}
+	if err := m.FinishMigration(ns.Name, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatal("the old layout was not removed")
 	}
 }

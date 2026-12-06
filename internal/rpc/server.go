@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -69,12 +70,25 @@ type handler func(ctx context.Context, c *Call, body []byte) (any, error)
 // rather than JSON. params come from the query string.
 type StreamHandler func(ctx context.Context, c *Call, params url.Values, body io.Reader) (any, error)
 
+// Download is what a download method returns: a body streamed back to the
+// caller as is. Size is -1 when not known in advance.
+type Download struct {
+	Body io.ReadCloser
+	Name string
+	Size int64
+}
+
+// DownloadHandler is a method whose reply is a file rather than JSON.
+type DownloadHandler func(ctx context.Context, c *Call, params url.Values) (*Download, error)
+
 type method struct {
 	level Level
 	fn    handler
 	// stream, when set, replaces fn; maxBytes bounds its body.
 	stream   StreamHandler
 	maxBytes int64
+	// download, when set, replaces fn and streams a file back.
+	download DownloadHandler
 }
 
 type Server struct {
@@ -118,6 +132,15 @@ func RegisterStream(s *Server, name string, level Level, maxBytes int64, fn Stre
 		panic("rpc: duplicate method " + name)
 	}
 	s.methods[name] = method{level: level, stream: fn, maxBytes: maxBytes}
+}
+
+// RegisterDownload binds a method that streams a file back. It goes through
+// the same peer and session checks as every other method.
+func RegisterDownload(s *Server, name string, level Level, fn DownloadHandler) {
+	if _, dup := s.methods[name]; dup {
+		panic("rpc: duplicate method " + name)
+	}
+	s.methods[name] = method{level: level, download: fn}
 }
 
 type peerKey struct{}
@@ -189,6 +212,24 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.Session = sess
+	}
+
+	if m.download != nil {
+		d, err := m.download(r.Context(), c, r.URL.Query())
+		if err != nil {
+			s.fail(w, name, err)
+			return
+		}
+		defer d.Body.Close()
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set(hdrName, url.PathEscape(d.Name))
+		if d.Size >= 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(d.Size, 10))
+		}
+		if _, err := io.Copy(w, d.Body); err != nil {
+			s.log.Warn("rpc: download interrupted", "method", name, "err", err)
+		}
+		return
 	}
 
 	if m.stream != nil {

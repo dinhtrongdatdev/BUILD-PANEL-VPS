@@ -54,6 +54,7 @@ func newStack(t testing.TB) *stack {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { c.Close() })
 	rpcSrv := httptest.NewServer(c.RPCServer(0))
 	t.Cleanup(rpcSrv.Close)
 	addr := rpcSrv.Listener.Addr().String()
@@ -593,7 +594,7 @@ func TestRequestsAnotherSiteTriggersAreNotCountedAsProbes(t *testing.T) {
 	}
 }
 
-func TestProjectRoutesAreWiredAndGuarded(t *testing.T) {
+func TestProjectAndFileRoutesAreWiredAndGuarded(t *testing.T) {
 	s := newStack(t)
 	s.signIn()
 
@@ -601,7 +602,7 @@ func TestProjectRoutesAreWiredAndGuarded(t *testing.T) {
 	if list.status != 200 {
 		t.Fatalf("list: %d %s", list.status, list.body)
 	}
-	if d, _ := list.json(t)["defaults"].(map[string]any); d["next_port"] != float64(8081) {
+	if d, _ := list.json(t)["defaults"].(map[string]any); d["next_port"] != float64(8081) || d["root"] != "/www/wwwroot" {
 		t.Fatalf("defaults: %v", list.json(t)["defaults"])
 	}
 	if r := s.get("/api/projects/nope"); r.status != 404 || r.errCode(t) != "not_found" {
@@ -610,31 +611,55 @@ func TestProjectRoutesAreWiredAndGuarded(t *testing.T) {
 	if r := s.get("/api/projects/nope/logs?lines=99999"); r.status != 400 {
 		t.Errorf("bad lines: %d %s", r.status, r.body)
 	}
-	// Anything that changes what runs on the server needs the 2FA re-check,
-	// and that is decided in the core, not here.
+	// Anything that changes what runs, or as whom, needs the 2FA re-check.
 	for _, c := range []struct {
-		method, path string
-		body         any
+		path string
+		body any
 	}{
-		{"POST", "/api/projects", map[string]any{"name": "shop", "port": 8081}},
-		{"POST", "/api/projects/shop", map[string]any{"port": 8082}},
-		{"POST", "/api/projects/shop/delete", map[string]any{}},
-		{"POST", "/api/projects/shop/rollback", map[string]any{"release": "20261206-100000"}},
+		{"/api/projects", map[string]any{"name": "shop", "exec": "/www/wwwroot/shop/app", "port": 8081}},
+		{"/api/projects/shop", map[string]any{"exec": "/www/wwwroot/shop/app", "port": 8082}},
+		{"/api/projects/shop/delete", map[string]any{}},
+		{"/api/projects/shop/fix-permissions", map[string]any{}},
 	} {
-		if r := s.do(c.method, c.path, c.body, apiHdr); r.status != 403 || r.errCode(t) != "elevation_required" {
-			t.Errorf("%s %s: %d %s", c.method, c.path, r.status, r.body)
+		if r := s.post(c.path, c.body); r.status != 403 || r.errCode(t) != "elevation_required" {
+			t.Errorf("POST %s: %d %s", c.path, r.status, r.body)
 		}
 	}
-	up := s.do("PUT", "/api/projects/shop/binary", "not-a-binary", map[string]string{"Content-Type": "application/octet-stream", "X-Requested-With": "vpanel"})
-	if up.status != 403 || up.errCode(t) != "elevation_required" {
-		t.Errorf("upload without elevation: %d %s", up.status, up.body)
+	// The name in the URL is the one that counts, whatever the body says.
+	if r := s.post("/api/projects/shop/action", map[string]any{"name": "other", "action": "stop"}); r.status != 404 {
+		t.Errorf("action on unknown project: %d %s", r.status, r.body)
 	}
-	// And an upload is a state change like any other: no custom header, no entry.
-	if r := s.do("PUT", "/api/projects/shop/binary", "x", map[string]string{"Content-Type": "application/octet-stream"}); r.status != 403 || r.errCode(t) != "bad_origin" {
+
+	// File manager: upload, list, download.
+	octet := map[string]string{"Content-Type": "application/octet-stream", "X-Requested-With": "vpanel"}
+	if r := s.do("PUT", "/api/files/upload?dir=/www/wwwroot&name=hello.txt", "xin chao", octet); r.status != 200 {
+		t.Fatalf("upload: %d %s", r.status, r.body)
+	}
+	if r := s.do("PUT", "/api/files/upload?dir=/www/wwwroot&name=hello.txt", "x", octet); r.status != 409 || r.errCode(t) != "exists" {
+		t.Errorf("upload over an existing file: %d %s", r.status, r.body)
+	}
+	// An upload is a state change like any other: no custom header, no entry.
+	if r := s.do("PUT", "/api/files/upload?dir=/www/wwwroot&name=x.txt", "x", map[string]string{"Content-Type": "application/octet-stream"}); r.status != 403 || r.errCode(t) != "bad_origin" {
 		t.Errorf("upload without the CSRF header: %d %s", r.status, r.body)
 	}
-	// The name in the URL is the one that counts, whatever the body says.
-	if r := s.do("POST", "/api/projects/shop/action", map[string]any{"name": "other", "action": "stop"}, apiHdr); r.status != 404 {
-		t.Errorf("action on unknown project: %d %s", r.status, r.body)
+	if r := s.get("/api/files?path=/www/wwwroot"); r.status != 200 || !strings.Contains(r.body, `"name":"hello.txt"`) {
+		t.Fatalf("list: %d %s", r.status, r.body)
+	}
+	dl := s.get("/api/files/download?path=/www/wwwroot/hello.txt")
+	if dl.status != 200 || dl.body != "xin chao" {
+		t.Fatalf("download: %d %q", dl.status, dl.body)
+	}
+	// A downloaded file is never rendered in the panel's origin.
+	if cd := dl.header.Get("Content-Disposition"); !strings.HasPrefix(cd, "attachment;") {
+		t.Errorf("Content-Disposition: %q", cd)
+	}
+	if csp := dl.header.Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") || dl.header.Get("Content-Type") != "application/octet-stream" {
+		t.Errorf("download headers: %v", dl.header)
+	}
+	if r := s.get("/api/files/download?path=/etc/passwd"); r.status != 400 {
+		t.Errorf("download outside the area: %d %s", r.status, r.body)
+	}
+	if r := s.get("/api/files/read?path=/www/wwwroot/../../etc/shadow"); r.status != 400 {
+		t.Errorf("read with ..: %d %s", r.status, r.body)
 	}
 }

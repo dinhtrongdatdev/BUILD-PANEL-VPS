@@ -45,6 +45,18 @@ func (p Paths) AppsDir() string {
 	return "/srv/apps"
 }
 
+// WWWBase holds wwwroot/ (what the file manager and projects work in) and
+// the recycle bin. In development it sits with the rest of the dev state.
+func (p Paths) WWWBase() string {
+	if DevMode() {
+		return filepath.Join(p.DataDir, "www")
+	}
+	return "/www"
+}
+
+// AppEnvDir holds each project's environment file, root-only.
+func (p Paths) AppEnvDir() string { return filepath.Join(p.ConfDir, "apps") }
+
 // FirewallPending is a ruleset that is live but not yet confirmed.
 func (p Paths) FirewallPending() string { return filepath.Join(p.ConfDir, "nftables.nft.pending") }
 

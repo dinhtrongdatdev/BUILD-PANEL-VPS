@@ -1,12 +1,14 @@
-// Package goapp runs uploaded Go binaries as systemd services: one dedicated
-// system user per project, automatic start at boot, automatic restart when
-// the process dies, a sandbox, resource limits sized for the VPS, versioned
-// releases with rollback, and logs from the journal.
+// Package goapp runs Go programs as systemd services, aaPanel style: the
+// files are put in place with the file manager, and a project points at the
+// program. Each project gets a dedicated system user that owns its folder,
+// automatic start at boot, automatic restart when the process dies, a
+// sandbox, resource limits sized for the VPS, and logs from the journal.
 package goapp
 
 import (
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 
@@ -24,30 +26,33 @@ const (
 	maxArgLen   = 4096
 	maxEnv      = 128
 	maxEnvValue = 8192
-	maxWritable = 16
-	maxExecPath = 255
+	maxPath     = 512
 )
 
-// reSegment is one path segment the panel accepts for names it has to
-// create or link on disk.
-var reSegment = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+// Root is where every project lives.
+const Root = "/www/wwwroot"
 
-func validSegment(s string) bool {
-	return reSegment.MatchString(s) && s != "." && s != ".." && !strings.HasPrefix(s, reservedPrefix)
-}
+// reSegment is one path component the panel accepts in a project's paths.
+// No spaces, quotes or "%": the paths go into a systemd unit as they are.
+var reSegment = regexp.MustCompile(`^[A-Za-z0-9._@+-]{1,128}$`)
 
-// validRelPath accepts a relative path of safe segments ("server", "bin/api").
-func validRelPath(p string) bool {
-	if p == "" || len(p) > maxExecPath {
-		return false
+// validPath accepts an absolute path strictly below Root made of safe
+// components, and returns it cleaned.
+func validPath(p, what string) (string, error) {
+	if len(p) > maxPath || !strings.HasPrefix(p, Root+"/") {
+		return "", fmt.Errorf("%s phải nằm trong %s", what, Root)
 	}
-	for _, seg := range strings.Split(p, "/") {
-		if !validSegment(seg) {
-			return false
+	p = strings.TrimSuffix(p, "/")
+	for _, seg := range strings.Split(strings.TrimPrefix(p, Root+"/"), "/") {
+		if !reSegment.MatchString(seg) || seg == "." || seg == ".." {
+			return "", fmt.Errorf("%s chỉ được gồm chữ, số và . _ - @ + (không dấu cách): %q", what, validate.Clip(p, 80))
 		}
 	}
-	return true
+	return p, nil
 }
+
+// Contains reports whether dir is a or holds b.
+func Contains(a, b string) bool { return a == b || strings.HasPrefix(b, a+"/") }
 
 var reEnvKey = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 
@@ -119,24 +124,18 @@ func Validate(s *rpc.ProjectSettings, cores int) error {
 	default:
 		return errors.New("mức sandbox phải là strict, standard hoặc compat")
 	}
-	if s.Exec != "" && !validRelPath(s.Exec) {
-		return errors.New("đường dẫn file thực thi không hợp lệ (ví dụ đúng: server hoặc bin/api)")
+	if s.Exec == "" {
+		return errors.New("hãy chọn file chạy của project")
 	}
-	if s.Writable == nil {
-		s.Writable = []string{}
+	var err error
+	if s.Exec, err = validPath(s.Exec, "File chạy"); err != nil {
+		return err
 	}
-	if len(s.Writable) > maxWritable {
-		return fmt.Errorf("tối đa %d thư mục ghi được", maxWritable)
+	if s.Dir == "" {
+		s.Dir = path.Dir(s.Exec)
 	}
-	seenDir := map[string]bool{}
-	for _, w := range s.Writable {
-		if !validSegment(w) {
-			return fmt.Errorf("tên thư mục ghi được không hợp lệ: %q (chỉ tên thư mục cấp trên cùng, ví dụ upload)", validate.Clip(w, 40))
-		}
-		if seenDir[w] {
-			return fmt.Errorf("thư mục %s bị khai báo hai lần", w)
-		}
-		seenDir[w] = true
+	if s.Dir, err = validPath(s.Dir, "Thư mục chạy"); err != nil {
+		return errors.New("thư mục chạy phải là một thư mục con của " + Root + " (không được là chính " + Root + ")")
 	}
 	if s.MemoryMaxMB != 0 && (s.MemoryMaxMB < 16 || s.MemoryMaxMB > 1<<20) {
 		return errors.New("giới hạn RAM phải từ 16 MB trở lên (0 = không giới hạn)")
@@ -190,20 +189,22 @@ func RenderEnv(s rpc.ProjectSettings) string {
 	return b.String()
 }
 
-// RenderUnit produces the systemd unit for a project rooted at dir
-// (/srv/apps/<name>). s must have passed Validate.
-func RenderUnit(s rpc.ProjectSettings, dir string) string {
+// RenderUnit produces the systemd unit for a project. s must have passed
+// Validate; physical maps a path under Root to where it is on disk (the
+// identity on a server). envFile is the project's environment file.
+func RenderUnit(s rpc.ProjectSettings, physical func(string) string, envFile string) string {
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
 	user := UserName(s.Name)
+	exec, dir := physical(s.Exec), physical(s.Dir)
 
 	w("# Managed by VPanel. Edit the project in the panel instead.")
 	w("[Unit]")
 	w("Description=VPanel Go project %s", s.Name)
 	w("After=network.target")
-	// Nothing to run until a binary has been uploaded: skip quietly instead
-	// of failing in a loop.
-	w("ConditionPathExists=%s/current/%s", dir, appLink)
+	// Nothing to run until the program is in place: skip quietly instead of
+	// failing in a loop.
+	w("ConditionPathExists=%s", exec)
 	// Never give up restarting.
 	w("StartLimitIntervalSec=0")
 	w("")
@@ -211,15 +212,14 @@ func RenderUnit(s rpc.ProjectSettings, dir string) string {
 	w("Type=simple")
 	w("User=%s", user)
 	w("Group=%s", user)
-	w("WorkingDirectory=%s/data", dir)
-	// Every release has this link to its program, whatever it is called.
-	exec := []string{dir + "/current/" + appLink}
+	w("WorkingDirectory=%s", dir)
+	cmd := []string{exec}
 	for _, a := range s.Args {
-		exec = append(exec, quoteExec(a))
+		cmd = append(cmd, quoteExec(a))
 	}
-	w("ExecStart=%s", strings.Join(exec, " "))
-	w("EnvironmentFile=%s/env", dir)
-	// Back at once after a crash, then back off so a binary that dies on
+	w("ExecStart=%s", strings.Join(cmd, " "))
+	w("EnvironmentFile=%s", envFile)
+	// Back at once after a crash, then back off so a program that dies on
 	// start does not spin the CPU: 1s, growing to 30s.
 	w("Restart=always")
 	w("RestartSec=1")
@@ -251,7 +251,8 @@ func RenderUnit(s rpc.ProjectSettings, dir string) string {
 		w("AmbientCapabilities=")
 		w("ProtectHome=yes")
 		w("RestrictSUIDSGID=yes")
-		w("ReadWritePaths=%s/data", dir)
+		// The project's folder is the only place it may write.
+		w("ReadWritePaths=%s", dir)
 	}
 	switch s.Sandbox {
 	case SandboxStandard:

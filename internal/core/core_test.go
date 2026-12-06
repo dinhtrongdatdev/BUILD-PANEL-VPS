@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -60,6 +59,7 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { c.Close() })
 	h := &harness{t: t, core: c, db: db, now: time.Unix(1_800_000_000, 0), pass: res.Password}
 	c.SetClock(func() time.Time { return h.now })
 
@@ -706,121 +706,219 @@ func testELF(tail string) []byte {
 	return b.Bytes()
 }
 
-func (h *harness) upload(m rpc.Meta, name string, data []byte) (*rpc.ProjectUploadResp, error) {
-	raw, err := h.client.InvokeStream(context.Background(), rpc.MProjectsUpload, m, url.Values{"name": {name}}, bytes.NewReader(data), int64(len(data)))
+func (h *harness) upload(m rpc.Meta, dir, name string, data []byte, overwrite bool) (*rpc.FileUploadResp, error) {
+	params := url.Values{"dir": {dir}, "name": {name}}
+	if overwrite {
+		params.Set("overwrite", "1")
+	}
+	raw, err := h.client.InvokeStream(context.Background(), rpc.MFilesUpload, m, params, bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, err
 	}
-	out := new(rpc.ProjectUploadResp)
+	out := new(rpc.FileUploadResp)
 	return out, json.Unmarshal(raw, out)
+}
+
+func (h *harness) download(m rpc.Meta, p string) ([]byte, string, error) {
+	body, name, _, err := h.client.InvokeDownload(context.Background(), rpc.MFilesDownload, m, url.Values{"path": {p}})
+	if err != nil {
+		return nil, "", err
+	}
+	defer body.Close()
+	b, err := io.ReadAll(body)
+	return b, name, err
+}
+
+func TestFileManagerOverRPC(t *testing.T) {
+	h := newHarness(t)
+	m, _, _ := h.signIn()
+
+	// Nothing without a session, not even reading.
+	_, err := call[rpc.FilePathReq, rpc.FileListResp](h, rpc.MFilesList, rpc.Meta{ClientIP: adminIP}, &rpc.FilePathReq{})
+	wantCode(t, err, 401, "unauthorized")
+	_, err = h.upload(rpc.Meta{ClientIP: adminIP}, "/www/wwwroot", "x", []byte("x"), false)
+	wantCode(t, err, 401, "unauthorized")
+	_, _, err = h.download(rpc.Meta{ClientIP: adminIP}, "/www/wwwroot/x")
+	wantCode(t, err, 401, "unauthorized")
+
+	if _, err := call[rpc.FilePathReq, rpc.FileEntryResp](h, rpc.MFilesMkdir, m, &rpc.FilePathReq{Path: "/www/wwwroot/site"}); err != nil {
+		t.Fatal(err)
+	}
+	up, err := h.upload(m, "/www/wwwroot/site", "index.html", []byte("<h1>hi</h1>"), false)
+	if err != nil || up.Entry.Path != "/www/wwwroot/site/index.html" || up.Entry.Size != 11 {
+		t.Fatalf("upload: %+v %v", up, err)
+	}
+	_, err = h.upload(m, "/www/wwwroot/site", "index.html", []byte("again"), false)
+	wantCode(t, err, 409, "exists")
+	if _, err := h.upload(m, "/www/wwwroot/site", "index.html", []byte("<h1>v2</h1>"), true); err != nil {
+		t.Fatalf("overwrite: %v", err)
+	}
+	// A Linux program is made executable on upload.
+	bin, err := h.upload(m, "/www/wwwroot/site", "server", testELF("x"), false)
+	if err != nil || (!bin.Entry.Executable && runtime.GOOS == "linux") {
+		t.Fatalf("binary upload: %+v %v", bin, err)
+	}
+
+	list, err := call[rpc.FilePathReq, rpc.FileListResp](h, rpc.MFilesList, m, &rpc.FilePathReq{Path: "/www/wwwroot/site"})
+	if err != nil || len(list.Entries) != 2 || list.Parent != "/www/wwwroot" {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	rd, err := call[rpc.FilePathReq, rpc.FileReadResp](h, rpc.MFilesRead, m, &rpc.FilePathReq{Path: "/www/wwwroot/site/index.html"})
+	if err != nil || rd.Content != "<h1>v2</h1>" {
+		t.Fatalf("read: %+v %v", rd, err)
+	}
+	_, err = call[rpc.FilePathReq, rpc.FileReadResp](h, rpc.MFilesRead, m, &rpc.FilePathReq{Path: "/www/wwwroot/site/server"})
+	wantCode(t, err, 415, "binary")
+	if _, err := call[rpc.FileWriteReq, rpc.FileEntryResp](h, rpc.MFilesWrite, m, &rpc.FileWriteReq{Path: rd.Path, Content: "edited", ExpectMTimeMs: rd.MTimeMs}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	_, err = call[rpc.FileWriteReq, rpc.FileEntryResp](h, rpc.MFilesWrite, m, &rpc.FileWriteReq{Path: rd.Path, Content: "stale", ExpectMTimeMs: rd.MTimeMs - 5000})
+	wantCode(t, err, 409, "conflict")
+	data, name, err := h.download(m, "/www/wwwroot/site/index.html")
+	if err != nil || string(data) != "edited" || name != "index.html" {
+		t.Fatalf("download: %q %q %v", data, name, err)
+	}
+	zipped, name, err := h.download(m, "/www/wwwroot/site")
+	if err != nil || name != "site.zip" || !bytes.HasPrefix(zipped, []byte("PK")) {
+		t.Fatalf("folder download: %d bytes, %q, %v", len(zipped), name, err)
+	}
+
+	// Paths outside the area are refused, however they are written.
+	for _, p := range []string{"/etc/passwd", "/www/wwwroot/../../etc/passwd", "/www/.recycle", "/www", "relative/path", "/www/wwwroot2/x"} {
+		_, err := call[rpc.FilePathReq, rpc.FileReadResp](h, rpc.MFilesRead, m, &rpc.FilePathReq{Path: p})
+		wantCode(t, err, 400, "invalid")
+		_, _, err = h.download(m, p)
+		wantCode(t, err, 400, "invalid")
+	}
+
+	// Delete goes to the bin, and comes back.
+	if _, err := call[rpc.FileDeleteReq, rpc.Empty](h, rpc.MFilesDelete, m, &rpc.FileDeleteReq{Paths: []string{"/www/wwwroot/site/index.html"}}); err != nil {
+		t.Fatal(err)
+	}
+	bin2, err := call[rpc.Empty, rpc.TrashResp](h, rpc.MFilesTrash, m, &rpc.Empty{})
+	if err != nil || len(bin2.Items) != 1 || bin2.Items[0].OrigDir != "/www/wwwroot/site" {
+		t.Fatalf("trash: %+v %v", bin2, err)
+	}
+	if _, err := call[rpc.TrashIDReq, rpc.Empty](h, rpc.MFilesRestore, m, &rpc.TrashIDReq{ID: bin2.Items[0].ID}); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if rd, err := call[rpc.FilePathReq, rpc.FileReadResp](h, rpc.MFilesRead, m, &rpc.FilePathReq{Path: "/www/wwwroot/site/index.html"}); err != nil || rd.Content != "edited" {
+		t.Fatalf("after restore: %+v %v", rd, err)
+	}
+	_, err = call[rpc.FileChmodReq, rpc.Empty](h, rpc.MFilesChmod, m, &rpc.FileChmodReq{Paths: []string{"/www/wwwroot/site/server"}, Mode: "4755"})
+	wantCode(t, err, 400, "invalid")
+	_, err = call[rpc.FileChownReq, rpc.Empty](h, rpc.MFilesChown, m, &rpc.FileChownReq{Paths: []string{"/www/wwwroot/site"}, Owner: "nobody"})
+	wantCode(t, err, 400, "invalid")
+
+	// Every change is in the audit log.
+	al, _ := call[rpc.ListReq, rpc.AuditListResp](h, rpc.MAuditList, m, &rpc.ListReq{Limit: 100, Query: "file."})
+	seen := map[string]bool{}
+	for _, it := range al.Items {
+		seen[it.Action] = true
+	}
+	for _, want := range []string{"file.mkdir", "file.upload", "file.save", "file.delete", "file.restore", "file.chmod"} {
+		if !seen[want] {
+			t.Errorf("audit log is missing %s", want)
+		}
+	}
 }
 
 func TestProjectsLifecycle(t *testing.T) {
 	h := newHarness(t)
 	m, secret, _ := h.signIn()
-	spec := &rpc.ProjectSettings{Name: "shop-api", Port: 8081, Env: []rpc.EnvVar{{Key: "DB_PASSWORD", Value: "s3cret"}}}
+	spec := &rpc.ProjectSettings{Name: "shop-api", Exec: "/www/wwwroot/shop/server", Port: 8081, Env: []rpc.EnvVar{{Key: "DB_PASSWORD", Value: "s3cret"}}}
 
-	// Deciding what code runs on the server needs the 2FA re-check...
+	// Deciding what runs, and as whom, needs the 2FA re-check...
 	_, err := call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, spec)
 	wantCode(t, err, 403, "elevation_required")
-	_, err = h.upload(m, "shop-api", testELF("v1"))
-	wantCode(t, err, 403, "elevation_required")
-	_, err = call[rpc.ProjectNameReq, rpc.Empty](h, rpc.MProjectsDelete, m, &rpc.ProjectNameReq{Name: "shop-api"})
-	wantCode(t, err, 403, "elevation_required")
-	// ...and a half-signed-in or unknown caller gets nothing at all.
+	// ...and an unknown caller gets nothing at all.
 	_, err = call[rpc.Empty, rpc.ProjectListResp](h, rpc.MProjectsList, rpc.Meta{ClientIP: adminIP}, &rpc.Empty{})
-	wantCode(t, err, 401, "unauthorized")
-	_, err = h.upload(rpc.Meta{ClientIP: adminIP}, "shop-api", testELF("v1"))
 	wantCode(t, err, 401, "unauthorized")
 
 	if _, err := call[rpc.CodeReq, rpc.ElevateResp](h, rpc.MAuthElevate, m, &rpc.CodeReq{Code: h.code(secret)}); err != nil {
 		t.Fatal(err)
 	}
+	// The program does not exist yet: the project is made, waiting for it.
 	p, err := call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, spec)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if p.User != "app-shop-api" || p.Status.State != "no_binary" || p.Sandbox != "strict" || len(p.Env) != 1 {
+	if p.User != "app-shop-api" || p.Dir != "/www/wwwroot/shop" || p.Status.State != "no_binary" || !strings.Contains(p.Status.ExecProblem, "Không thấy") {
 		t.Fatalf("created project: %+v", p)
+	}
+	// Its folder was made.
+	if l, err := call[rpc.FilePathReq, rpc.FileListResp](h, rpc.MFilesList, m, &rpc.FilePathReq{Path: "/www/wwwroot/shop"}); err != nil || len(l.Entries) != 0 {
+		t.Fatalf("project folder: %+v %v", l, err)
+	}
+	// Something that is not a program is named as the problem.
+	h.upload(m, "/www/wwwroot/shop", "server", []byte("#!/bin/sh\necho hi\n"), false)
+	got, _ := call[rpc.ProjectNameReq, rpc.Project](h, rpc.MProjectsGet, m, &rpc.ProjectNameReq{Name: "shop-api"})
+	if got.Status.State != "no_binary" || !strings.Contains(got.Status.ExecProblem, "không phải chương trình Linux") {
+		t.Fatalf("script as program: %+v", got.Status)
+	}
+	_, err = call[rpc.ProjectActionReq, rpc.ProjectStatus](h, rpc.MProjectsAction, m, &rpc.ProjectActionReq{Name: "shop-api", Action: "start"})
+	wantCode(t, err, 400, "project_error")
+	// The real program: now it can run.
+	if _, err := h.upload(m, "/www/wwwroot/shop", "server", testELF("v1"), true); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = call[rpc.ProjectNameReq, rpc.Project](h, rpc.MProjectsGet, m, &rpc.ProjectNameReq{Name: "shop-api"})
+	if got.Status.State == "no_binary" || got.Status.ExecProblem != "" || len(got.Env) != 1 {
+		t.Fatalf("with the program in place: %+v", got)
+	}
+	if _, err := call[rpc.ProjectActionReq, rpc.ProjectStatus](h, rpc.MProjectsAction, m, &rpc.ProjectActionReq{Name: "shop-api", Action: "restart"}); err != nil {
+		t.Fatalf("restart: %v", err)
 	}
 
 	// Rules.
 	_, err = call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, spec)
 	wantCode(t, err, 409, "exists")
-	_, err = call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, &rpc.ProjectSettings{Name: "blog", Port: 8081})
-	wantCode(t, err, 400, "invalid")
-	_, err = call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, &rpc.ProjectSettings{Name: "blog", Port: 23456})
-	wantCode(t, err, 400, "invalid") // the panel's own port
-	_, err = call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, &rpc.ProjectSettings{Name: "../etc", Port: 8090})
-	wantCode(t, err, 400, "invalid")
-	_, err = call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, &rpc.ProjectSettings{Name: "blog", Port: 8090, Env: []rpc.EnvVar{{Key: "PORT", Value: "1"}}})
-	wantCode(t, err, 400, "invalid")
+	for name, bad := range map[string]*rpc.ProjectSettings{
+		"same port":           {Name: "blog", Exec: "/www/wwwroot/blog/app", Port: 8081},
+		"panel port":          {Name: "blog", Exec: "/www/wwwroot/blog/app", Port: 23456},
+		"same folder":         {Name: "blog", Exec: "/www/wwwroot/shop/other", Port: 8090},
+		"folder inside":       {Name: "blog", Exec: "/www/wwwroot/shop/sub/app", Port: 8090},
+		"folder around":       {Name: "blog", Exec: "/www/wwwroot/x", Dir: "/www/wwwroot", Port: 8090},
+		"outside the root":    {Name: "blog", Exec: "/usr/bin/env", Port: 8090},
+		"escape with ..":      {Name: "blog", Exec: "/www/wwwroot/../../bin/sh", Port: 8090},
+		"space in the path":   {Name: "blog", Exec: "/www/wwwroot/my blog/app", Port: 8090},
+		"no program":          {Name: "blog", Port: 8090},
+		"reserved env var":    {Name: "blog", Exec: "/www/wwwroot/blog/app", Port: 8090, Env: []rpc.EnvVar{{Key: "PORT", Value: "1"}}},
+		"name with traversal": {Name: "../etc", Exec: "/www/wwwroot/blog/app", Port: 8090},
+	} {
+		_, err := call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, bad)
+		var e *rpc.Error
+		if !errors.As(err, &e) || e.Status != 400 {
+			t.Errorf("%s: accepted or wrong error: %v", name, err)
+		}
+	}
 
-	// The list never carries environment values; the detail view does.
+	// The list never carries environment values.
 	list, err := call[rpc.Empty, rpc.ProjectListResp](h, rpc.MProjectsList, m, &rpc.Empty{})
-	if err != nil || len(list.Projects) != 1 || len(list.Projects[0].Env) != 0 || list.Defaults.NextPort != 8082 || list.Defaults.CPUCores < 1 {
+	if err != nil || len(list.Projects) != 1 || len(list.Projects[0].Env) != 0 || list.Defaults.NextPort != 8082 || list.Defaults.Root != "/www/wwwroot" {
 		t.Fatalf("list: %+v %v", list, err)
 	}
-	got, err := call[rpc.ProjectNameReq, rpc.Project](h, rpc.MProjectsGet, m, &rpc.ProjectNameReq{Name: "shop-api"})
-	if err != nil || len(got.Env) != 1 || got.Env[0].Value != "s3cret" {
-		t.Fatalf("get: %+v %v", got, err)
-	}
-
-	_, err = call[rpc.ProjectActionReq, rpc.ProjectStatus](h, rpc.MProjectsAction, m, &rpc.ProjectActionReq{Name: "shop-api", Action: "start"})
-	wantCode(t, err, 400, "project_error") // nothing uploaded yet
-	_, err = call[rpc.ProjectActionReq, rpc.ProjectStatus](h, rpc.MProjectsAction, m, &rpc.ProjectActionReq{Name: "shop-api", Action: "explode"})
-	wantCode(t, err, 400, "project_error")
-
-	// Upload: only a Linux binary for this machine is accepted.
-	_, err = h.upload(m, "shop-api", []byte("#!/bin/sh\nrm -rf /\n"))
-	wantCode(t, err, 400, "project_error")
-	_, err = h.upload(m, "no-such-project", testELF("v1"))
-	wantCode(t, err, 404, "not_found")
-	if err := os.Symlink("x", filepath.Join(t.TempDir(), "probe")); err == nil {
-		up, err := h.upload(m, "shop-api", testELF("v1"))
-		if err != nil || !up.Release.Current || len(up.Release.SHA256) != 64 {
-			t.Fatalf("upload: %+v %v", up, err)
-		}
-		h.now = h.now.Add(2 * time.Second)
-		up2, err := h.upload(m, "shop-api", testELF("v2"))
-		if err != nil || up2.Release.ID == up.Release.ID {
-			t.Fatalf("second upload: %+v %v", up2, err)
-		}
-		back, err := call[rpc.ProjectRollbackReq, rpc.Project](h, rpc.MProjectsRollback, m, &rpc.ProjectRollbackReq{Name: "shop-api", Release: up.Release.ID})
-		if err != nil || len(back.Releases) != 2 {
-			t.Fatalf("rollback: %+v %v", back, err)
-		}
-		for _, r := range back.Releases {
-			if r.Current != (r.ID == up.Release.ID) {
-				t.Fatalf("after rollback the current release is wrong: %+v", back.Releases)
-			}
-		}
-		_, err = call[rpc.ProjectRollbackReq, rpc.Project](h, rpc.MProjectsRollback, m, &rpc.ProjectRollbackReq{Name: "shop-api", Release: "../../etc"})
-		wantCode(t, err, 400, "project_error")
-	}
-
-	// Settings can change; the name cannot be used to reach another project.
-	upd, err := call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsUpdate, m, &rpc.ProjectSettings{Name: "shop-api", Port: 8085, Sandbox: "standard", MemoryMaxMB: 128})
+	// Settings change; the name in the request selects the project.
+	upd, err := call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsUpdate, m, &rpc.ProjectSettings{Name: "shop-api", Exec: "/www/wwwroot/shop/server", Port: 8085, Sandbox: "standard", MemoryMaxMB: 128})
 	if err != nil || upd.Port != 8085 || upd.Sandbox != "standard" {
 		t.Fatalf("update: %+v %v", upd, err)
 	}
-	_, err = call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsUpdate, m, &rpc.ProjectSettings{Name: "ghost", Port: 8086})
-	wantCode(t, err, 404, "not_found")
-
+	if _, err := call[rpc.ProjectNameReq, rpc.Project](h, rpc.MProjectsFixPerms, m, &rpc.ProjectNameReq{Name: "shop-api"}); err != nil {
+		t.Fatalf("fix permissions: %v", err)
+	}
 	logs, err := call[rpc.ProjectLogsReq, rpc.ProjectLogsResp](h, rpc.MProjectsLogs, m, &rpc.ProjectLogsReq{Name: "shop-api"})
 	if err != nil || logs.Entries == nil {
 		t.Fatalf("logs: %+v %v", logs, err)
 	}
-	_, err = call[rpc.ProjectLogsReq, rpc.ProjectLogsResp](h, rpc.MProjectsLogs, m, &rpc.ProjectLogsReq{Name: "ghost"})
-	wantCode(t, err, 404, "not_found")
 
+	// Deleting the project keeps its files.
 	if _, err := call[rpc.ProjectNameReq, rpc.Empty](h, rpc.MProjectsDelete, m, &rpc.ProjectNameReq{Name: "shop-api"}); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	_, err = call[rpc.ProjectNameReq, rpc.Project](h, rpc.MProjectsGet, m, &rpc.ProjectNameReq{Name: "shop-api"})
 	wantCode(t, err, 404, "not_found")
-	if _, err := os.Stat(h.core.apps.Dir("shop-api")); !os.IsNotExist(err) {
-		t.Fatal("project files survived deletion")
+	if l, err := call[rpc.FilePathReq, rpc.FileListResp](h, rpc.MFilesList, m, &rpc.FilePathReq{Path: "/www/wwwroot/shop"}); err != nil || len(l.Entries) != 1 {
+		t.Fatalf("files after deleting the project: %+v %v", l, err)
 	}
 
 	// Every change is in the audit trail, and secrets are not.
@@ -832,7 +930,7 @@ func TestProjectsLifecycle(t *testing.T) {
 			t.Fatalf("environment secret leaked into the audit log: %q", it.Detail)
 		}
 	}
-	for _, want := range []string{"project.create", "project.update", "project.delete"} {
+	for _, want := range []string{"project.create", "project.update", "project.fix_permissions", "project.restart", "project.delete"} {
 		if !seen[want] {
 			t.Errorf("audit log is missing %s (have %v)", want, seen)
 		}

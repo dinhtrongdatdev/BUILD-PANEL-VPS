@@ -22,6 +22,7 @@ import (
 	"vpanel/internal/auth"
 	"vpanel/internal/config"
 	"vpanel/internal/execx"
+	"vpanel/internal/files"
 	"vpanel/internal/firewall"
 	"vpanel/internal/goapp"
 	"vpanel/internal/rpc"
@@ -62,6 +63,7 @@ type Core struct {
 	stmtSession *sql.Stmt
 	banCap      *rateCap
 	apps        *goapp.Manager
+	fs          *files.Manager
 	projMu      sync.Mutex // serialises changes to projects
 	// decoy holds the cost parameters of the stored password hash; the
 	// unknown-user decoy check is made to cost exactly the same.
@@ -99,14 +101,18 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 		idle:    defaultIdle,
 		// At most a burst of 30 bans, then one every two seconds.
 		banCap: &rateCap{rate: 0.5, burst: 30},
-		// In development nothing is created in the system: no accounts, no
-		// units; only the file layout under the development directory.
-		apps: goapp.NewManager(run, paths.AppsDir(), runtime.GOARCH, dev),
 	}
+	fsm, err := files.New(paths.WWWBase(), !dev)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", paths.WWWBase(), err)
+	}
+	c.fs = fsm
+	// In development nothing is created in the system: no accounts, no
+	// units; only files under the development directory.
+	c.apps = goapp.NewManager(run, fsm, paths.AppEnvDir(), runtime.GOARCH, dev)
 	if err := c.reload(ctx); err != nil {
 		return nil, err
 	}
-	var err error
 	if c.stmtSession, err = db.PrepareContext(ctx,
 		`SELECT s.pub_id, s.user_id, u.username, s.stage, s.ip, s.last_seen, s.expires_at, s.elevated_until
 		 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ?`); err != nil {
@@ -118,6 +124,9 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 	auth.WarmDummy(c.decoyParams())
 	return c, nil
 }
+
+// Close releases what New opened.
+func (c *Core) Close() error { return c.fs.Close() }
 
 // reload refreshes the values cached from the settings table.
 func (c *Core) reload(ctx context.Context) error {
@@ -211,6 +220,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	defer c.Close()
 
 	webUID := -1
 	if !dev {
@@ -242,6 +252,8 @@ func Run(ctx context.Context, log *slog.Logger) error {
 
 	go c.sampler.Run(ctx)
 	go c.janitor(ctx)
+	// Projects from 0.2 move to the aaPanel-style layout.
+	c.migrateProjects(ctx)
 	// A firewall change that was never confirmed must not outlive its timer
 	// (for example across a reboot).
 	if err := c.fw.DropStalePending(ctx); err != nil {
@@ -304,8 +316,30 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MProjectsCreate, rpc.LevelElevated, c.projectsCreate)
 	rpc.Register(s, rpc.MProjectsUpdate, rpc.LevelElevated, c.projectsUpdate)
 	rpc.Register(s, rpc.MProjectsDelete, rpc.LevelElevated, c.projectsDelete)
-	rpc.Register(s, rpc.MProjectsRollback, rpc.LevelElevated, c.projectsRollback)
-	rpc.RegisterStream(s, rpc.MProjectsUpload, rpc.LevelElevated, goapp.MaxBinary+1, c.projectsUpload)
+	rpc.Register(s, rpc.MProjectsFixPerms, rpc.LevelElevated, c.projectsFixPerms)
+
+	// File manager: inside /www/wwwroot only. A signed-in session is enough;
+	// what runs as which user is decided by projects, which need 2FA again.
+	rpc.Register(s, rpc.MFilesList, rpc.LevelSession, c.filesList)
+	rpc.Register(s, rpc.MFilesRead, rpc.LevelSession, c.filesRead)
+	rpc.Register(s, rpc.MFilesSearch, rpc.LevelSession, c.filesSearch)
+	rpc.Register(s, rpc.MFilesSize, rpc.LevelSession, c.filesSize)
+	rpc.Register(s, rpc.MFilesOwners, rpc.LevelSession, c.filesOwners)
+	rpc.Register(s, rpc.MFilesTrash, rpc.LevelSession, c.filesTrash)
+	rpc.Register(s, rpc.MFilesWrite, rpc.LevelSession, c.filesWrite)
+	rpc.Register(s, rpc.MFilesMkdir, rpc.LevelSession, c.filesMkdir)
+	rpc.Register(s, rpc.MFilesRename, rpc.LevelSession, c.filesRename)
+	rpc.Register(s, rpc.MFilesCopy, rpc.LevelSession, c.filesCopy)
+	rpc.Register(s, rpc.MFilesMove, rpc.LevelSession, c.filesMove)
+	rpc.Register(s, rpc.MFilesDelete, rpc.LevelSession, c.filesDelete)
+	rpc.Register(s, rpc.MFilesChmod, rpc.LevelSession, c.filesChmod)
+	rpc.Register(s, rpc.MFilesChown, rpc.LevelSession, c.filesChown)
+	rpc.Register(s, rpc.MFilesExtract, rpc.LevelSession, c.filesExtract)
+	rpc.Register(s, rpc.MFilesCompress, rpc.LevelSession, c.filesCompress)
+	rpc.Register(s, rpc.MFilesRestore, rpc.LevelSession, c.filesRestore)
+	rpc.Register(s, rpc.MFilesPurge, rpc.LevelSession, c.filesPurge)
+	rpc.RegisterStream(s, rpc.MFilesUpload, rpc.LevelSession, 2<<30+1, c.filesUpload)
+	rpc.RegisterDownload(s, rpc.MFilesDownload, rpc.LevelSession, c.filesDownload)
 }
 
 // janitor prunes rows that have outlived their purpose.
@@ -323,6 +357,11 @@ func (c *Core) janitor(ctx context.Context) {
 }
 
 func (c *Core) prune(ctx context.Context) {
+	if n, err := c.fs.PurgeOld(); err != nil && ctx.Err() == nil {
+		c.log.Warn("purge recycle bin failed", "err", err)
+	} else if n > 0 {
+		c.log.Info("recycle bin: removed old entries", "count", n)
+	}
 	now := c.now().Unix()
 	idle := int64(c.idleTimeout().Seconds())
 	stmts := []struct {

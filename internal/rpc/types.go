@@ -236,15 +236,14 @@ func (r *EnrollConfirmResp) TakeTicket() string { t := r.Ticket; r.Ticket = ""; 
 // Method names for Go projects, with the HTTP route each is exposed on.
 // {name} is the project name.
 const (
-	MProjectsList     = "Projects.List"     // GET  /api/projects
-	MProjectsGet      = "Projects.Get"      // GET  /api/projects/{name}
-	MProjectsCreate   = "Projects.Create"   // POST /api/projects
-	MProjectsUpdate   = "Projects.Update"   // POST /api/projects/{name}
-	MProjectsDelete   = "Projects.Delete"   // POST /api/projects/{name}/delete
-	MProjectsAction   = "Projects.Action"   // POST /api/projects/{name}/action
-	MProjectsRollback = "Projects.Rollback" // POST /api/projects/{name}/rollback
-	MProjectsLogs     = "Projects.Logs"     // GET  /api/projects/{name}/logs?lines=&after=
-	MProjectsUpload   = "Projects.Upload"   // PUT  /api/projects/{name}/binary  (raw file body)
+	MProjectsList     = "Projects.List"           // GET  /api/projects
+	MProjectsGet      = "Projects.Get"            // GET  /api/projects/{name}
+	MProjectsCreate   = "Projects.Create"         // POST /api/projects
+	MProjectsUpdate   = "Projects.Update"         // POST /api/projects/{name}
+	MProjectsDelete   = "Projects.Delete"         // POST /api/projects/{name}/delete
+	MProjectsAction   = "Projects.Action"         // POST /api/projects/{name}/action
+	MProjectsFixPerms = "Projects.FixPermissions" // POST /api/projects/{name}/fix-permissions
+	MProjectsLogs     = "Projects.Logs"           // GET  /api/projects/{name}/logs?lines=&after=
 )
 
 // EnvVar is one environment variable of a project.
@@ -253,23 +252,23 @@ type EnvVar struct {
 	Value string `json:"value"`
 }
 
-// ProjectSettings is what an administrator chooses for a project. It is the
-// body of create and update (name comes from the URL on update).
+// ProjectSettings is what an administrator chooses for a project, aaPanel
+// style: the files are put in place with the file manager, and the project
+// points at them.
+//
+// Exec is the absolute path of the program to run, inside /www/wwwroot
+// (for example /www/wwwroot/myapp/server). Dir is the working directory and
+// the directory the program owns and may write to; empty means the
+// directory Exec is in. Both must be under /www/wwwroot, and one project's
+// directory may not contain another's.
 //
 // Sandbox is "strict" (default), "standard" or "compat". MemoryMaxMB and
 // CPUQuotaPct of 0 mean "no limit". AllowJIT lifts the write-xor-execute
-// memory rule for binaries that embed a JIT.
-//
-// A project is deployed by uploading either a single Linux binary or an
-// archive (.zip / .tar.gz) holding the binary together with the directories
-// it needs (static files, templates...). Exec names the executable inside
-// an archive as a path relative to its root ("server", "bin/api"); empty
-// means "find it" (the only Linux executable at the top level). Writable
-// lists top-level directories the application writes to ("upload"): those
-// are real directories that persist across deployments. Everything else in
-// an archive is read-only and switches with each release.
+// memory rule for programs that embed a JIT.
 type ProjectSettings struct {
 	Name        string   `json:"name"`
+	Exec        string   `json:"exec"`
+	Dir         string   `json:"dir"`
 	Port        int      `json:"port"`
 	Args        []string `json:"args"`
 	Env         []EnvVar `json:"env"`
@@ -277,15 +276,14 @@ type ProjectSettings struct {
 	MemoryMaxMB int      `json:"memory_max_mb"`
 	CPUQuotaPct int      `json:"cpu_quota_pct"`
 	AllowJIT    bool     `json:"allow_jit"`
-	Exec        string   `json:"exec"`
-	Writable    []string `json:"writable"`
 }
 
 // SetName lets the web tier fill the name from the URL path.
 func (p *ProjectSettings) SetName(n string) { p.Name = n }
 
 // ProjectStatus is the live state of a project's service.
-// State: running, starting, stopped, failed, or no_binary (nothing uploaded yet).
+// State: running, starting, stopped, failed, or no_binary (the file Exec
+// names does not exist, or is not a Linux program for this machine).
 type ProjectStatus struct {
 	State     string  `json:"state"`
 	PID       int     `json:"pid"`
@@ -295,38 +293,26 @@ type ProjectStatus struct {
 	CPUSec    float64 `json:"cpu_sec"`
 	LastExit  string  `json:"last_exit"`
 	Listening bool    `json:"listening"`
-}
-
-// Release is one upload: a binary, or an unpacked archive. ID sorts by
-// upload time. Size and SHA256 are those of the uploaded file; Exec is the
-// executable inside the release and Files the number of files it contains
-// (1 for a bare binary).
-type Release struct {
-	ID      string `json:"id"`
-	Time    int64  `json:"time"`
-	Size    int64  `json:"size"`
-	SHA256  string `json:"sha256"`
-	Current bool   `json:"current"`
-	Exec    string `json:"exec"`
-	Files   int    `json:"files"`
+	// ExecProblem explains why State is no_binary.
+	ExecProblem string `json:"exec_problem"`
 }
 
 // Project is a Go application run by the panel as its own system user.
-// Env and Releases are only filled by Projects.Get.
+// Env is only filled by Projects.Get.
 type Project struct {
 	ProjectSettings
 	User      string        `json:"user"`
-	Dir       string        `json:"dir"`
 	CreatedAt int64         `json:"created_at"`
 	Status    ProjectStatus `json:"status"`
-	Releases  []Release     `json:"releases"`
 }
 
 // ProjectDefaults are the values suggested for a new project on this VPS.
+// Root is the only directory projects may live in.
 type ProjectDefaults struct {
-	MemoryMaxMB int `json:"memory_max_mb"`
-	CPUCores    int `json:"cpu_cores"`
-	NextPort    int `json:"next_port"`
+	MemoryMaxMB int    `json:"memory_max_mb"`
+	CPUCores    int    `json:"cpu_cores"`
+	NextPort    int    `json:"next_port"`
+	Root        string `json:"root"`
 }
 
 type ProjectListResp struct {
@@ -347,13 +333,6 @@ type ProjectActionReq struct {
 }
 
 func (p *ProjectActionReq) SetName(n string) { p.Name = n }
-
-type ProjectRollbackReq struct {
-	Name    string `json:"name"`
-	Release string `json:"release"`
-}
-
-func (p *ProjectRollbackReq) SetName(n string) { p.Name = n }
 
 // ProjectLogsReq pages forward: pass the cursor of the previous reply as
 // After to get only newer lines.
@@ -380,11 +359,192 @@ type ProjectLogsResp struct {
 	Cursor  string     `json:"cursor"`
 }
 
-// ProjectUploadResp.Notes are things the administrator should know about
-// the deployment (for example an archive entry that was skipped because the
-// application already owns a file of that name).
-type ProjectUploadResp struct {
-	Release Release       `json:"release"`
-	Status  ProjectStatus `json:"status"`
-	Notes   []string      `json:"notes"`
+// ---- file manager ----
+
+// The file manager works inside /www/wwwroot only. Every path in these
+// requests and replies is absolute ("/www/wwwroot/myapp/web/index.html").
+// New files and directories take the owner of the directory they are made
+// in, so files put into a project's directory belong to that project.
+const (
+	MFilesList     = "Files.List"     // GET  /api/files?path=
+	MFilesRead     = "Files.Read"     // GET  /api/files/read?path=
+	MFilesWrite    = "Files.Write"    // POST /api/files/write
+	MFilesMkdir    = "Files.Mkdir"    // POST /api/files/mkdir
+	MFilesRename   = "Files.Rename"   // POST /api/files/rename
+	MFilesCopy     = "Files.Copy"     // POST /api/files/copy
+	MFilesMove     = "Files.Move"     // POST /api/files/move
+	MFilesDelete   = "Files.Delete"   // POST /api/files/delete
+	MFilesChmod    = "Files.Chmod"    // POST /api/files/chmod
+	MFilesChown    = "Files.Chown"    // POST /api/files/chown
+	MFilesExtract  = "Files.Extract"  // POST /api/files/extract
+	MFilesCompress = "Files.Compress" // POST /api/files/compress
+	MFilesSearch   = "Files.Search"   // GET  /api/files/search?path=&q=
+	MFilesSize     = "Files.Size"     // GET  /api/files/size?path=
+	MFilesOwners   = "Files.Owners"   // GET  /api/files/owners
+	MFilesUpload   = "Files.Upload"   // PUT  /api/files/upload?dir=&name=&overwrite=1  (raw file body)
+	MFilesDownload = "Files.Download" // GET  /api/files/download?path=  (a directory downloads as .zip)
+	MFilesTrash    = "Files.Trash"    // GET  /api/files/trash
+	MFilesRestore  = "Files.Restore"  // POST /api/files/trash/restore
+	MFilesPurge    = "Files.Purge"    // POST /api/files/trash/purge   ({"id":""} empties the bin)
+)
+
+// FileEntry describes one file or directory. Type is "file", "dir" or
+// "link". Mode is the octal permission ("0755"), Perm the ls-style string
+// ("rwxr-xr-x"). Executable is set for a regular file with an execute bit.
+// MTime is unix seconds.
+type FileEntry struct {
+	Name       string `json:"name"`
+	Path       string `json:"path"`
+	Type       string `json:"type"`
+	Size       int64  `json:"size"`
+	Mode       string `json:"mode"`
+	Perm       string `json:"perm"`
+	Owner      string `json:"owner"`
+	Group      string `json:"group"`
+	MTime      int64  `json:"mtime"`
+	LinkTarget string `json:"link_target,omitempty"`
+	Executable bool   `json:"executable"`
+}
+
+// FilePathReq names one path. It is also the query of the GET routes.
+type FilePathReq struct {
+	Path string `json:"path"`
+}
+
+// FileListResp lists a directory, directories first then by name. Parent is
+// "" at the top (/www/wwwroot). Truncated is set when the directory holds
+// more entries than one reply carries (5000).
+type FileListResp struct {
+	Path      string      `json:"path"`
+	Parent    string      `json:"parent"`
+	Entries   []FileEntry `json:"entries"`
+	Truncated bool        `json:"truncated"`
+}
+
+// FileReadResp is a text file for the editor (at most 2 MB, valid UTF-8).
+type FileReadResp struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Size    int64  `json:"size"`
+	MTimeMs int64  `json:"mtime_ms"`
+}
+
+// FileWriteReq saves a text file. With Create the file must not exist yet.
+// ExpectMTimeMs, when non-zero, makes the save fail with code "conflict" if
+// the file changed since it was read.
+type FileWriteReq struct {
+	Path          string `json:"path"`
+	Content       string `json:"content"`
+	Create        bool   `json:"create"`
+	ExpectMTimeMs int64  `json:"expect_mtime_ms"`
+}
+
+type FileRenameReq struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+// FileTransferReq copies or moves Sources into the directory Dest. Without
+// Overwrite an existing name in Dest fails with code "exists".
+type FileTransferReq struct {
+	Sources   []string `json:"sources"`
+	Dest      string   `json:"dest"`
+	Overwrite bool     `json:"overwrite"`
+}
+
+// FileDeleteReq moves Paths to the recycle bin, or deletes them for good
+// with Permanent.
+type FileDeleteReq struct {
+	Paths     []string `json:"paths"`
+	Permanent bool     `json:"permanent"`
+}
+
+// FileChmodReq.Mode is octal, three or four digits ("755", "0644").
+type FileChmodReq struct {
+	Paths     []string `json:"paths"`
+	Mode      string   `json:"mode"`
+	Recursive bool     `json:"recursive"`
+}
+
+// FileChownReq.Owner is one of the names Files.Owners returns; the group
+// becomes that user's own group.
+type FileChownReq struct {
+	Paths     []string `json:"paths"`
+	Owner     string   `json:"owner"`
+	Recursive bool     `json:"recursive"`
+}
+
+// FileExtractReq unpacks the .zip or .tar.gz at Path into the directory
+// Dest (created if missing). Without Overwrite, existing files are kept and
+// listed in Skipped.
+type FileExtractReq struct {
+	Path      string `json:"path"`
+	Dest      string `json:"dest"`
+	Overwrite bool   `json:"overwrite"`
+}
+
+type FileExtractResp struct {
+	Files   int      `json:"files"`
+	Skipped []string `json:"skipped"`
+}
+
+// FileCompressReq packs Paths into the new archive Dest, whose name must end
+// in .zip or .tar.gz.
+type FileCompressReq struct {
+	Paths []string `json:"paths"`
+	Dest  string   `json:"dest"`
+}
+
+// FileSearchReq looks for names containing Query (case-insensitive) under
+// Path. At most 500 results.
+type FileSearchReq struct {
+	Path  string `json:"path"`
+	Query string `json:"q"`
+}
+
+type FileSearchResp struct {
+	Entries   []FileEntry `json:"entries"`
+	Truncated bool        `json:"truncated"`
+}
+
+type FileSizeResp struct {
+	Bytes int64 `json:"bytes"`
+	Files int64 `json:"files"`
+	Dirs  int64 `json:"dirs"`
+	// Partial is set when counting stopped early (very large trees).
+	Partial bool `json:"partial"`
+}
+
+type FileOwnersResp struct {
+	Owners []string `json:"owners"`
+}
+
+type FileUploadResp struct {
+	Entry FileEntry `json:"entry"`
+}
+
+// TrashItem is one entry in the recycle bin. Items older than 30 days are
+// removed automatically.
+type TrashItem struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	OrigDir string `json:"orig_dir"`
+	Type    string `json:"type"`
+	Size    int64  `json:"size"`
+	Deleted int64  `json:"deleted"`
+}
+
+type TrashResp struct {
+	Items []TrashItem `json:"items"`
+}
+
+// TrashIDReq names a bin entry. Restoring fails with code "exists" if
+// something now occupies the original path.
+type TrashIDReq struct {
+	ID string `json:"id"`
+}
+
+// FileEntryResp is the reply of operations that produce one entry.
+type FileEntryResp struct {
+	Entry FileEntry `json:"entry"`
 }
