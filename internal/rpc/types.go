@@ -259,6 +259,15 @@ type EnvVar struct {
 // Sandbox is "strict" (default), "standard" or "compat". MemoryMaxMB and
 // CPUQuotaPct of 0 mean "no limit". AllowJIT lifts the write-xor-execute
 // memory rule for binaries that embed a JIT.
+//
+// A project is deployed by uploading either a single Linux binary or an
+// archive (.zip / .tar.gz) holding the binary together with the directories
+// it needs (static files, templates...). Exec names the executable inside
+// an archive as a path relative to its root ("server", "bin/api"); empty
+// means "find it" (the only Linux executable at the top level). Writable
+// lists top-level directories the application writes to ("upload"): those
+// are real directories that persist across deployments. Everything else in
+// an archive is read-only and switches with each release.
 type ProjectSettings struct {
 	Name        string   `json:"name"`
 	Port        int      `json:"port"`
@@ -268,6 +277,8 @@ type ProjectSettings struct {
 	MemoryMaxMB int      `json:"memory_max_mb"`
 	CPUQuotaPct int      `json:"cpu_quota_pct"`
 	AllowJIT    bool     `json:"allow_jit"`
+	Exec        string   `json:"exec"`
+	Writable    []string `json:"writable"`
 }
 
 // SetName lets the web tier fill the name from the URL path.
@@ -286,13 +297,18 @@ type ProjectStatus struct {
 	Listening bool    `json:"listening"`
 }
 
-// Release is one uploaded binary. ID sorts by upload time.
+// Release is one upload: a binary, or an unpacked archive. ID sorts by
+// upload time. Size and SHA256 are those of the uploaded file; Exec is the
+// executable inside the release and Files the number of files it contains
+// (1 for a bare binary).
 type Release struct {
 	ID      string `json:"id"`
 	Time    int64  `json:"time"`
 	Size    int64  `json:"size"`
 	SHA256  string `json:"sha256"`
 	Current bool   `json:"current"`
+	Exec    string `json:"exec"`
+	Files   int    `json:"files"`
 }
 
 // Project is a Go application run by the panel as its own system user.
@@ -364,7 +380,11 @@ type ProjectLogsResp struct {
 	Cursor  string     `json:"cursor"`
 }
 
+// ProjectUploadResp.Notes are things the administrator should know about
+// the deployment (for example an archive entry that was skipped because the
+// application already owns a file of that name).
 type ProjectUploadResp struct {
 	Release Release       `json:"release"`
 	Status  ProjectStatus `json:"status"`
+	Notes   []string      `json:"notes"`
 }

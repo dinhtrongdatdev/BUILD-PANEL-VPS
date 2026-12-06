@@ -43,6 +43,14 @@ func TestValidate(t *testing.T) {
 		"duplicate env key":     func(s *rpc.ProjectSettings) { s.Env = []rpc.EnvVar{{Key: "A", Value: "1"}, {Key: "A", Value: "2"}} },
 		"newline in env value":  func(s *rpc.ProjectSettings) { s.Env = []rpc.EnvVar{{Key: "A", Value: "1\nB=2"}} },
 		"unknown sandbox":       func(s *rpc.ProjectSettings) { s.Sandbox = "none" },
+		"absolute exec path":    func(s *rpc.ProjectSettings) { s.Exec = "/bin/sh" },
+		"exec path with ..":     func(s *rpc.ProjectSettings) { s.Exec = "../../bin/sh" },
+		"exec with a space":     func(s *rpc.ProjectSettings) { s.Exec = "my app" },
+		"reserved exec name":    func(s *rpc.ProjectSettings) { s.Exec = ".vpanel-app" },
+		"nested writable dir":   func(s *rpc.ProjectSettings) { s.Writable = []string{"storage/logs"} },
+		"writable ..":           func(s *rpc.ProjectSettings) { s.Writable = []string{".."} },
+		"writable reserved":     func(s *rpc.ProjectSettings) { s.Writable = []string{".vpanel-x"} },
+		"duplicate writable":    func(s *rpc.ProjectSettings) { s.Writable = []string{"upload", "upload"} },
 		"tiny memory limit":     func(s *rpc.ProjectSettings) { s.MemoryMaxMB = 4 },
 		"cpu above the machine": func(s *rpc.ProjectSettings) { s.CPUQuotaPct = 300 },
 	}
@@ -90,9 +98,9 @@ func TestRenderUnitAndEnv(t *testing.T) {
 		"User=app-shop-api\n",
 		"Group=app-shop-api\n",
 		"WorkingDirectory=/srv/apps/shop-api/data\n",
-		`ExecStart=/srv/apps/shop-api/current/app "--config" "/etc/x y.toml" "100%%"` + "\n",
+		`ExecStart=/srv/apps/shop-api/current/.vpanel-app "--config" "/etc/x y.toml" "100%%"` + "\n",
 		"EnvironmentFile=/srv/apps/shop-api/env\n",
-		"ConditionPathExists=/srv/apps/shop-api/current/app\n",
+		"ConditionPathExists=/srv/apps/shop-api/current/.vpanel-app\n",
 		"Restart=always\n",
 		"StartLimitIntervalSec=0\n",
 		"WantedBy=multi-user.target\n",
@@ -254,7 +262,7 @@ func TestUploadReleasesAndRollback(t *testing.T) {
 		"an arm64 binary":  fakeELF(elf.EM_AARCH64, ""),
 		"a Windows binary": append([]byte("MZ"), make([]byte, 100)...),
 	} {
-		if _, err := m.Upload(ctx, s.Name, bytes.NewReader(data)); err == nil {
+		if _, _, err := m.Upload(ctx, s, bytes.NewReader(data)); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}
@@ -265,12 +273,12 @@ func TestUploadReleasesAndRollback(t *testing.T) {
 		t.Fatalf("temporary upload files left behind: %v", leftovers)
 	}
 
-	first, err := m.Upload(ctx, s.Name, bytes.NewReader(fakeELF(elf.EM_X86_64, "v1")))
+	first, _, err := m.Upload(ctx, s, bytes.NewReader(fakeELF(elf.EM_X86_64, "v1")))
 	if err != nil || first.ID != "20261206-100000" || !first.Current || first.Size != 66 || len(first.SHA256) != 64 {
 		t.Fatalf("first upload: %+v %v", first, err)
 	}
 	// A second upload in the same second still gets its own release.
-	second, err := m.Upload(ctx, s.Name, bytes.NewReader(fakeELF(elf.EM_X86_64, "v2!")))
+	second, _, err := m.Upload(ctx, s, bytes.NewReader(fakeELF(elf.EM_X86_64, "v2!")))
 	if err != nil || second.ID != "20261206-100000-1" {
 		t.Fatalf("second upload: %+v %v", second, err)
 	}
@@ -283,14 +291,14 @@ func TestUploadReleasesAndRollback(t *testing.T) {
 	}
 
 	// Roll back.
-	if err := m.Activate(ctx, s.Name, first.ID); err != nil {
+	if _, err := m.Activate(ctx, s, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(m.Dir(s.Name), "current", "app")); !bytes.HasSuffix(got, []byte("v1")) {
 		t.Fatal("rollback did not switch the binary")
 	}
 	for _, bad := range []string{"../../etc", "20261206-999999", "", "current"} {
-		if err := m.Activate(ctx, s.Name, bad); err == nil {
+		if _, err := m.Activate(ctx, s, bad); err == nil {
 			t.Errorf("Activate(%q) succeeded", bad)
 		}
 	}
@@ -298,7 +306,7 @@ func TestUploadReleasesAndRollback(t *testing.T) {
 	// Old releases are pruned, but never the one in use.
 	for i := 1; i <= keepReleases+3; i++ {
 		clock = clock.Add(time.Minute)
-		if _, err := m.Upload(ctx, s.Name, bytes.NewReader(fakeELF(elf.EM_X86_64, "more"))); err != nil {
+		if _, _, err := m.Upload(ctx, s, bytes.NewReader(fakeELF(elf.EM_X86_64, "more"))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -306,11 +314,11 @@ func TestUploadReleasesAndRollback(t *testing.T) {
 	if len(rels) != keepReleases+1 || !rels[0].Current {
 		t.Fatalf("after pruning: %d releases, newest current=%v", len(rels), rels[0].Current)
 	}
-	if err := m.Activate(ctx, s.Name, rels[len(rels)-1].ID); err != nil {
+	if _, err := m.Activate(ctx, s, rels[len(rels)-1].ID); err != nil {
 		t.Fatal(err)
 	}
 	clock = clock.Add(time.Minute)
-	m.Upload(ctx, s.Name, bytes.NewReader(fakeELF(elf.EM_X86_64, "x")))
+	m.Upload(ctx, s, bytes.NewReader(fakeELF(elf.EM_X86_64, "x")))
 
 	// Delete removes everything, and only this project.
 	other := settings()

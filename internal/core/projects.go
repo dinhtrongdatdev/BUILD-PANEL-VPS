@@ -78,6 +78,9 @@ func (c *Core) view(ctx context.Context, s rpc.ProjectSettings, created int64, f
 	if p.Args == nil {
 		p.Args = []string{}
 	}
+	if p.Writable == nil {
+		p.Writable = []string{}
+	}
 	if full {
 		p.Releases = c.apps.Releases(s.Name)
 		if p.Env == nil {
@@ -220,7 +223,7 @@ func (c *Core) projectsUpdate(ctx context.Context, call *rpc.Call, req *rpc.Proj
 	if err := c.portFree(ctx, req.Name, req.Port); err != nil {
 		return nil, err
 	}
-	if err := c.apps.Apply(ctx, *req); err != nil {
+	if _, err := c.apps.Apply(ctx, *req); err != nil {
 		c.record(ctx, call, "project.update", req.Name, firstLineOf(err), false)
 		return nil, projectFail(err)
 	}
@@ -271,7 +274,7 @@ func (c *Core) projectsRollback(ctx context.Context, call *rpc.Call, req *rpc.Pr
 	if err != nil {
 		return nil, err
 	}
-	if err := c.apps.Activate(ctx, req.Name, req.Release); err != nil {
+	if _, err := c.apps.Activate(ctx, s, req.Release); err != nil {
 		c.record(ctx, call, "project.rollback", req.Name, firstLineOf(err), false)
 		return nil, projectFail(err)
 	}
@@ -299,17 +302,21 @@ func (c *Core) projectsUpload(ctx context.Context, call *rpc.Call, params url.Va
 	if err != nil {
 		return nil, err
 	}
-	rel, err := c.apps.Upload(ctx, s.Name, body)
+	rel, notes, err := c.apps.Upload(ctx, s, body)
 	if err != nil && rel.ID == "" {
 		c.record(ctx, call, "project.upload", s.Name, firstLineOf(err), false)
 		return nil, projectFail(err)
 	}
-	detail := "bản " + rel.ID + ", " + strconv.FormatInt(rel.Size, 10) + " byte, sha256 " + rel.SHA256
+	detail := "bản " + rel.ID + ", " + strconv.FormatInt(rel.Size, 10) + " byte, " + strconv.Itoa(rel.Files) +
+		" tệp, chạy " + rel.Exec + ", sha256 " + rel.SHA256
 	if err != nil {
 		// The binary is in place but the service did not (re)start.
 		c.record(ctx, call, "project.upload", s.Name, detail+"; khởi động lỗi: "+firstLineOf(err), false)
 		return nil, projectFail(err)
 	}
 	c.record(ctx, call, "project.upload", s.Name, detail, true)
-	return &rpc.ProjectUploadResp{Release: rel, Status: c.apps.Status(ctx, s.Name, s.Port)}, nil
+	if notes == nil {
+		notes = []string{}
+	}
+	return &rpc.ProjectUploadResp{Release: rel, Status: c.apps.Status(ctx, s.Name, s.Port), Notes: notes}, nil
 }

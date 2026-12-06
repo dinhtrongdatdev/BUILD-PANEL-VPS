@@ -24,7 +24,30 @@ const (
 	maxArgLen   = 4096
 	maxEnv      = 128
 	maxEnvValue = 8192
+	maxWritable = 16
+	maxExecPath = 255
 )
+
+// reSegment is one path segment the panel accepts for names it has to
+// create or link on disk.
+var reSegment = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+func validSegment(s string) bool {
+	return reSegment.MatchString(s) && s != "." && s != ".." && !strings.HasPrefix(s, reservedPrefix)
+}
+
+// validRelPath accepts a relative path of safe segments ("server", "bin/api").
+func validRelPath(p string) bool {
+	if p == "" || len(p) > maxExecPath {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if !validSegment(seg) {
+			return false
+		}
+	}
+	return true
+}
 
 var reEnvKey = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 
@@ -96,6 +119,25 @@ func Validate(s *rpc.ProjectSettings, cores int) error {
 	default:
 		return errors.New("mức sandbox phải là strict, standard hoặc compat")
 	}
+	if s.Exec != "" && !validRelPath(s.Exec) {
+		return errors.New("đường dẫn file thực thi không hợp lệ (ví dụ đúng: server hoặc bin/api)")
+	}
+	if s.Writable == nil {
+		s.Writable = []string{}
+	}
+	if len(s.Writable) > maxWritable {
+		return fmt.Errorf("tối đa %d thư mục ghi được", maxWritable)
+	}
+	seenDir := map[string]bool{}
+	for _, w := range s.Writable {
+		if !validSegment(w) {
+			return fmt.Errorf("tên thư mục ghi được không hợp lệ: %q (chỉ tên thư mục cấp trên cùng, ví dụ upload)", validate.Clip(w, 40))
+		}
+		if seenDir[w] {
+			return fmt.Errorf("thư mục %s bị khai báo hai lần", w)
+		}
+		seenDir[w] = true
+	}
 	if s.MemoryMaxMB != 0 && (s.MemoryMaxMB < 16 || s.MemoryMaxMB > 1<<20) {
 		return errors.New("giới hạn RAM phải từ 16 MB trở lên (0 = không giới hạn)")
 	}
@@ -161,7 +203,7 @@ func RenderUnit(s rpc.ProjectSettings, dir string) string {
 	w("After=network.target")
 	// Nothing to run until a binary has been uploaded: skip quietly instead
 	// of failing in a loop.
-	w("ConditionPathExists=%s/current/app", dir)
+	w("ConditionPathExists=%s/current/%s", dir, appLink)
 	// Never give up restarting.
 	w("StartLimitIntervalSec=0")
 	w("")
@@ -170,7 +212,8 @@ func RenderUnit(s rpc.ProjectSettings, dir string) string {
 	w("User=%s", user)
 	w("Group=%s", user)
 	w("WorkingDirectory=%s/data", dir)
-	exec := []string{dir + "/current/app"}
+	// Every release has this link to its program, whatever it is called.
+	exec := []string{dir + "/current/" + appLink}
 	for _, a := range s.Args {
 		exec = append(exec, quoteExec(a))
 	}

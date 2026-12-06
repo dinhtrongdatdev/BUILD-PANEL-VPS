@@ -93,6 +93,13 @@ for v in v1 v2; do
       go build -trimpath -ldflags "-s -w -X main.version=$v" -o "$work/testapp-$v" ./test/integration/testapp ) \
     || die "test application build failed"
 done
+# The same application as a bundle: the binary under another name, a static
+# directory that belongs to the release, and a directory the app writes to.
+rm -rf "$work/bundle" && mkdir -p "$work/bundle/web" "$work/bundle/upload"
+cp "$work/testapp-v2" "$work/bundle/server"
+echo "static page of the bundle" > "$work/bundle/web/index.html"
+echo "seed" > "$work/bundle/upload/seed.txt"
+tar -czf "$work/testapp-bundle.tar.gz" -C "$work/bundle" . || die "bundle build failed"
 ( cd "$work" && sha256sum vpanel-linux-amd64 install.sh > SHA256SUMS )
 ok "binary: $(du -h "$work/vpanel-linux-amd64" | cut -f1)"
 
@@ -270,6 +277,26 @@ expect "the new binary is the one running"         "testapp v2" "$(app /)"
 expect "rollback accepted"                         '"releases"' "$(papi POST /api/projects/demo/rollback "{\"release\":\"$REL1\"}")"
 sleep 2
 expect "after rollback the first binary runs"      "testapp v1" "$(app /)"
+
+# A release that is a bundle (.tar.gz): binary + static directory + a
+# directory the application writes to.
+expect "writable directory declared"               '"writable":["upload"]' \
+  "$(papi POST /api/projects/demo '{"port":8090,"memory_max_mb":64,"writable":["upload"],"env":[{"key":"GREETING","value":"xin chao"}]}')"
+up="$(papi PUT /api/projects/demo/binary @/root/vpanel/testapp-bundle.tar.gz)"
+expect "bundle unpacked, executable found by itself" '"exec":"server"' "$up"
+expect "bundle file count reported"                '"files":3' "$up"
+sleep 2
+expect "the bundle's program is running"           "testapp v2" "$(app /)"
+expect "bundled static files are readable at ./web" "ok"     "$(app '/read?path=web/index.html')"
+expect "bundled files are read-only for the app"   "denied" "$(app '/write-at?path=web/hack.txt')"
+expect "the app can write to ./upload"             "ok"     "$(app '/write-at?path=upload/photo.jpg')"
+expect "./web is a link into the release"          "../current/web" "$(vps readlink /srv/apps/demo/data/web)"
+expect "./upload is a real directory owned by the app" "app-demo directory" "$(vps stat -c '%U %F' /srv/apps/demo/data/upload)"
+check  "the bundle's seed file was copied"         vps test -f /srv/apps/demo/data/upload/seed.txt
+papi POST /api/projects/demo/rollback "{\"release\":\"$REL1\"}" >/dev/null; sleep 2
+expect "rolling back to the bare binary works"     "testapp v1" "$(app /)"
+refute "the bundle's static directory went with it" vps test -e /srv/apps/demo/data/web
+check  "what the app wrote to ./upload is still there" vps test -f /srv/apps/demo/data/upload/photo.jpg
 expect "stop accepted"                             '"state":"stopped"' "$(papi POST /api/projects/demo/action '{"action":"stop"}')"
 refute "stopped means stopped (no auto-restart)"   vps systemctl is-active --quiet "$APP"
 papi POST /api/projects/demo/action '{"action":"start"}' >/dev/null; sleep 2

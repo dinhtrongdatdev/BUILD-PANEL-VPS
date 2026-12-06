@@ -5,12 +5,15 @@ import (
 	"crypto/sha256"
 	"debug/elf"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/user"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -27,19 +30,37 @@ import (
 const (
 	// MaxBinary is the largest upload accepted.
 	MaxBinary = 300 << 20
-	// keepReleases is how many old binaries stay available for rollback.
+	// keepReleases is how many old releases stay available for rollback.
 	keepReleases = 5
+
+	// appLink is, in every release, a symlink to the program to run. The
+	// unit always starts <project>/current/.vpanel-app, whatever the
+	// executable is called inside a given release.
+	appLink = reservedPrefix + "-app"
+	// metaFile records what was uploaded to make a release.
+	metaFile = reservedPrefix + "-release"
+	// linkBase is what a symlink in the data directory points through when
+	// it exposes something from the release in use. Going through "current"
+	// means a rollback switches every such link at once.
+	linkBase = "../current/"
 )
 
 var reRelease = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}(-[0-9]{1,3})?$`)
 
 // Manager owns the on-disk layout and the systemd units of all projects:
 //
-//	<Root>/<name>/releases/<id>/app   uploaded binaries (root-owned, read-only to the app)
+//	<Root>/<name>/releases/<id>/      one upload: a binary, or an unpacked archive
+//	                    .vpanel-app   symlink to the program inside it
 //	<Root>/<name>/current             symlink to the release in use
-//	<Root>/<name>/data/               the only place the app may write (its working directory)
+//	<Root>/<name>/data/               the app's working directory, the only place it may write;
+//	                                  release directories appear here as read-only links
 //	<Root>/<name>/env                 environment file, readable by root only
 //	<UnitDir>/vpanel-app-<name>.service
+//
+// Releases belong to root and are read-only to the app, so a compromised app
+// cannot replace its own program. The data directory belongs to the app, so
+// everything the panel does inside it goes through an os.Root: the app
+// cannot use a planted symlink to make root write somewhere else.
 type Manager struct {
 	Root    string
 	UnitDir string
@@ -78,8 +99,11 @@ func (m *Manager) systemctl(ctx context.Context, args ...string) error {
 	return err
 }
 
-// ids returns the uid and gid of the project's account.
+// ids returns the uid and gid of the project's account (-1, -1 in dry mode).
 func (m *Manager) ids(name string) (uid, gid int, err error) {
+	if m.Dry {
+		return -1, -1, nil
+	}
 	u, err := user.Lookup(UserName(name))
 	if err != nil {
 		return 0, 0, err
@@ -90,13 +114,12 @@ func (m *Manager) ids(name string) (uid, gid int, err error) {
 }
 
 // Create makes the account, the directories and the unit for a new project.
-// Nothing runs until a binary is uploaded.
+// Nothing runs until something is uploaded.
 func (m *Manager) Create(ctx context.Context, s rpc.ProjectSettings) error {
 	dir := m.Dir(s.Name)
 	if _, err := os.Lstat(dir); err == nil {
 		return fmt.Errorf("thư mục %s đã tồn tại", dir)
 	}
-	uid, gid := -1, -1
 	if !m.Dry {
 		if _, err := user.Lookup(UserName(s.Name)); err != nil {
 			if _, err := m.run.Run(ctx, "useradd", "--system", "--user-group", "--no-create-home",
@@ -104,10 +127,10 @@ func (m *Manager) Create(ctx context.Context, s rpc.ProjectSettings) error {
 				return fmt.Errorf("tạo user %s: %w", UserName(s.Name), err)
 			}
 		}
-		var err error
-		if uid, gid, err = m.ids(s.Name); err != nil {
-			return err
-		}
+	}
+	uid, gid, err := m.ids(s.Name)
+	if err != nil {
+		return err
 	}
 	// The core runs with a restrictive umask, so every directory an app has
 	// to pass through gets its mode set explicitly; relying on the mode
@@ -144,6 +167,9 @@ func (m *Manager) Create(ctx context.Context, s rpc.ProjectSettings) error {
 	if err := m.writeConfig(s); err != nil {
 		return err
 	}
+	if _, err := m.syncData(s); err != nil {
+		return err
+	}
 	if err := m.systemctl(ctx, "daemon-reload"); err != nil {
 		return err
 	}
@@ -174,15 +200,20 @@ func (m *Manager) writeConfig(s rpc.ProjectSettings) error {
 	return writeAtomic(m.unitPath(s.Name), RenderUnit(s, dir), 0o644)
 }
 
-// Apply rewrites a project's configuration and restarts it if it is running.
-func (m *Manager) Apply(ctx context.Context, s rpc.ProjectSettings) error {
+// Apply rewrites a project's configuration, brings its data directory in
+// line with the settings and restarts it if it is running.
+func (m *Manager) Apply(ctx context.Context, s rpc.ProjectSettings) ([]string, error) {
 	if err := m.writeConfig(s); err != nil {
-		return err
+		return nil, err
 	}
 	if err := m.systemctl(ctx, "daemon-reload"); err != nil {
-		return err
+		return nil, err
 	}
-	return m.systemctl(ctx, "try-restart", UnitName(s.Name))
+	notes, err := m.syncData(s)
+	if err != nil {
+		return notes, err
+	}
+	return notes, m.systemctl(ctx, "try-restart", UnitName(s.Name))
 }
 
 // Delete stops the project and removes its unit, files and account.
@@ -235,8 +266,9 @@ func checkELF(path, arch string) error {
 	return nil
 }
 
+// hasBinary reports whether the release in use has a program to run.
 func (m *Manager) hasBinary(name string) bool {
-	st, err := os.Stat(filepath.Join(m.Dir(name), "current", "app"))
+	st, err := os.Stat(filepath.Join(m.Dir(name), "current", appLink))
 	return err == nil && st.Mode().IsRegular()
 }
 
@@ -248,7 +280,7 @@ func (m *Manager) currentID(name string) string {
 	return filepath.Base(target)
 }
 
-// point switches the "current" symlink atomically.
+// point switches the "current" symlink.
 func (m *Manager) point(name, id string) error {
 	dir := m.Dir(name)
 	tmp := filepath.Join(dir, "current.vpanel-tmp")
@@ -258,7 +290,7 @@ func (m *Manager) point(name, id string) error {
 	}
 	cur := filepath.Join(dir, "current")
 	// On Linux rename replaces the old link in one step: the service never
-	// sees a moment without a binary.
+	// sees a moment without a program.
 	err := os.Rename(tmp, cur)
 	if err != nil && runtime.GOOS != "linux" {
 		// Other systems (development only) cannot rename over a link.
@@ -268,21 +300,30 @@ func (m *Manager) point(name, id string) error {
 	return err
 }
 
+// releaseMeta is stored in each release as metaFile.
+type releaseMeta struct {
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	Exec   string `json:"exec"`
+	Files  int    `json:"files"`
+}
+
 // Upload stores r as a new release, makes it current and (re)starts the
-// project. The binary ends up owned by root and not writable by the app, so
-// a compromised app cannot replace its own executable.
-func (m *Manager) Upload(ctx context.Context, name string, r io.Reader) (rpc.Release, error) {
-	var rel rpc.Release
+// project. r is either a Linux binary or a .zip / .tar.gz holding the binary
+// and the directories it needs. notes lists anything the administrator
+// should know about how the release was put in place.
+func (m *Manager) Upload(ctx context.Context, s rpc.ProjectSettings, r io.Reader) (rel rpc.Release, notes []string, err error) {
+	name := s.Name
 	if err := checkName(name); err != nil {
-		return rel, err
+		return rel, nil, err
 	}
 	releases := filepath.Join(m.Dir(name), "releases")
 	if _, err := os.Stat(releases); err != nil {
-		return rel, errors.New("project không tồn tại")
+		return rel, nil, errors.New("project không tồn tại")
 	}
 	tmp, err := os.CreateTemp(releases, ".upload-*")
 	if err != nil {
-		return rel, err
+		return rel, nil, err
 	}
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
@@ -292,16 +333,26 @@ func (m *Manager) Upload(ctx context.Context, name string, r io.Reader) (rpc.Rel
 		err = cerr
 	}
 	if err != nil {
-		return rel, fmt.Errorf("ghi file tải lên: %w", err)
+		return rel, nil, fmt.Errorf("ghi file tải lên: %w", err)
 	}
 	if n > MaxBinary {
-		return rel, fmt.Errorf("file lớn hơn giới hạn %d MB", MaxBinary>>20)
+		return rel, nil, fmt.Errorf("file lớn hơn giới hạn %d MB", MaxBinary>>20)
 	}
 	if n == 0 {
-		return rel, errors.New("file rỗng")
+		return rel, nil, errors.New("file rỗng")
 	}
-	if err := checkELF(tmpPath, m.Arch); err != nil {
-		return rel, err
+	kind, err := sniff(tmpPath)
+	if err != nil {
+		return rel, nil, err
+	}
+	if kind == kindUnknown {
+		return rel, nil, errors.New("file phải là binary Linux (GOOS=linux go build) hoặc một gói .zip / .tar.gz chứa binary và các thư mục đi kèm")
+	}
+	if kind == kindELF {
+		// Check before creating anything, so a wrong binary leaves no trace.
+		if err := checkELF(tmpPath, m.Arch); err != nil {
+			return rel, nil, err
+		}
 	}
 
 	now := m.now().UTC()
@@ -312,43 +363,261 @@ func (m *Manager) Upload(ctx context.Context, name string, r io.Reader) (rpc.Rel
 		}
 		id = fmt.Sprintf("%s-%d", now.Format("20060102-150405"), i)
 		if i > 999 {
-			return rel, errors.New("quá nhiều bản tải lên trong cùng một giây")
+			return rel, nil, errors.New("quá nhiều bản tải lên trong cùng một giây")
 		}
 	}
 	relDir := filepath.Join(releases, id)
 	if err := os.Mkdir(relDir, 0o755); err != nil {
-		return rel, err
+		return rel, nil, err
+	}
+	// From here on, a failure must not leave a half-made release behind.
+	fail := func(err error) (rpc.Release, []string, error) {
+		os.RemoveAll(relDir)
+		return rpc.Release{}, nil, err
 	}
 	// Explicit, for the same umask reason as in Create: the app's user must
-	// be able to enter the release directory to execute the binary.
+	// be able to enter the release directory to execute the program.
 	if err := os.Chmod(relDir, 0o755); err != nil {
-		os.RemoveAll(relDir)
-		return rel, err
+		return fail(err)
 	}
-	sum := hex.EncodeToString(h.Sum(nil))
-	app := filepath.Join(relDir, "app")
-	if err := os.Rename(tmpPath, app); err != nil {
-		os.RemoveAll(relDir)
-		return rel, err
+
+	meta := releaseMeta{Size: n, SHA256: hex.EncodeToString(h.Sum(nil))}
+	if kind == kindELF {
+		if err := os.Rename(tmpPath, filepath.Join(relDir, "app")); err != nil {
+			return fail(err)
+		}
+		meta.Exec, meta.Files = "app", 1
+	} else {
+		if meta.Files, err = unpack(kind, tmpPath, relDir); err != nil {
+			return fail(err)
+		}
+		if meta.Exec, err = findExec(relDir, s.Exec, name, m.Arch); err != nil {
+			return fail(err)
+		}
 	}
-	if err := os.Chmod(app, 0o755); err != nil {
-		os.RemoveAll(relDir)
-		return rel, err
+	if err := os.Chmod(filepath.Join(relDir, filepath.FromSlash(meta.Exec)), 0o755); err != nil {
+		return fail(err)
 	}
-	if err := os.WriteFile(filepath.Join(relDir, "sha256"), []byte(sum+"\n"), 0o644); err != nil {
-		os.RemoveAll(relDir)
-		return rel, err
+	if err := os.Symlink(filepath.FromSlash(meta.Exec), filepath.Join(relDir, appLink)); err != nil {
+		return fail(err)
+	}
+	raw, _ := json.Marshal(meta)
+	if err := os.WriteFile(filepath.Join(relDir, metaFile), append(raw, '\n'), 0o644); err != nil {
+		return fail(err)
+	}
+	if err := os.Chmod(filepath.Join(relDir, metaFile), 0o644); err != nil {
+		return fail(err)
 	}
 	if err := m.point(name, id); err != nil {
-		os.RemoveAll(relDir)
-		return rel, err
+		return fail(err)
+	}
+	notes, err = m.syncData(s)
+	if err != nil {
+		return rel, notes, err
 	}
 	m.prune(name)
-	rel = rpc.Release{ID: id, Time: now.Unix(), Size: n, SHA256: sum, Current: true}
-	return rel, m.systemctl(ctx, "restart", UnitName(name))
+	rel = rpc.Release{ID: id, Time: now.Unix(), Size: meta.Size, SHA256: meta.SHA256, Current: true, Exec: meta.Exec, Files: meta.Files}
+	return rel, notes, m.systemctl(ctx, "restart", UnitName(name))
 }
 
-// Releases lists a project's uploaded binaries, newest first.
+// isOurLink reports whether a symlink target was made by syncData.
+func isOurLink(target string) bool {
+	return strings.HasPrefix(filepath.ToSlash(target), linkBase)
+}
+
+// syncData makes the app's working directory reflect the release in use.
+//
+// Each top-level entry of the release (other than the program itself) shows
+// up in the data directory as a symlink through "current", so ./web or
+// ./templates resolve to the release's read-only copy and follow a
+// rollback. Directories listed as writable are real directories owned by
+// the app instead: created empty, or seeded from the release the first time,
+// and then left alone forever. Whatever the app itself created is never
+// touched; if a release brings an entry of the same name, that is reported.
+//
+// The data directory is writable by the app, so every operation in it goes
+// through an os.Root: a symlink planted there cannot redirect what root
+// does to anywhere outside the directory.
+func (m *Manager) syncData(s rpc.ProjectSettings) (notes []string, err error) {
+	dir := m.Dir(s.Name)
+	uid, gid, err := m.ids(s.Name)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.OpenRoot(filepath.Join(dir, "data"))
+	if err != nil {
+		return nil, err
+	}
+	defer data.Close()
+
+	own := func(name string) {
+		if !m.Dry {
+			_ = data.Lchown(name, uid, gid)
+		}
+	}
+	// ourLink reports whether name is a symlink that syncData made.
+	ourLink := func(name string) bool {
+		st, err := data.Lstat(name)
+		if err != nil || st.Mode()&fs.ModeSymlink == 0 {
+			return false
+		}
+		target, err := data.Readlink(name)
+		return err == nil && isOurLink(target)
+	}
+	writable := map[string]bool{}
+	for _, w := range s.Writable {
+		writable[w] = true
+	}
+
+	inRelease := map[string]bool{}
+	if cur := m.currentID(s.Name); cur != "" {
+		relDir := filepath.Join(dir, "releases", cur)
+		execTop := ""
+		if raw, rerr := os.ReadFile(filepath.Join(relDir, metaFile)); rerr == nil {
+			var meta releaseMeta
+			if json.Unmarshal(raw, &meta) == nil && !strings.Contains(meta.Exec, "/") {
+				execTop = meta.Exec
+			}
+		}
+		entries, err := os.ReadDir(relDir)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if strings.HasPrefix(name, reservedPrefix) || name == execTop {
+				continue
+			}
+			inRelease[name] = true
+			_, lerr := data.Lstat(name)
+			exists := lerr == nil
+			ours := exists && ourLink(name)
+			switch {
+			case writable[name] && e.IsDir():
+				// A writable directory is a real directory. Seed it from the
+				// release only while the app has nothing there: missing, or
+				// still empty.
+				if ours {
+					if err := data.Remove(name); err != nil {
+						return notes, err
+					}
+					exists = false
+				}
+				if !exists || emptyDir(data, name) {
+					if err := copyTree(filepath.Join(relDir, name), data, name, own); err != nil {
+						return notes, err
+					}
+				}
+			case !exists:
+				// The separator matters only off Linux (development machines).
+				if err := data.Symlink(filepath.FromSlash(linkBase+name), name); err != nil {
+					return notes, err
+				}
+			case ours:
+				// Already linked; the link goes through "current", so it now
+				// points at this release.
+			default:
+				notes = append(notes, fmt.Sprintf("Bỏ qua %q trong gói: thư mục dữ liệu đã có mục cùng tên do ứng dụng tạo ra.", name))
+			}
+		}
+	}
+	// Writable directories exist even when the release does not ship them.
+	for name := range writable {
+		if ourLink(name) {
+			if err := data.Remove(name); err != nil {
+				return notes, err
+			}
+		}
+		if _, lerr := data.Lstat(name); lerr != nil {
+			if err := data.Mkdir(name, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
+				return notes, err
+			}
+			_ = data.Chmod(name, 0o750)
+			own(name)
+		}
+	}
+	// Drop links to things this release no longer has.
+	top, err := fs.ReadDir(data.FS(), ".")
+	if err != nil {
+		return notes, err
+	}
+	for _, e := range top {
+		if e.Type()&fs.ModeSymlink == 0 {
+			continue
+		}
+		target, rerr := data.Readlink(e.Name())
+		if rerr != nil || !isOurLink(target) {
+			continue
+		}
+		if !inRelease[path.Base(filepath.ToSlash(target))] {
+			_ = data.Remove(e.Name())
+		}
+	}
+	sort.Strings(notes)
+	return notes, nil
+}
+
+// emptyDir reports whether name is a real directory with nothing in it.
+func emptyDir(root *os.Root, name string) bool {
+	st, err := root.Lstat(name)
+	if err != nil || !st.IsDir() {
+		return false
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	_, err = f.ReadDir(1)
+	return errors.Is(err, io.EOF)
+}
+
+// copyTree copies the directory src (in a release: regular files and
+// directories only) to dst inside root, handing each new entry to own.
+func copyTree(src string, root *os.Root, dst string, own func(string)) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		switch {
+		case d.IsDir():
+			if err := root.Mkdir(target, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
+				return err
+			}
+			_ = root.Chmod(target, 0o750)
+		case d.Type().IsRegular():
+			in, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			out, err := root.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+			if err != nil {
+				in.Close()
+				return err
+			}
+			_, err = io.Copy(out, in)
+			in.Close()
+			if cerr := out.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				return err
+			}
+			_ = root.Chmod(target, 0o640)
+		default:
+			return nil
+		}
+		own(target)
+		return nil
+	})
+}
+
+// Releases lists a project's uploads, newest first.
 func (m *Manager) Releases(name string) []rpc.Release {
 	out := []rpc.Release{}
 	if checkName(name) != nil {
@@ -364,16 +633,17 @@ func (m *Manager) Releases(name string) []rpc.Release {
 		if !e.IsDir() || !reRelease.MatchString(e.Name()) {
 			continue
 		}
-		st, err := os.Stat(filepath.Join(dir, e.Name(), "app"))
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name(), metaFile))
 		if err != nil {
+			continue // not a finished release
+		}
+		var meta releaseMeta
+		if json.Unmarshal(raw, &meta) != nil {
 			continue
 		}
-		rel := rpc.Release{ID: e.Name(), Size: st.Size(), Time: st.ModTime().Unix(), Current: e.Name() == cur}
+		rel := rpc.Release{ID: e.Name(), Size: meta.Size, SHA256: meta.SHA256, Exec: meta.Exec, Files: meta.Files, Current: e.Name() == cur}
 		if t, err := time.ParseInLocation("20060102-150405", e.Name()[:15], time.UTC); err == nil {
 			rel.Time = t.Unix()
-		}
-		if b, err := os.ReadFile(filepath.Join(dir, e.Name(), "sha256")); err == nil {
-			rel.SHA256 = strings.TrimSpace(string(b))
 		}
 		out = append(out, rel)
 	}
@@ -383,9 +653,8 @@ func (m *Manager) Releases(name string) []rpc.Release {
 
 // prune removes the oldest releases beyond keepReleases, never the current one.
 func (m *Manager) prune(name string) {
-	rels := m.Releases(name)
 	kept := 0
-	for _, r := range rels {
+	for _, r := range m.Releases(name) {
 		if r.Current {
 			continue
 		}
@@ -397,20 +666,24 @@ func (m *Manager) prune(name string) {
 }
 
 // Activate makes an earlier release current again and restarts the project.
-func (m *Manager) Activate(ctx context.Context, name, id string) error {
-	if err := checkName(name); err != nil {
-		return err
+func (m *Manager) Activate(ctx context.Context, s rpc.ProjectSettings, id string) ([]string, error) {
+	if err := checkName(s.Name); err != nil {
+		return nil, err
 	}
 	if !reRelease.MatchString(id) {
-		return errors.New("mã bản phát hành không hợp lệ")
+		return nil, errors.New("mã bản phát hành không hợp lệ")
 	}
-	if _, err := os.Stat(filepath.Join(m.Dir(name), "releases", id, "app")); err != nil {
-		return errors.New("không tìm thấy bản phát hành này")
+	if st, err := os.Stat(filepath.Join(m.Dir(s.Name), "releases", id, appLink)); err != nil || !st.Mode().IsRegular() {
+		return nil, errors.New("không tìm thấy bản phát hành này")
 	}
-	if err := m.point(name, id); err != nil {
-		return err
+	if err := m.point(s.Name, id); err != nil {
+		return nil, err
 	}
-	return m.systemctl(ctx, "restart", UnitName(name))
+	notes, err := m.syncData(s)
+	if err != nil {
+		return notes, err
+	}
+	return notes, m.systemctl(ctx, "restart", UnitName(s.Name))
 }
 
 // Action starts, stops or restarts a project.
@@ -421,7 +694,7 @@ func (m *Manager) Action(ctx context.Context, name, action string) error {
 	switch action {
 	case "start", "restart":
 		if !m.hasBinary(name) {
-			return errors.New("project chưa có binary: hãy tải binary lên trước")
+			return errors.New("project chưa có gì để chạy: hãy tải binary hoặc gói lên trước")
 		}
 	case "stop":
 	default:
@@ -433,23 +706,19 @@ func (m *Manager) Action(ctx context.Context, name, action string) error {
 // Status reports the live state of a project.
 func (m *Manager) Status(ctx context.Context, name string, port int) rpc.ProjectStatus {
 	has := m.hasBinary(name)
+	idle := rpc.ProjectStatus{State: "stopped"}
+	if !has {
+		idle.State = "no_binary"
+	}
 	if m.Dry {
-		st := rpc.ProjectStatus{State: "stopped"}
-		if !has {
-			st.State = "no_binary"
-		}
-		return st
+		return idle
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	res, err := m.run.Run(cctx, "systemctl", "show", "--timestamp=unix", UnitName(name),
 		"-p", "ActiveState,SubState,MainPID,NRestarts,ActiveEnterTimestamp,MemoryCurrent,CPUUsageNSec,Result,ExecMainCode,ExecMainStatus")
 	if err != nil {
-		st := rpc.ProjectStatus{State: "stopped"}
-		if !has {
-			st.State = "no_binary"
-		}
-		return st
+		return idle
 	}
 	st := statusFromShow(ParseShow(res.Stdout), has)
 	if st.State == "running" && port > 0 {
