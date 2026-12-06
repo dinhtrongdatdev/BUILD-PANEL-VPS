@@ -106,8 +106,9 @@ function onCreated(p: Project): void {
         <li>
           <span class="step-num" aria-hidden="true">2</span>
           <span>
-            <strong>Tải binary Linux lên</strong> — build trên máy bạn bằng <code>GOOS=linux go build</code> rồi kéo thả
-            tệp vào trang project.
+            <strong>Tải binary hoặc gói .zip / .tar.gz lên</strong> — build trên máy bạn bằng
+            <code>GOOS=linux go build</code>; nếu ứng dụng cần thêm thư mục (web, templates…) thì nén chung với binary
+            thành một gói, rồi kéo thả vào trang project.
           </span>
         </li>
         <li>

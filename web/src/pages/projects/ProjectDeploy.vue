@@ -11,18 +11,57 @@ import BaseCard from '../../components/ui/BaseCard.vue'
 import { confirmDialog } from '../../state/confirm'
 import { session } from '../../state/session'
 import { toast, toastError } from '../../state/toast'
-import { bytes, dateTime, nowSec, pct } from '../../utils/format'
-import { MAX_BINARY_BYTES, shortSha } from './shared'
+import { bytes, dateTime, nowSec, num, pct } from '../../utils/format'
+import { MAX_UPLOAD_BYTES, shortSha } from './shared'
 
-// "Triển khai": upload a new binary (drag and drop or file picker, with
-// progress) and the list of uploaded releases with rollback.
+// "Triển khai": upload a new release (drag and drop or file picker, with
+// progress) and the list of uploaded releases with rollback. A release is a
+// single Linux binary, or a .zip / .tar.gz with the binary and the
+// directories it needs; the server tells them apart by content.
 const props = defineProps<{ name: string; releases: Release[] }>()
 const emit = defineEmits<{ deployed: [result: ProjectUploadResp]; changed: [project: Project] }>()
+
+/** What a chosen file looks like from here. Only `windows` and `macos` are questioned before sending. */
+type FileKind = 'elf' | 'zip' | 'targz' | 'windows' | 'macos' | 'unknown'
+
+const KIND_LABEL: Record<FileKind, string> = {
+  elf: 'binary Linux',
+  zip: 'gói .zip',
+  targz: 'gói .tar.gz',
+  windows: 'bản Windows',
+  macos: 'bản macOS',
+  unknown: '',
+}
+
+/** Mach-O (32/64-bit, either byte order) and universal binaries. */
+const MACHO = [
+  [0xfe, 0xed, 0xfa, 0xce],
+  [0xfe, 0xed, 0xfa, 0xcf],
+  [0xce, 0xfa, 0xed, 0xfe],
+  [0xcf, 0xfa, 0xed, 0xfe],
+  [0xca, 0xfe, 0xba, 0xbe],
+]
+
+// The server decides what a file is; this guess only labels the choice and
+// catches the one obvious slip, a build for the wrong operating system.
+function kindOf(name: string, head: Uint8Array): FileKind {
+  const lower = name.toLowerCase()
+  const starts = (signature: number[]): boolean => signature.every((b, i) => head[i] === b)
+  if (starts([0x7f, 0x45, 0x4c, 0x46])) return 'elf'
+  if (starts([0x50, 0x4b, 0x03, 0x04]) || lower.endsWith('.zip')) return 'zip'
+  if (starts([0x1f, 0x8b]) || lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) return 'targz'
+  if (starts([0x4d, 0x5a]) || lower.endsWith('.exe')) return 'windows'
+  if (MACHO.some(starts)) return 'macos'
+  return 'unknown'
+}
 
 const inputId = useId()
 const input = ref<HTMLInputElement | null>(null)
 const startButton = ref<InstanceType<typeof BaseButton> | null>(null)
 const file = shallowRef<File | null>(null)
+const kind = ref<FileKind>('unknown')
+/** what the server wants the administrator to know about the last upload */
+const notes = ref<string[]>([])
 const dragging = ref(false)
 /** uploading = bytes on their way; processing = all sent, the server is installing the release */
 const phase = ref<'idle' | 'uploading' | 'processing'>('idle')
@@ -44,13 +83,19 @@ async function choose(f: File | undefined): Promise<void> {
   if (!f || busy.value) return
   error.value = ''
   if (f.size === 0) {
-    error.value = `“${f.name}” là tệp rỗng (hoặc là một thư mục). Hãy chọn tệp binary đã build.`
+    error.value = `“${f.name}” là tệp rỗng (hoặc là một thư mục). Hãy chọn file binary, hoặc nén thư mục thành gói .zip / .tar.gz.`
     return
   }
-  if (f.size > MAX_BINARY_BYTES) {
-    error.value = `“${f.name}” nặng ${bytes(f.size)}, vượt giới hạn ${bytes(MAX_BINARY_BYTES)} cho một binary.`
+  if (f.size > MAX_UPLOAD_BYTES) {
+    error.value = `“${f.name}” nặng ${bytes(f.size)}, vượt giới hạn ${bytes(MAX_UPLOAD_BYTES)} cho một lần tải lên.`
     return
   }
+  const head = await magic(f)
+  if (!head) {
+    error.value = `Không đọc được “${f.name}”. Hãy chọn lại tệp.`
+    return
+  }
+  kind.value = kindOf(f.name, head)
   file.value = f
   // the picker is hidden now: hand the keyboard to the next step
   await nextTick()
@@ -133,12 +178,15 @@ async function start(): Promise<void> {
     fileGone()
     return
   }
-  // Linux executables are ELF files: 0x7F "ELF".
-  const elf = head.length === 4 && head[0] === 0x7f && head[1] === 0x45 && head[2] === 0x4c && head[3] === 0x46
-  if (!elf) {
+  // (read again: the file may have been rebuilt since it was chosen)
+  kind.value = kindOf(f.name, head)
+  if (kind.value === 'windows' || kind.value === 'macos') {
     const ok = await confirmDialog({
-      title: 'Tệp không giống binary Linux',
-      message: `“${f.name}” không có định dạng ELF của Linux, có thể bạn đã build cho hệ điều hành khác. Hãy build bằng GOOS=linux go build. Vẫn tải tệp này lên?`,
+      title: 'Tệp này không chạy được trên Linux',
+      message:
+        kind.value === 'windows'
+          ? `File .exe là bản Windows — hãy build với GOOS=linux. Vẫn tải “${f.name}” lên?`
+          : `“${f.name}” là bản macOS — hãy build với GOOS=linux. Vẫn tải tệp này lên?`,
       confirmText: 'Vẫn tải lên',
       danger: true,
     })
@@ -151,6 +199,7 @@ async function start(): Promise<void> {
   if ((session.user?.elevated_until ?? 0) <= nowSec() && !(await ensureElevation())) return
 
   controller = new AbortController()
+  notes.value = []
   sent.value = 0
   total.value = f.size
   phase.value = 'uploading'
@@ -164,6 +213,7 @@ async function start(): Promise<void> {
       },
     })
     file.value = null
+    notes.value = result.notes
     toast.success(`Đã triển khai bản mới (${shortSha(result.release.sha256)})`)
     emit('deployed', result)
   } catch (e) {
@@ -191,7 +241,7 @@ async function rollback(r: Release): Promise<void> {
   if (rolling.value) return
   const ok = await confirmDialog({
     title: 'Quay lại bản trước',
-    message: `Chạy lại bản tải lên lúc ${dateTime(r.time)} (${shortSha(r.sha256)})? Dịch vụ sẽ khởi động lại bằng binary đó.`,
+    message: `Chạy lại bản tải lên lúc ${dateTime(r.time)} (${shortSha(r.sha256)})? Dịch vụ sẽ khởi động lại bằng bản đó; các thư mục đi kèm trong gói cũng quay về bản đó, còn thư mục ghi được thì giữ nguyên.`,
     confirmText: 'Quay lại bản này',
   })
   if (!ok) return
@@ -208,9 +258,18 @@ async function rollback(r: Release): Promise<void> {
 </script>
 
 <template>
-  <BaseCard title="Triển khai" subtitle="Tải binary mới lên; dịch vụ khởi động lại bằng bản vừa tải" flush>
+  <BaseCard title="Triển khai" subtitle="Tải binary hoặc gói mới lên; dịch vụ khởi động lại bằng bản vừa tải" flush>
     <div class="deploy">
       <AlertBox v-if="error" tone="danger">{{ error }}</AlertBox>
+
+      <!-- what the server had to say about the release that was just installed -->
+      <AlertBox v-if="notes.length" tone="info">
+        <p class="notes-title">Lưu ý về bản vừa triển khai</p>
+        <ul class="notes">
+          <li v-for="(note, i) in notes" :key="i">{{ note }}</li>
+        </ul>
+        <button type="button" class="link" @click="notes = []">Đã hiểu, ẩn lưu ý</button>
+      </AlertBox>
 
       <!-- upload in progress -->
       <div v-if="busy && file" class="up" role="group" aria-label="Tiến trình tải lên">
@@ -225,7 +284,7 @@ async function rollback(r: Release): Promise<void> {
           class="up-bar"
           :class="{ 'is-processing': phase === 'processing' }"
           role="progressbar"
-          aria-label="Tải binary lên"
+          aria-label="Tải tệp lên"
           aria-valuemin="0"
           aria-valuemax="100"
           :aria-valuenow="Math.round(percent)"
@@ -238,12 +297,18 @@ async function rollback(r: Release): Promise<void> {
         </div>
       </div>
 
-      <!-- a file is chosen: confirm before it replaces the running binary -->
+      <!-- a file is chosen: confirm before it replaces the running release -->
       <div v-else-if="file" class="chosen">
         <AppIcon name="box" :size="20" />
         <div class="chosen-text">
           <span class="up-name">{{ file.name }}</span>
-          <span class="chosen-size">{{ bytes(file.size) }}</span>
+          <span class="chosen-size">
+            {{ bytes(file.size) }}
+            <template v-if="KIND_LABEL[kind]">
+              ·
+              <span :class="{ 'is-wrong': kind === 'windows' || kind === 'macos' }">{{ KIND_LABEL[kind] }}</span>
+            </template>
+          </span>
         </div>
         <div class="form-actions">
           <BaseButton ref="startButton" variant="primary" @click="start">
@@ -267,11 +332,32 @@ async function rollback(r: Release): Promise<void> {
       >
         <input :id="inputId" ref="input" class="sr-only" type="file" :disabled="busy" @change="onPick" />
         <AppIcon name="upload" :size="24" />
-        <span class="drop-title">Kéo thả binary vào đây hoặc <span class="drop-link">chọn tệp</span></span>
+        <span class="drop-title">
+          Kéo thả binary hoặc gói .zip / .tar.gz vào đây, hoặc <span class="drop-link">chọn tệp</span>
+        </span>
         <span class="drop-hint">
-          Binary Linux build bằng <code>GOOS=linux go build</code>, tối đa {{ bytes(MAX_BINARY_BYTES) }}.
+          Binary build bằng <code>GOOS=linux go build</code>. Tối đa {{ bytes(MAX_UPLOAD_BYTES) }} mỗi lần tải lên.
         </span>
       </label>
+
+      <!-- how deployments work, in three lines -->
+      <ul class="how">
+        <li>
+          Tải lên <strong>một file binary Linux</strong>, hoặc <strong>một gói .zip / .tar.gz</strong> chứa binary cùng
+          các thư mục đi kèm (web, templates, cấu hình…).
+        </li>
+        <li>
+          Các thư mục trong gói đi theo từng bản phát hành: chỉ đọc, và quay lại bản cũ thì chúng cũng quay lại.
+        </li>
+        <li>
+          Thư mục ứng dụng cần ghi (ví dụ <code>upload</code>) khai báo ở mục “Thư mục ghi được” trong Cấu hình: chúng
+          được giữ nguyên qua mọi lần deploy.
+        </li>
+        <li>
+          Thư mục làm việc của ứng dụng chính là thư mục dữ liệu của nó, nên đường dẫn tương đối như
+          <code>./web</code> và <code>./upload</code> dùng được ngay.
+        </li>
+      </ul>
     </div>
 
     <h3 class="rel-title">Các bản đã tải lên</h3>
@@ -281,6 +367,7 @@ async function rollback(r: Release): Promise<void> {
         <thead role="rowgroup">
           <tr role="row">
             <th role="columnheader" scope="col">Thời gian</th>
+            <th role="columnheader" scope="col">File thực thi</th>
             <th role="columnheader" scope="col" class="is-num">Kích thước</th>
             <th role="columnheader" scope="col">SHA-256</th>
             <th role="columnheader" scope="col" class="is-action">
@@ -293,6 +380,10 @@ async function rollback(r: Release): Promise<void> {
             <td role="cell" class="is-time is-nowrap is-num-left">
               {{ dateTime(r.time) }}
               <span class="cell-sub is-mono">{{ r.id }}</span>
+            </td>
+            <td role="cell" class="is-exec">
+              <span class="rel-exec">{{ r.exec || '–' }}</span>
+              <span v-if="r.files > 1" class="cell-sub">{{ num(r.files) }} tệp</span>
             </td>
             <td role="cell" class="is-size is-num">{{ bytes(r.size) }}</td>
             <td role="cell" class="is-sha is-mono" :title="r.sha256">{{ shortSha(r.sha256) }}</td>
@@ -391,6 +482,38 @@ async function rollback(r: Release): Promise<void> {
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
+.chosen-size .is-wrong {
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.notes-title {
+  font-weight: 600;
+}
+.notes {
+  display: grid;
+  gap: 2px;
+  margin: 4px 0 6px;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.how {
+  display: grid;
+  gap: 4px;
+  margin: 2px 0 0;
+  padding-left: 18px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.how strong {
+  font-weight: 600;
+  color: var(--text);
+}
+.how code {
+  font-size: var(--fs-xs);
+  color: var(--text);
+}
 
 .up {
   display: grid;
@@ -451,12 +574,18 @@ async function rollback(r: Release): Promise<void> {
   font-size: var(--fs-sm);
   color: var(--text-2);
 }
-.cell-sub.is-mono {
+.cell-sub.is-mono,
+.rel-exec {
   font-family: var(--font-mono);
 }
+.rel-exec {
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
 
-/* Narrow content column: a release is two lines (time + action, size + hash)
-   instead of a row that has to be scrolled sideways to reach its button. */
+/* Narrow content column: a release is three lines (time + action, executable,
+   size + hash) instead of a row that has to be scrolled sideways to reach
+   its button. */
 @container page (max-width: 560px) {
   .rel,
   .rel tbody,
@@ -496,12 +625,19 @@ async function rollback(r: Release): Promise<void> {
   .rel .is-action {
     grid-area: 1 / 2;
   }
+  .rel .is-exec {
+    grid-area: 2 / 1 / auto / -1;
+  }
+  .rel .is-exec .cell-sub {
+    display: inline;
+    margin-left: 8px;
+  }
   .rel .is-size {
-    grid-area: 2 / 1;
+    grid-area: 3 / 1;
     color: var(--text-2);
   }
   .rel .is-sha {
-    grid-area: 2 / 2;
+    grid-area: 3 / 2;
     text-align: right;
     color: var(--text-2);
   }

@@ -179,7 +179,8 @@ const memoryPct = computed(() => {
         </template>
 
         <AlertBox v-if="status.state === 'no_binary'" tone="info">
-          Project chưa có binary. Tải binary Linux lên ở mục “Triển khai” bên dưới để bắt đầu chạy.
+          Project chưa có bản nào để chạy. Tải binary Linux hoặc gói .zip / .tar.gz lên ở mục “Triển khai” bên dưới để
+          bắt đầu.
         </AlertBox>
         <AlertBox v-else-if="status.state === 'running' && !status.listening" tone="warn">
           Ứng dụng đang chạy nhưng chưa nghe port {{ project.port }}. Nó phải lắng nghe trên

@@ -289,7 +289,12 @@ export interface EnvVar {
 
 export type SandboxLevel = 'strict' | 'standard' | 'compat'
 
-/** Body of create and update (on update the name comes from the URL). */
+/**
+ * Body of create and update (on update the name comes from the URL).
+ *
+ * A project is deployed by uploading a single Linux binary, or an archive
+ * (.zip / .tar.gz) holding the binary together with the directories it needs.
+ */
 export interface ProjectSettings {
   name: string
   port: number
@@ -301,6 +306,10 @@ export interface ProjectSettings {
   /** 100 = one core, 0 = no limit */
   cpu_quota_pct: number
   allow_jit: boolean
+  /** executable inside an uploaded archive, relative to its root ("bin/api"); "" = find it */
+  exec: string
+  /** top-level directories the application writes to; they persist across deployments */
+  writable: string[]
 }
 
 export type ProjectState = 'running' | 'starting' | 'stopped' | 'failed' | 'no_binary'
@@ -316,6 +325,7 @@ export interface ProjectStatus {
   listening: boolean
 }
 
+/** One upload: a bare binary or an unpacked archive. `size` and `sha256` are those of the uploaded file. */
 export interface Release {
   /** sorts by upload time */
   id: string
@@ -323,6 +333,10 @@ export interface Release {
   size: number
   sha256: string
   current: boolean
+  /** the executable inside the release */
+  exec: string
+  /** files in the release; 1 for a bare binary */
+  files: number
 }
 
 /** `env` and `releases` are only filled by GET /api/projects/{name}. */
@@ -366,4 +380,6 @@ export interface ProjectLogsResp {
 export interface ProjectUploadResp {
   release: Release
   status: ProjectStatus
+  /** things the administrator should know, e.g. an archive entry that was skipped */
+  notes: string[]
 }

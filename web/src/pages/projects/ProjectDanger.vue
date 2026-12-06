@@ -59,8 +59,8 @@ async function remove(): Promise<void> {
       <div class="danger-text">
         <p class="danger-title">Xoá project này</p>
         <p class="danger-desc">
-          Dừng dịch vụ, xoá toàn bộ tệp của project (mọi bản binary đã tải lên) và xoá user hệ thống của nó. Không thể
-          hoàn tác.
+          Dừng dịch vụ, xoá toàn bộ tệp của project (mọi bản đã tải lên và dữ liệu ứng dụng đã ghi) và xoá user hệ thống
+          của nó. Không thể hoàn tác.
         </p>
       </div>
       <BaseButton variant="danger" @click="show">
@@ -82,7 +82,7 @@ async function remove(): Promise<void> {
         <ul class="will">
           <li>dừng dịch vụ của project ngay lập tức;</li>
           <li>
-            xoá thư mục <code>{{ dir || name }}</code> cùng mọi bản binary đã tải lên;
+            xoá thư mục <code>{{ dir || name }}</code> cùng mọi bản đã tải lên và dữ liệu trong các thư mục ghi được;
           </li>
           <li>
             xoá user hệ thống <code>{{ user || name }}</code

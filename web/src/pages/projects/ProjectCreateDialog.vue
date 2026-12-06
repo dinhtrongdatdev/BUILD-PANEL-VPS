@@ -62,7 +62,8 @@ function close(): void {
   <BaseModal :open="open" title="Tạo project" size="md" :dismissible="!busy" :close-on-backdrop="false" @close="close">
     <form :id="formId" ref="formEl" novalidate @submit.prevent="submit">
       <p class="modal-text">
-        Panel tạo một user hệ thống và một dịch vụ riêng cho project. Sau khi tạo, bạn tải binary Linux lên để chạy.
+        Panel tạo một user hệ thống và một dịch vụ riêng cho project. Sau khi tạo, bạn tải binary Linux hoặc gói .zip /
+        .tar.gz lên để chạy.
       </p>
       <AlertBox v-if="error" tone="danger">{{ error }}</AlertBox>
       <ProjectForm :form="form" :errors="errors" :cores="defaults.cpu_cores" />

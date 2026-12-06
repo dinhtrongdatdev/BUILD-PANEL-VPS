@@ -38,8 +38,8 @@ export function shortSha(sha256: string): string {
   return sha256.slice(0, 12)
 }
 
-/** Upload limit enforced by the server. */
-export const MAX_BINARY_BYTES = 300 * 1024 * 1024
+/** Upload limit enforced by the server (binary or archive). */
+export const MAX_UPLOAD_BYTES = 300 * 1024 * 1024
 
 // The values suggested for a new project (and the core count shown next to
 // the CPU quota) only come with the project list. The list page stores them

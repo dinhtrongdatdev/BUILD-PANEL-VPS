@@ -96,7 +96,7 @@ async function removeEnv(index: number): Promise<void> {
       <textarea
         :id="f.id"
         v-model="form.args"
-        class="input is-mono pform-args"
+        class="input is-mono pform-lines pform-args"
         rows="3"
         placeholder="--config&#10;/etc/shop/config.yaml"
         autocomplete="off"
@@ -155,6 +155,50 @@ async function removeEnv(index: number): Promise<void> {
       </div>
       <p :id="envHintId" class="field-hint">PORT và GOMEMLIMIT do panel tự đặt, không khai báo ở đây.</p>
     </div>
+
+    <!-- what a deployed archive needs to know: where its executable is, and which directories stay writable -->
+    <fieldset class="pform-group">
+      <legend class="pform-legend">Gói triển khai và thư mục dữ liệu</legend>
+      <FormField
+        v-slot="f"
+        label="File thực thi trong gói"
+        :error="errors.exec"
+        hint="Chỉ cần điền khi gói có nhiều hơn một file thực thi. Áp dụng từ lần tải lên kế tiếp."
+      >
+        <input
+          :id="f.id"
+          v-model="form.exec"
+          class="input is-mono"
+          type="text"
+          placeholder="tự tìm"
+          maxlength="255"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          :aria-invalid="f.invalid || undefined"
+          :aria-describedby="f.describedby"
+        />
+      </FormField>
+      <FormField
+        v-slot="f"
+        label="Thư mục ghi được"
+        :error="errors.writable"
+        hint="Tên thư mục cấp trên cùng mà ứng dụng ghi vào, ví dụ upload. Dữ liệu trong đó được giữ qua các lần deploy và không bị ghi đè bởi gói mới."
+      >
+        <textarea
+          :id="f.id"
+          v-model="form.writable"
+          class="input is-mono pform-lines"
+          rows="2"
+          placeholder="upload"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          :aria-invalid="f.invalid || undefined"
+          :aria-describedby="f.describedby"
+        />
+      </FormField>
+    </fieldset>
 
     <FormField v-slot="f" label="Mức sandbox" :error="errors.sandbox" :hint="sandboxHint">
       <select
@@ -224,11 +268,30 @@ async function removeEnv(index: number): Promise<void> {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
 }
-.pform-args {
+/* textareas that take one value per line */
+.pform-lines {
   display: block;
-  min-height: 72px;
+  min-height: 56px;
   line-height: 1.5;
   resize: vertical;
+}
+.pform-args {
+  min-height: 72px;
+}
+.pform-group {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 14px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.pform-legend {
+  margin-left: -6px;
+  padding: 0 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
 }
 .env {
   display: grid;

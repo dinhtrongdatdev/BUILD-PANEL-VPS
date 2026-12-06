@@ -45,6 +45,8 @@ function listQuery(p: ListParams): Record<string, string | number | undefined> {
 function project(p: Project): Project {
   p.args = list(p.args)
   p.env = list(p.env)
+  p.writable = list(p.writable)
+  p.exec = p.exec || ''
   p.releases = list(p.releases)
   return p
 }
@@ -127,7 +129,14 @@ export const api = {
     const r = await get<ProjectLogsResp>(projectUrl(name, '/logs'), { lines: p.lines, after: p.after }, opts)
     return { entries: list(r.entries), cursor: r.cursor || '' }
   },
-  /** The file is the raw request body; `opts.onProgress` reports the upload. */
-  uploadBinary: (name: string, file: Blob, opts?: UploadOptions) =>
-    upload<ProjectUploadResp>('PUT', projectUrl(name, '/binary'), file, opts),
+  /**
+   * Deploys a file: a Linux binary, a .zip or a .tar.gz (the server tells
+   * them apart by content). It is the raw request body; `opts.onProgress`
+   * reports the upload.
+   */
+  uploadBinary: async (name: string, file: Blob, opts?: UploadOptions): Promise<ProjectUploadResp> => {
+    const r = await upload<ProjectUploadResp>('PUT', projectUrl(name, '/binary'), file, opts)
+    r.notes = list(r.notes)
+    return r
+  },
 }

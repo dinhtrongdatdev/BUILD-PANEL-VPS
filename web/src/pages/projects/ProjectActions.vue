@@ -36,7 +36,7 @@ function can(action: ProjectAction): boolean {
 }
 
 function hint(label: string): string {
-  return props.state === 'no_binary' ? `${label} (chưa có binary, hãy tải lên trước)` : label
+  return props.state === 'no_binary' ? `${label} (chưa có bản nào, hãy tải binary hoặc gói lên trước)` : label
 }
 
 async function run(action: (typeof ACTIONS)[number]): Promise<void> {

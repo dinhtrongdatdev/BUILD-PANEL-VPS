@@ -22,6 +22,10 @@ export interface ProjectForm {
   memory: string
   cpu: string
   allowJit: boolean
+  /** executable inside an uploaded archive; empty = let the panel find it */
+  exec: string
+  /** one writable top-level directory per line */
+  writable: string
 }
 
 export interface ProjectFormErrors {
@@ -30,6 +34,8 @@ export interface ProjectFormErrors {
   sandbox: string
   memory: string
   cpu: string
+  exec: string
+  writable: string
   /** by EnvRow.id */
   env: Record<number, string>
 }
@@ -56,6 +62,13 @@ export const SANDBOX_LEVELS: { value: string; label: string; hint: string }[] = 
 const RESERVED_ENV = new Set(['PORT', 'GOMEMLIMIT'])
 const ENV_KEY = /^[A-Z_][A-Z0-9_]*$/
 const UINT = /^\d{1,9}$/
+/** one path segment; also a whole directory name */
+const SEGMENT = /^[A-Za-z0-9._-]+$/
+const MAX_EXEC_CHARS = 255
+const MAX_DIR_CHARS = 64
+const MAX_WRITABLE = 16
+/** names the panel keeps for itself inside a project's directory */
+const PANEL_PREFIX = '.vpanel'
 
 let rowSeq = 0
 
@@ -64,7 +77,7 @@ export function newEnvRow(key = '', value = ''): EnvRow {
 }
 
 export function emptyErrors(): ProjectFormErrors {
-  return { name: '', port: '', sandbox: '', memory: '', cpu: '', env: {} }
+  return { name: '', port: '', sandbox: '', memory: '', cpu: '', exec: '', writable: '', env: {} }
 }
 
 export function formForNew(defaults: ProjectDefaults): ProjectForm {
@@ -77,6 +90,8 @@ export function formForNew(defaults: ProjectDefaults): ProjectForm {
     memory: String(Math.max(0, defaults.memory_max_mb)),
     cpu: '0',
     allowJit: false,
+    exec: '',
+    writable: '',
   }
 }
 
@@ -90,17 +105,21 @@ export function formFromProject(p: Project): ProjectForm {
     memory: String(p.memory_max_mb),
     cpu: String(p.cpu_quota_pct),
     allowJit: p.allow_jit,
+    exec: p.exec,
+    writable: p.writable.join('\n'),
   }
 }
 
 /** Everything the server stores for a project, as one comparable string. */
 export function settingsKey(s: ProjectSettings): string {
-  return JSON.stringify([s.port, s.args, s.env.map((e) => [e.key, e.value]), s.sandbox, s.memory_max_mb, s.cpu_quota_pct, s.allow_jit])
+  const env = s.env.map((e) => [e.key, e.value])
+  return JSON.stringify([s.port, s.args, env, s.sandbox, s.memory_max_mb, s.cpu_quota_pct, s.allow_jit, s.exec, s.writable])
 }
 
 /** The form as typed, as one comparable string (to tell whether it was edited). */
 export function formKey(f: ProjectForm): string {
-  return JSON.stringify([f.port, f.args, f.env.map((r) => [r.key, r.value]), f.sandbox, f.memory, f.cpu, f.allowJit])
+  const env = f.env.map((r) => [r.key, r.value])
+  return JSON.stringify([f.port, f.args, env, f.sandbox, f.memory, f.cpu, f.allowJit, f.exec, f.writable])
 }
 
 function nameError(name: string): string {
@@ -126,9 +145,46 @@ function envError(key: string, seen: Set<string>): string {
   return ''
 }
 
+function lines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+}
+
+/** A path inside the archive: segments joined by "/", relative, never climbing out. */
+function execError(path: string): string {
+  if (!path) return ''
+  if (path.length > MAX_EXEC_CHARS) return `Đường dẫn dài tối đa ${MAX_EXEC_CHARS} ký tự.`
+  if (path.startsWith('/')) return 'Dùng đường dẫn tương đối tính từ gốc của gói, không bắt đầu bằng “/”.'
+  const segments = path.split('/')
+  if (segments.includes('..')) return 'Đường dẫn không được chứa “..”.'
+  if (!segments.every((s) => SEGMENT.test(s))) {
+    return 'Đường dẫn gồm các đoạn chữ, số, dấu chấm, gạch dưới, gạch ngang, nối bằng “/” (ví dụ bin/api).'
+  }
+  return ''
+}
+
+/** The first problem among the writable directory names, as one message. */
+function writableError(dirs: string[]): string {
+  if (dirs.length > MAX_WRITABLE) return `Tối đa ${MAX_WRITABLE} thư mục ghi được (đang có ${dirs.length}).`
+  const seen = new Set<string>()
+  for (const dir of dirs) {
+    if (dir === '.' || dir === '..') return `“${dir}” không phải là tên thư mục.`
+    if (/[/\\]/.test(dir)) return `“${dir}”: chỉ điền tên thư mục cấp trên cùng, không kèm đường dẫn.`
+    if (!SEGMENT.test(dir)) return `“${dir}”: tên thư mục chỉ gồm chữ, số, dấu chấm, gạch dưới và gạch ngang.`
+    if (dir.length > MAX_DIR_CHARS) return `“${dir.slice(0, 24)}…”: tên thư mục dài tối đa ${MAX_DIR_CHARS} ký tự.`
+    if (dir.startsWith(PANEL_PREFIX)) return `“${dir}”: tên bắt đầu bằng “${PANEL_PREFIX}” dành riêng cho panel.`
+    if (seen.has(dir)) return `Thư mục “${dir}” bị khai báo hai lần.`
+    seen.add(dir)
+  }
+  return ''
+}
+
 /**
  * Checks the form. Returns the settings to send, or null with `errors` filled.
- * Blank lines in the arguments and env rows left completely empty are dropped.
+ * Blank lines (arguments, writable directories) and env rows left completely
+ * empty are dropped.
  */
 export function validateForm(f: ProjectForm, errors: ProjectFormErrors): ProjectSettings | null {
   Object.assign(errors, emptyErrors())
@@ -147,6 +203,12 @@ export function validateForm(f: ProjectForm, errors: ProjectFormErrors): Project
 
   if (!SANDBOX_LEVELS.some((l) => l.value === f.sandbox)) errors.sandbox = 'Chọn một mức sandbox.'
 
+  const exec = f.exec.trim()
+  errors.exec = execError(exec)
+
+  const writable = lines(f.writable)
+  errors.writable = writableError(writable)
+
   const env: ProjectSettings['env'] = []
   const seen = new Set<string>()
   for (const row of f.env) {
@@ -159,20 +221,26 @@ export function validateForm(f: ProjectForm, errors: ProjectFormErrors): Project
   }
 
   const invalid =
-    errors.name || errors.port || errors.memory || errors.cpu || errors.sandbox || Object.keys(errors.env).length > 0
+    errors.name ||
+    errors.port ||
+    errors.memory ||
+    errors.cpu ||
+    errors.sandbox ||
+    errors.exec ||
+    errors.writable ||
+    Object.keys(errors.env).length > 0
   if (invalid || port === null || memory === null || cpu === null) return null
 
   return {
     name,
     port,
-    args: f.args
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean),
+    args: lines(f.args),
     env,
     sandbox: f.sandbox,
     memory_max_mb: memory,
     cpu_quota_pct: cpu,
     allow_jit: f.allowJit,
+    exec,
+    writable,
   }
 }
