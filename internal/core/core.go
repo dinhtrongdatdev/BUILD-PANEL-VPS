@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"os/user"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"vpanel/internal/config"
 	"vpanel/internal/execx"
 	"vpanel/internal/firewall"
+	"vpanel/internal/goapp"
 	"vpanel/internal/rpc"
 	"vpanel/internal/store"
 	"vpanel/internal/sysinfo"
@@ -59,6 +61,8 @@ type Core struct {
 
 	stmtSession *sql.Stmt
 	banCap      *rateCap
+	apps        *goapp.Manager
+	projMu      sync.Mutex // serialises changes to projects
 	// decoy holds the cost parameters of the stored password hash; the
 	// unknown-user decoy check is made to cost exactly the same.
 	decoy auth.Params
@@ -70,7 +74,7 @@ type Core struct {
 // NewRunner returns the command runner with every program the core may start.
 func NewRunner() *execx.Runner {
 	return execx.New("nft", "systemctl", "systemd-run", "sshd", "ss", "sysctl",
-		"useradd", "usermod", "ufw", "swapon", "mkswap", "fallocate", "journalctl")
+		"useradd", "userdel", "usermod", "ufw", "swapon", "mkswap", "fallocate", "journalctl")
 }
 
 // New builds a Core on an open database.
@@ -95,6 +99,9 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 		idle:    defaultIdle,
 		// At most a burst of 30 bans, then one every two seconds.
 		banCap: &rateCap{rate: 0.5, burst: 30},
+		// In development nothing is created in the system: no accounts, no
+		// units; only the file layout under the development directory.
+		apps: goapp.NewManager(run, paths.AppsDir(), runtime.GOARCH, dev),
 	}
 	if err := c.reload(ctx); err != nil {
 		return nil, err
@@ -289,6 +296,16 @@ func (c *Core) register(s *rpc.Server) {
 
 	rpc.Register(s, rpc.MFirewallStatus, rpc.LevelSession, c.firewallStatus)
 	rpc.Register(s, rpc.MFirewallUnban, rpc.LevelElevated, c.firewallUnban)
+
+	rpc.Register(s, rpc.MProjectsList, rpc.LevelSession, c.projectsList)
+	rpc.Register(s, rpc.MProjectsGet, rpc.LevelSession, c.projectsGet)
+	rpc.Register(s, rpc.MProjectsLogs, rpc.LevelSession, c.projectsLogs)
+	rpc.Register(s, rpc.MProjectsAction, rpc.LevelSession, c.projectsAction)
+	rpc.Register(s, rpc.MProjectsCreate, rpc.LevelElevated, c.projectsCreate)
+	rpc.Register(s, rpc.MProjectsUpdate, rpc.LevelElevated, c.projectsUpdate)
+	rpc.Register(s, rpc.MProjectsDelete, rpc.LevelElevated, c.projectsDelete)
+	rpc.Register(s, rpc.MProjectsRollback, rpc.LevelElevated, c.projectsRollback)
+	rpc.RegisterStream(s, rpc.MProjectsUpload, rpc.LevelElevated, goapp.MaxBinary+1, c.projectsUpload)
 }
 
 // janitor prunes rows that have outlived their purpose.

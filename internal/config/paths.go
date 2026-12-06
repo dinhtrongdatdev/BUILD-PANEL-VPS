@@ -36,6 +36,15 @@ func (p Paths) DB() string       { return filepath.Join(p.DataDir, "panel.db") }
 func (p Paths) Socket() string   { return filepath.Join(p.RunDir, "core.sock") }
 func (p Paths) Firewall() string { return filepath.Join(p.ConfDir, "nftables.nft") }
 
+// AppsDir is where Go projects live. In development it sits with the rest
+// of the development state instead of /srv.
+func (p Paths) AppsDir() string {
+	if DevMode() {
+		return filepath.Join(p.DataDir, "apps")
+	}
+	return "/srv/apps"
+}
+
 // FirewallPending is a ruleset that is live but not yet confirmed.
 func (p Paths) FirewallPending() string { return filepath.Join(p.ConfDir, "nftables.nft.pending") }
 

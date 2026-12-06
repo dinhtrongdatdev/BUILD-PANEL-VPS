@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -64,9 +65,16 @@ type Authenticator interface {
 
 type handler func(ctx context.Context, c *Call, body []byte) (any, error)
 
+// StreamHandler is a method whose request body is raw bytes (a file upload)
+// rather than JSON. params come from the query string.
+type StreamHandler func(ctx context.Context, c *Call, params url.Values, body io.Reader) (any, error)
+
 type method struct {
 	level Level
 	fn    handler
+	// stream, when set, replaces fn; maxBytes bounds its body.
+	stream   StreamHandler
+	maxBytes int64
 }
 
 type Server struct {
@@ -101,6 +109,15 @@ func Register[Req, Resp any](s *Server, name string, level Level, fn func(ctx co
 		}
 		return fn(ctx, c, req)
 	}}
+}
+
+// RegisterStream binds a raw-body method. It goes through exactly the same
+// peer and session checks as every other method before a byte is read.
+func RegisterStream(s *Server, name string, level Level, maxBytes int64, fn StreamHandler) {
+	if _, dup := s.methods[name]; dup {
+		panic("rpc: duplicate method " + name)
+	}
+	s.methods[name] = method{level: level, stream: fn, maxBytes: maxBytes}
 }
 
 type peerKey struct{}
@@ -172,6 +189,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.Session = sess
+	}
+
+	if m.stream != nil {
+		resp, err := m.stream(r.Context(), c, r.URL.Query(), http.MaxBytesReader(w, r.Body, m.maxBytes))
+		if err != nil {
+			s.fail(w, name, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(resp); err != nil {
+			s.log.Error("rpc: encode response", "method", name, "err", err)
+		}
+		return
 	}
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))

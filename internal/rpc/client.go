@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -48,14 +49,28 @@ func NewClientDial(dial func(ctx context.Context) (net.Conn, error)) *Client {
 // maxReply bounds what the web tier will buffer from the core.
 const maxReply = 32 << 20
 
-// roundTrip sends one call and returns the raw JSON reply. Errors returned by
-// the core come back as *Error; transport failures become ErrUnavailable.
+// roundTrip sends one JSON call and returns the raw JSON reply.
 func (c *Client) roundTrip(ctx context.Context, method string, m Meta, body []byte) ([]byte, error) {
-	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://core/rpc/"+method, bytes.NewReader(body))
+	return c.send(ctx, "http://core/rpc/"+method, "application/json", m, bytes.NewReader(body), int64(len(body)))
+}
+
+// InvokeStream calls a raw-body method: body is streamed to the core as is
+// (size is its length, or -1 if unknown) and params travel in the query.
+func (c *Client) InvokeStream(ctx context.Context, method string, m Meta, params url.Values, body io.Reader, size int64) ([]byte, error) {
+	return c.send(ctx, "http://core/rpc/"+method+"?"+params.Encode(), "application/octet-stream", m, body, size)
+}
+
+// send performs one call. Errors returned by the core come back as *Error;
+// transport failures become ErrUnavailable.
+func (c *Client) send(ctx context.Context, target, contentType string, m Meta, body io.Reader, size int64) ([]byte, error) {
+	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, target, body)
 	if err != nil {
 		return nil, err
 	}
-	hr.Header.Set("Content-Type", "application/json")
+	if size >= 0 {
+		hr.ContentLength = size
+	}
+	hr.Header.Set("Content-Type", contentType)
 	if m.Ticket != "" {
 		hr.Header.Set(hdrTicket, m.Ticket)
 	}

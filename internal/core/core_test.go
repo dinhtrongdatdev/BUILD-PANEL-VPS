@@ -1,14 +1,21 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"debug/elf"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -681,5 +688,153 @@ func TestLiftedBanStartsCountingAfreshButRemembersTheOffence(t *testing.T) {
 	// Lifting a ban that does not exist reports that, without error.
 	if found, err := removeBan(ctx, h.db, h.core.fw, "198.51.100.200", h.now.Unix()); found || err != nil {
 		t.Fatalf("removeBan on an unknown key: %v %v", found, err)
+	}
+}
+
+// testELF is the smallest 64-bit ELF header debug/elf accepts, for the
+// machine these tests run on.
+func testELF(tail string) []byte {
+	machine := elf.EM_X86_64
+	if runtime.GOARCH == "arm64" {
+		machine = elf.EM_AARCH64
+	}
+	hdr := elf.Header64{Type: uint16(elf.ET_EXEC), Machine: uint16(machine), Version: 1, Ehsize: 64, Phentsize: 56, Shentsize: 64}
+	copy(hdr.Ident[:], []byte{0x7f, 'E', 'L', 'F', byte(elf.ELFCLASS64), byte(elf.ELFDATA2LSB), 1})
+	var b bytes.Buffer
+	binary.Write(&b, binary.LittleEndian, hdr)
+	b.WriteString(tail)
+	return b.Bytes()
+}
+
+func (h *harness) upload(m rpc.Meta, name string, data []byte) (*rpc.ProjectUploadResp, error) {
+	raw, err := h.client.InvokeStream(context.Background(), rpc.MProjectsUpload, m, url.Values{"name": {name}}, bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, err
+	}
+	out := new(rpc.ProjectUploadResp)
+	return out, json.Unmarshal(raw, out)
+}
+
+func TestProjectsLifecycle(t *testing.T) {
+	h := newHarness(t)
+	m, secret, _ := h.signIn()
+	spec := &rpc.ProjectSettings{Name: "shop-api", Port: 8081, Env: []rpc.EnvVar{{Key: "DB_PASSWORD", Value: "s3cret"}}}
+
+	// Deciding what code runs on the server needs the 2FA re-check...
+	_, err := call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, spec)
+	wantCode(t, err, 403, "elevation_required")
+	_, err = h.upload(m, "shop-api", testELF("v1"))
+	wantCode(t, err, 403, "elevation_required")
+	_, err = call[rpc.ProjectNameReq, rpc.Empty](h, rpc.MProjectsDelete, m, &rpc.ProjectNameReq{Name: "shop-api"})
+	wantCode(t, err, 403, "elevation_required")
+	// ...and a half-signed-in or unknown caller gets nothing at all.
+	_, err = call[rpc.Empty, rpc.ProjectListResp](h, rpc.MProjectsList, rpc.Meta{ClientIP: adminIP}, &rpc.Empty{})
+	wantCode(t, err, 401, "unauthorized")
+	_, err = h.upload(rpc.Meta{ClientIP: adminIP}, "shop-api", testELF("v1"))
+	wantCode(t, err, 401, "unauthorized")
+
+	if _, err := call[rpc.CodeReq, rpc.ElevateResp](h, rpc.MAuthElevate, m, &rpc.CodeReq{Code: h.code(secret)}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, spec)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if p.User != "app-shop-api" || p.Status.State != "no_binary" || p.Sandbox != "strict" || len(p.Env) != 1 {
+		t.Fatalf("created project: %+v", p)
+	}
+
+	// Rules.
+	_, err = call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, spec)
+	wantCode(t, err, 409, "exists")
+	_, err = call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, &rpc.ProjectSettings{Name: "blog", Port: 8081})
+	wantCode(t, err, 400, "invalid")
+	_, err = call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, &rpc.ProjectSettings{Name: "blog", Port: 23456})
+	wantCode(t, err, 400, "invalid") // the panel's own port
+	_, err = call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, &rpc.ProjectSettings{Name: "../etc", Port: 8090})
+	wantCode(t, err, 400, "invalid")
+	_, err = call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsCreate, m, &rpc.ProjectSettings{Name: "blog", Port: 8090, Env: []rpc.EnvVar{{Key: "PORT", Value: "1"}}})
+	wantCode(t, err, 400, "invalid")
+
+	// The list never carries environment values; the detail view does.
+	list, err := call[rpc.Empty, rpc.ProjectListResp](h, rpc.MProjectsList, m, &rpc.Empty{})
+	if err != nil || len(list.Projects) != 1 || len(list.Projects[0].Env) != 0 || list.Defaults.NextPort != 8082 || list.Defaults.CPUCores < 1 {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	got, err := call[rpc.ProjectNameReq, rpc.Project](h, rpc.MProjectsGet, m, &rpc.ProjectNameReq{Name: "shop-api"})
+	if err != nil || len(got.Env) != 1 || got.Env[0].Value != "s3cret" {
+		t.Fatalf("get: %+v %v", got, err)
+	}
+
+	_, err = call[rpc.ProjectActionReq, rpc.ProjectStatus](h, rpc.MProjectsAction, m, &rpc.ProjectActionReq{Name: "shop-api", Action: "start"})
+	wantCode(t, err, 400, "project_error") // nothing uploaded yet
+	_, err = call[rpc.ProjectActionReq, rpc.ProjectStatus](h, rpc.MProjectsAction, m, &rpc.ProjectActionReq{Name: "shop-api", Action: "explode"})
+	wantCode(t, err, 400, "project_error")
+
+	// Upload: only a Linux binary for this machine is accepted.
+	_, err = h.upload(m, "shop-api", []byte("#!/bin/sh\nrm -rf /\n"))
+	wantCode(t, err, 400, "project_error")
+	_, err = h.upload(m, "no-such-project", testELF("v1"))
+	wantCode(t, err, 404, "not_found")
+	if err := os.Symlink("x", filepath.Join(t.TempDir(), "probe")); err == nil {
+		up, err := h.upload(m, "shop-api", testELF("v1"))
+		if err != nil || !up.Release.Current || len(up.Release.SHA256) != 64 {
+			t.Fatalf("upload: %+v %v", up, err)
+		}
+		h.now = h.now.Add(2 * time.Second)
+		up2, err := h.upload(m, "shop-api", testELF("v2"))
+		if err != nil || up2.Release.ID == up.Release.ID {
+			t.Fatalf("second upload: %+v %v", up2, err)
+		}
+		back, err := call[rpc.ProjectRollbackReq, rpc.Project](h, rpc.MProjectsRollback, m, &rpc.ProjectRollbackReq{Name: "shop-api", Release: up.Release.ID})
+		if err != nil || len(back.Releases) != 2 {
+			t.Fatalf("rollback: %+v %v", back, err)
+		}
+		for _, r := range back.Releases {
+			if r.Current != (r.ID == up.Release.ID) {
+				t.Fatalf("after rollback the current release is wrong: %+v", back.Releases)
+			}
+		}
+		_, err = call[rpc.ProjectRollbackReq, rpc.Project](h, rpc.MProjectsRollback, m, &rpc.ProjectRollbackReq{Name: "shop-api", Release: "../../etc"})
+		wantCode(t, err, 400, "project_error")
+	}
+
+	// Settings can change; the name cannot be used to reach another project.
+	upd, err := call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsUpdate, m, &rpc.ProjectSettings{Name: "shop-api", Port: 8085, Sandbox: "standard", MemoryMaxMB: 128})
+	if err != nil || upd.Port != 8085 || upd.Sandbox != "standard" {
+		t.Fatalf("update: %+v %v", upd, err)
+	}
+	_, err = call[rpc.ProjectSettings, rpc.Project](h, rpc.MProjectsUpdate, m, &rpc.ProjectSettings{Name: "ghost", Port: 8086})
+	wantCode(t, err, 404, "not_found")
+
+	logs, err := call[rpc.ProjectLogsReq, rpc.ProjectLogsResp](h, rpc.MProjectsLogs, m, &rpc.ProjectLogsReq{Name: "shop-api"})
+	if err != nil || logs.Entries == nil {
+		t.Fatalf("logs: %+v %v", logs, err)
+	}
+	_, err = call[rpc.ProjectLogsReq, rpc.ProjectLogsResp](h, rpc.MProjectsLogs, m, &rpc.ProjectLogsReq{Name: "ghost"})
+	wantCode(t, err, 404, "not_found")
+
+	if _, err := call[rpc.ProjectNameReq, rpc.Empty](h, rpc.MProjectsDelete, m, &rpc.ProjectNameReq{Name: "shop-api"}); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	_, err = call[rpc.ProjectNameReq, rpc.Project](h, rpc.MProjectsGet, m, &rpc.ProjectNameReq{Name: "shop-api"})
+	wantCode(t, err, 404, "not_found")
+	if _, err := os.Stat(h.core.apps.Dir("shop-api")); !os.IsNotExist(err) {
+		t.Fatal("project files survived deletion")
+	}
+
+	// Every change is in the audit trail, and secrets are not.
+	al, _ := call[rpc.ListReq, rpc.AuditListResp](h, rpc.MAuditList, m, &rpc.ListReq{Limit: 100})
+	seen := map[string]bool{}
+	for _, it := range al.Items {
+		seen[it.Action] = true
+		if strings.Contains(it.Detail, "s3cret") {
+			t.Fatalf("environment secret leaked into the audit log: %q", it.Detail)
+		}
+	}
+	for _, want := range []string{"project.create", "project.update", "project.delete"} {
+		if !seen[want] {
+			t.Errorf("audit log is missing %s (have %v)", want, seen)
+		}
 	}
 }

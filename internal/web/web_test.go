@@ -592,3 +592,49 @@ func TestRequestsAnotherSiteTriggersAreNotCountedAsProbes(t *testing.T) {
 		t.Fatalf("direct probes counted = %d, want 2", n)
 	}
 }
+
+func TestProjectRoutesAreWiredAndGuarded(t *testing.T) {
+	s := newStack(t)
+	s.signIn()
+
+	list := s.get("/api/projects")
+	if list.status != 200 {
+		t.Fatalf("list: %d %s", list.status, list.body)
+	}
+	if d, _ := list.json(t)["defaults"].(map[string]any); d["next_port"] != float64(8081) {
+		t.Fatalf("defaults: %v", list.json(t)["defaults"])
+	}
+	if r := s.get("/api/projects/nope"); r.status != 404 || r.errCode(t) != "not_found" {
+		t.Errorf("unknown project: %d %s", r.status, r.body)
+	}
+	if r := s.get("/api/projects/nope/logs?lines=99999"); r.status != 400 {
+		t.Errorf("bad lines: %d %s", r.status, r.body)
+	}
+	// Anything that changes what runs on the server needs the 2FA re-check,
+	// and that is decided in the core, not here.
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", "/api/projects", map[string]any{"name": "shop", "port": 8081}},
+		{"POST", "/api/projects/shop", map[string]any{"port": 8082}},
+		{"POST", "/api/projects/shop/delete", map[string]any{}},
+		{"POST", "/api/projects/shop/rollback", map[string]any{"release": "20261206-100000"}},
+	} {
+		if r := s.do(c.method, c.path, c.body, apiHdr); r.status != 403 || r.errCode(t) != "elevation_required" {
+			t.Errorf("%s %s: %d %s", c.method, c.path, r.status, r.body)
+		}
+	}
+	up := s.do("PUT", "/api/projects/shop/binary", "not-a-binary", map[string]string{"Content-Type": "application/octet-stream", "X-Requested-With": "vpanel"})
+	if up.status != 403 || up.errCode(t) != "elevation_required" {
+		t.Errorf("upload without elevation: %d %s", up.status, up.body)
+	}
+	// And an upload is a state change like any other: no custom header, no entry.
+	if r := s.do("PUT", "/api/projects/shop/binary", "x", map[string]string{"Content-Type": "application/octet-stream"}); r.status != 403 || r.errCode(t) != "bad_origin" {
+		t.Errorf("upload without the CSRF header: %d %s", r.status, r.body)
+	}
+	// The name in the URL is the one that counts, whatever the body says.
+	if r := s.do("POST", "/api/projects/shop/action", map[string]any{"name": "other", "action": "stop"}, apiHdr); r.status != 404 {
+		t.Errorf("action on unknown project: %d %s", r.status, r.body)
+	}
+}

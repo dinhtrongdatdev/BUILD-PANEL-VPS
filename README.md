@@ -6,9 +6,14 @@ Hệ điều hành hỗ trợ: **Ubuntu 24.04 / 26.04 LTS**.
 
 ## Trạng thái
 
-Mốc 1 (nền tảng) đã xong: đăng nhập + 2FA bắt buộc, đường dẫn bí mật, tách hai tiến trình, nhật ký thao tác móc xích hash, tường lửa nftables mặc định chặn, tự chặn IP dò mật khẩu, bảng tổng quan realtime, tự tính cấu hình theo phần cứng, lệnh cứu hộ.
+Đã có:
 
-Các mốc sau: Go project + website + SSL (2), MariaDB + phpMyAdmin (3), quản lý file (4), trung tâm bảo mật (5), thống kê lịch sử + báo cáo (6).
+- **Nền tảng**: đăng nhập + 2FA bắt buộc, đường dẫn bí mật, tách hai tiến trình, nhật ký thao tác móc xích hash, tường lửa nftables mặc định chặn, tự chặn IP dò mật khẩu, bảng tổng quan realtime, tự tính cấu hình theo phần cứng, lệnh cứu hộ.
+- **Go project**: tải binary Linux đã build lên, panel chạy nó bằng một user hệ thống riêng (không shell, không quyền), tự chạy khi boot, tự khởi động lại khi chết, sandbox systemd, giới hạn RAM/CPU theo VPS, nhiều bản phát hành + quay lại bản cũ, xem log trực tiếp kèm sự kiện vòng đời (thoát mã nào, bị kill, restart lần mấy).
+
+Chưa có (theo thứ tự sẽ làm): gắn domain + nginx + SSL tự gia hạn, MariaDB + phpMyAdmin, quản lý file, trung tâm bảo mật, thống kê lịch sử + báo cáo.
+
+Go app nghe ở `127.0.0.1:$PORT` (panel đặt biến `PORT`). Cho tới khi có phần gắn domain, app chưa truy cập được từ Internet.
 
 ## Kiến trúc
 

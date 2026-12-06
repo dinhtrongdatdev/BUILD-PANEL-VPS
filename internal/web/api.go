@@ -7,9 +7,11 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"vpanel/internal/rpc"
 )
@@ -205,6 +207,79 @@ func list(s *Server, method string) http.HandlerFunc {
 	}
 }
 
+// nameSetter is a request type whose name comes from the URL path.
+type nameSetter[T any] interface {
+	*T
+	SetName(string)
+}
+
+// named exposes an RPC method under a /{name} route. With hasBody the JSON
+// body is decoded first; either way the name in the URL wins.
+func named[Req any, P nameSetter[Req]](s *Server, method string, hasBody bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		req := new(Req)
+		if hasBody {
+			if err := decodeBody(w, r, req); err != nil {
+				s.writeError(w, err)
+				return
+			}
+		}
+		P(req).SetName(r.PathValue("name"))
+		data, err := rpc.InvokeRaw(r.Context(), s.core, method, s.meta(r), req)
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+		writeRaw(w, r, data)
+	}
+}
+
+func (s *Server) projectLogs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	req := &rpc.ProjectLogsReq{Name: r.PathValue("name"), After: q.Get("after")}
+	if v := q.Get("lines"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 2000 {
+			s.writeError(w, rpc.Invalid("Tham số lines không hợp lệ"))
+			return
+		}
+		req.Lines = n
+	}
+	data, err := rpc.InvokeRaw(r.Context(), s.core, rpc.MProjectsLogs, s.meta(r), req)
+	if err != nil {
+		s.writeError(w, err)
+		return
+	}
+	writeRaw(w, r, data)
+}
+
+// maxUpload is the largest binary accepted (the core enforces it again).
+const maxUpload = 300 << 20
+
+// projectUpload streams a binary to the core. The file is never buffered or
+// inspected here: the root tier validates it.
+func (s *Server) projectUpload(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength > maxUpload {
+		s.writeError(w, rpc.NewError(http.StatusRequestEntityTooLarge, "too_large", "File lớn hơn giới hạn 300 MB"))
+		return
+	}
+	// A large upload over a slow link takes longer than the server's normal
+	// request deadline; extend it for this request only.
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(20 * time.Minute)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
+
+	params := url.Values{"name": {r.PathValue("name")}}
+	data, err := s.core.InvokeStream(r.Context(), rpc.MProjectsUpload, s.meta(r), params,
+		http.MaxBytesReader(w, r.Body, maxUpload), r.ContentLength)
+	if err != nil {
+		s.writeError(w, err)
+		return
+	}
+	writeRaw(w, r, data)
+}
+
 // routes builds the /api mux. Every route names exactly one RPC method; the
 // core decides whether the caller may use it.
 func (s *Server) routes() http.Handler {
@@ -246,6 +321,17 @@ func (s *Server) routes() http.Handler {
 
 	mux.Handle("GET /api/firewall/status", get(s, rpc.MFirewallStatus))
 	mux.Handle("POST /api/firewall/unban", post[rpc.UnbanReq](s, rpc.MFirewallUnban))
+
+	// Go projects. {name} travels in the URL and is copied into the request.
+	mux.Handle("GET /api/projects", get(s, rpc.MProjectsList))
+	mux.Handle("POST /api/projects", post[rpc.ProjectSettings](s, rpc.MProjectsCreate))
+	mux.Handle("GET /api/projects/{name}", named[rpc.ProjectNameReq](s, rpc.MProjectsGet, false))
+	mux.Handle("POST /api/projects/{name}", named[rpc.ProjectSettings](s, rpc.MProjectsUpdate, true))
+	mux.Handle("POST /api/projects/{name}/delete", named[rpc.ProjectNameReq](s, rpc.MProjectsDelete, true))
+	mux.Handle("POST /api/projects/{name}/action", named[rpc.ProjectActionReq](s, rpc.MProjectsAction, true))
+	mux.Handle("POST /api/projects/{name}/rollback", named[rpc.ProjectRollbackReq](s, rpc.MProjectsRollback, true))
+	mux.Handle("GET /api/projects/{name}/logs", http.HandlerFunc(s.projectLogs))
+	mux.Handle("PUT /api/projects/{name}/binary", http.HandlerFunc(s.projectUpload))
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, rpc.ErrNotFound)

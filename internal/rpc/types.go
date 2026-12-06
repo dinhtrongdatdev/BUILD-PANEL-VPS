@@ -230,3 +230,141 @@ type UnbanReq struct {
 func (r *LoginResp) TakeTicket() string         { t := r.Ticket; r.Ticket = ""; return t }
 func (r *StageResp) TakeTicket() string         { t := r.Ticket; r.Ticket = ""; return t }
 func (r *EnrollConfirmResp) TakeTicket() string { t := r.Ticket; r.Ticket = ""; return t }
+
+// ---- Go projects ----
+
+// Method names for Go projects, with the HTTP route each is exposed on.
+// {name} is the project name.
+const (
+	MProjectsList     = "Projects.List"     // GET  /api/projects
+	MProjectsGet      = "Projects.Get"      // GET  /api/projects/{name}
+	MProjectsCreate   = "Projects.Create"   // POST /api/projects
+	MProjectsUpdate   = "Projects.Update"   // POST /api/projects/{name}
+	MProjectsDelete   = "Projects.Delete"   // POST /api/projects/{name}/delete
+	MProjectsAction   = "Projects.Action"   // POST /api/projects/{name}/action
+	MProjectsRollback = "Projects.Rollback" // POST /api/projects/{name}/rollback
+	MProjectsLogs     = "Projects.Logs"     // GET  /api/projects/{name}/logs?lines=&after=
+	MProjectsUpload   = "Projects.Upload"   // PUT  /api/projects/{name}/binary  (raw file body)
+)
+
+// EnvVar is one environment variable of a project.
+type EnvVar struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// ProjectSettings is what an administrator chooses for a project. It is the
+// body of create and update (name comes from the URL on update).
+//
+// Sandbox is "strict" (default), "standard" or "compat". MemoryMaxMB and
+// CPUQuotaPct of 0 mean "no limit". AllowJIT lifts the write-xor-execute
+// memory rule for binaries that embed a JIT.
+type ProjectSettings struct {
+	Name        string   `json:"name"`
+	Port        int      `json:"port"`
+	Args        []string `json:"args"`
+	Env         []EnvVar `json:"env"`
+	Sandbox     string   `json:"sandbox"`
+	MemoryMaxMB int      `json:"memory_max_mb"`
+	CPUQuotaPct int      `json:"cpu_quota_pct"`
+	AllowJIT    bool     `json:"allow_jit"`
+}
+
+// SetName lets the web tier fill the name from the URL path.
+func (p *ProjectSettings) SetName(n string) { p.Name = n }
+
+// ProjectStatus is the live state of a project's service.
+// State: running, starting, stopped, failed, or no_binary (nothing uploaded yet).
+type ProjectStatus struct {
+	State     string  `json:"state"`
+	PID       int     `json:"pid"`
+	Since     int64   `json:"since"`
+	Restarts  int     `json:"restarts"`
+	MemoryMB  float64 `json:"memory_mb"`
+	CPUSec    float64 `json:"cpu_sec"`
+	LastExit  string  `json:"last_exit"`
+	Listening bool    `json:"listening"`
+}
+
+// Release is one uploaded binary. ID sorts by upload time.
+type Release struct {
+	ID      string `json:"id"`
+	Time    int64  `json:"time"`
+	Size    int64  `json:"size"`
+	SHA256  string `json:"sha256"`
+	Current bool   `json:"current"`
+}
+
+// Project is a Go application run by the panel as its own system user.
+// Env and Releases are only filled by Projects.Get.
+type Project struct {
+	ProjectSettings
+	User      string        `json:"user"`
+	Dir       string        `json:"dir"`
+	CreatedAt int64         `json:"created_at"`
+	Status    ProjectStatus `json:"status"`
+	Releases  []Release     `json:"releases"`
+}
+
+// ProjectDefaults are the values suggested for a new project on this VPS.
+type ProjectDefaults struct {
+	MemoryMaxMB int `json:"memory_max_mb"`
+	CPUCores    int `json:"cpu_cores"`
+	NextPort    int `json:"next_port"`
+}
+
+type ProjectListResp struct {
+	Projects []Project       `json:"projects"`
+	Defaults ProjectDefaults `json:"defaults"`
+}
+
+type ProjectNameReq struct {
+	Name string `json:"name"`
+}
+
+func (p *ProjectNameReq) SetName(n string) { p.Name = n }
+
+// ProjectActionReq.Action is start, stop or restart.
+type ProjectActionReq struct {
+	Name   string `json:"name"`
+	Action string `json:"action"`
+}
+
+func (p *ProjectActionReq) SetName(n string) { p.Name = n }
+
+type ProjectRollbackReq struct {
+	Name    string `json:"name"`
+	Release string `json:"release"`
+}
+
+func (p *ProjectRollbackReq) SetName(n string) { p.Name = n }
+
+// ProjectLogsReq pages forward: pass the cursor of the previous reply as
+// After to get only newer lines.
+type ProjectLogsReq struct {
+	Name  string `json:"name"`
+	Lines int    `json:"lines"`
+	After string `json:"after"`
+}
+
+// LogEntry is one journal line. System marks lines written by systemd about
+// the service (started, exited with code, restart scheduled) rather than by
+// the application. Time is unix milliseconds. Priority follows syslog
+// (3 = error, 4 = warning, 6 = info).
+type LogEntry struct {
+	Time     int64  `json:"time"`
+	Priority int    `json:"priority"`
+	PID      int    `json:"pid"`
+	System   bool   `json:"system"`
+	Message  string `json:"message"`
+}
+
+type ProjectLogsResp struct {
+	Entries []LogEntry `json:"entries"`
+	Cursor  string     `json:"cursor"`
+}
+
+type ProjectUploadResp struct {
+	Release Release       `json:"release"`
+	Status  ProjectStatus `json:"status"`
+}

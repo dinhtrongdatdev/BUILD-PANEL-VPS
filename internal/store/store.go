@@ -255,4 +255,12 @@ ALTER TABLE users ADD COLUMN mfa_locks INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE bans ADD COLUMN cleared_login_id INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE bans ADD COLUMN cleared_event_id INTEGER NOT NULL DEFAULT 0;
 `,
+	// 6: Go projects. settings is the JSON of rpc.ProjectSettings.
+	`
+CREATE TABLE projects (
+  name       TEXT PRIMARY KEY,
+  settings   TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+) WITHOUT ROWID;
+`,
 }

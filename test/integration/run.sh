@@ -86,7 +86,13 @@ mkdir -p "$work" && rm -f "$work"/*
 ( cd "$root" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath -ldflags "-s -w -X vpanel/internal/version.Version=it" -o "$work/vpanel-linux-amd64" ./cmd/vpanel ) \
   || die "build failed"
-cp "$root/deploy/install.sh" "$root/test/integration/inside.sh" "$work/"
+cp "$root/deploy/install.sh" "$root/test/integration/inside.sh" "$root/test/integration/papi.sh" "$work/"
+# The Go application the test will deploy through the panel, in two versions.
+for v in v1 v2; do
+  ( cd "$root" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+      go build -trimpath -ldflags "-s -w -X main.version=$v" -o "$work/testapp-$v" ./test/integration/testapp ) \
+    || die "test application build failed"
+done
 ( cd "$work" && sha256sum vpanel-linux-amd64 install.sh > SHA256SUMS )
 ok "binary: $(du -h "$work/vpanel-linux-amd64" | cut -f1)"
 
@@ -192,6 +198,82 @@ expect "a stolen cookie replayed from another machine gets nothing" '404' \
   "$(obs "curl -sk -m 5 -b /tmp/stolen.jar -o /dev/null -w '%{http_code}' https://$IP:$PORT/api/system/overview")"
 
 # ---------------------------------------------------------------------------
+step "Go project: deploy, run, crash, roll back"
+papi() { vps bash /root/vpanel/papi.sh "$PORT" "$@"; }
+app()  { vsh "curl -s -m 5 'http://127.0.0.1:8090$1'"; }
+APP=vpanel-app-demo.service
+
+expect "creating a project needs 2FA again" 'elevation_required' \
+  "$(papi POST /api/projects '{"name":"demo","port":8090}')"
+expect "2FA re-check accepted" 'elevated_until' "$(papi elevate)"
+expect "project created, waiting for a binary" '"state":"no_binary"' \
+  "$(papi POST /api/projects '{"name":"demo","port":8090,"memory_max_mb":64,"env":[{"key":"GREETING","value":"xin chao"}]}')"
+check  "a dedicated system user exists"            vps id app-demo
+expect "that user cannot log in"                   "nologin" "$(vsh 'getent passwd app-demo')"
+check  "the unit is enabled for boot"              vps systemctl is-enabled --quiet "$APP"
+refute "nothing runs before a binary is uploaded"  vps systemctl is-active --quiet "$APP"
+expect "a non-ELF upload is refused"               'project_error' "$(papi PUT /api/projects/demo/binary @/root/vpanel/install.sh)"
+
+up="$(papi PUT /api/projects/demo/binary @/root/vpanel/testapp-v1)"
+expect "binary uploaded and made current" '"current":true' "$up"
+REL1="$(grep -oE '"id":"[0-9-]+"' <<<"$up" | head -1 | cut -d'"' -f4)"
+sleep 2
+check  "the service is running"                    vps systemctl is-active --quiet "$APP"
+APID="$(mainpid "$APP")"
+expect "it runs as the project user, not root"     "app-demo" "$(vps ps -o user= -p "$APID")"
+home="$(app /)"
+expect "the app answers on its port"               "testapp v1" "$home"
+absent "the app does not run as uid 0"             "uid=0 " "$home"
+expect "its working directory is the data dir"     "wd=/srv/apps/demo/data" "$home"
+expect "environment variables are passed"          "GREETING=xin chao" "$home"
+expect "GOMEMLIMIT follows the memory limit"       "GOMEMLIMIT=48MiB" "$home"
+expect "the panel reports it running and listening" '"listening":true' "$(papi GET /api/projects/demo)"
+refute "the app port is not reachable from outside" obs "nc -z -w 3 $IP 8090"
+
+# Sandbox, probed from inside the application.
+expect "it can write in its data directory"        "ok"     "$(app /write)"
+expect "it cannot write to /etc"                   "denied" "$(app '/write-at?path=/etc/vpanel-probe')"
+expect "it cannot replace its own binary"          "denied" "$(app '/write-at?path=/srv/apps/demo/current/app')"
+expect "it cannot read the panel database"         "denied" "$(app '/read?path=/var/lib/vpanel/panel.db')"
+expect "it cannot read its own environment file"   "denied" "$(app '/read?path=/srv/apps/demo/env')"
+expect "it cannot read /etc/shadow"                "denied" "$(app '/read?path=/etc/shadow')"
+refute "other users cannot enter the project directory" vps sudo -u nobody ls /srv/apps/demo
+st="$(vps cat "/proc/$APID/status")"
+expect "no capabilities"                           "CapEff:	0000000000000000" "$st"
+expect "no_new_privs is set"                       "NoNewPrivs:	1" "$st"
+expect "seccomp filter is on"                      "Seccomp:	2" "$st"
+expect "memory limit is applied"                   "MemoryMax=67108864" "$(vps systemctl show "$APP" -p MemoryMax)"
+
+# Logs and automatic restart.
+expect "application output is in the panel's log view" "testapp v1 listening" "$(papi GET '/api/projects/demo/logs?lines=50')"
+vps kill -9 "$APID"; sleep 4
+NPID="$(mainpid "$APP")"
+[[ -n "$NPID" && "$NPID" != 0 && "$NPID" != "$APID" ]] && ok "killed with -9, restarted by itself" || bad "the app was not restarted after kill -9"
+expect "the app answers again"                     "testapp v1" "$(app /)"
+logs="$(papi GET '/api/projects/demo/logs?lines=100')"
+expect "the kill shows up as a lifecycle event"    "status=9/KILL" "$logs"
+expect "lifecycle events are marked as such"       '"system":true' "$logs"
+expect "the restart is counted"                    '"restarts":1' "$(papi GET /api/projects/demo)"
+app /crash >/dev/null 2>&1; sleep 4
+expect "an exit(3) also leads to a restart"        "testapp v1" "$(app /)"
+
+# New release, rollback, stop and start.
+expect "second release uploaded"                   '"current":true' "$(papi PUT /api/projects/demo/binary @/root/vpanel/testapp-v2)"
+sleep 2
+expect "the new binary is the one running"         "testapp v2" "$(app /)"
+expect "rollback accepted"                         '"releases"' "$(papi POST /api/projects/demo/rollback "{\"release\":\"$REL1\"}")"
+sleep 2
+expect "after rollback the first binary runs"      "testapp v1" "$(app /)"
+expect "stop accepted"                             '"state":"stopped"' "$(papi POST /api/projects/demo/action '{"action":"stop"}')"
+refute "stopped means stopped (no auto-restart)"   vps systemctl is-active --quiet "$APP"
+papi POST /api/projects/demo/action '{"action":"start"}' >/dev/null; sleep 2
+check  "started again"                             vps systemctl is-active --quiet "$APP"
+expect "settings change is applied"                '"port":8090' "$(papi POST /api/projects/demo '{"port":8090,"memory_max_mb":96,"env":[{"key":"GREETING","value":"hello"}]}')"
+sleep 2
+expect "the app restarted with the new environment" "GREETING=hello" "$(app /)"
+expect "project actions are in the audit log"      'project.upload' "$(api '/api/audit?q=project.')"
+
+# ---------------------------------------------------------------------------
 step "Attack from another machine"
 # 1. Scanning for the panel without knowing the entrance.
 att "for i in \$(seq 1 45); do curl -sk -m 3 -o /dev/null https://$IP:$PORT/admin\$i; done; true"
@@ -273,6 +355,16 @@ refute "the attacker is still locked out" att "nc -z -w 3 $IP $PORT"
 check  "everyone else can still connect"  obs "nc -z -w 3 $IP $PORT"
 ov="$(vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$NEWPASS" 2>&1)" && ok "sign-in works after the reboot" || bad "sign-in after reboot failed: $ov"
 expect "audit chain is still intact" '"ok":true' "$(api /api/audit/verify)"
+
+check  "the Go project is running again after the reboot" vps systemctl is-active --quiet vpanel-app-demo.service
+expect "and answers"                                "testapp v1" "$(vsh "curl -s -m 5 http://127.0.0.1:8090/")"
+papi() { vps bash /root/vpanel/papi.sh "$PORT" "$@"; }
+papi elevate >/dev/null
+expect "project deleted"                            '{}' "$(papi POST /api/projects/demo/delete)"
+refute "its service is gone"                        vps systemctl is-active --quiet vpanel-app-demo.service
+refute "its unit file is gone"                      vps test -e /etc/systemd/system/vpanel-app-demo.service
+refute "its files are gone"                         vps test -e /srv/apps/demo
+refute "its system user is gone"                    vps id app-demo
 
 # ---------------------------------------------------------------------------
 step "Footprint"
