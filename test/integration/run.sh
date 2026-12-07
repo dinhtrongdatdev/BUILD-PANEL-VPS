@@ -47,7 +47,7 @@ check()  { local d="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else bad 
 # refute "what" cmd...   passes when cmd fails
 refute() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$d"; else ok "$d"; fi; }
 # expect "what" "needle" "haystack"
-expect() { if grep -qF -- "$2" <<<"$3"; then ok "$1"; else bad "$1 (wanted: $2)"; fi; }
+expect() { if grep -qF -- "$2" <<<"$3"; then ok "$1"; else bad "$1 (wanted: $2; got: $(printf '%s' "$3" | tr '\n\t' '  ' | cut -c1-160))"; fi; }
 absent() { if grep -qF -- "$2" <<<"$3"; then bad "$1 (found: $2)"; else ok "$1"; fi; }
 
 vps() { docker exec "$VPS" "$@"; }
@@ -347,7 +347,10 @@ refute "port 3306 is not reachable from outside"   obs "nc -z -w 3 $IP 3306"
 expect "no anonymous accounts"                     "0" "$(vps mariadb -N -e "SELECT COUNT(*) FROM mysql.user WHERE User=''")"
 expect "no remote root"                            "0" "$(vps mariadb -N -e "SELECT COUNT(*) FROM mysql.user WHERE User='root' AND Host NOT IN ('localhost')")"
 expect "no test database"                          "0" "$(vps mariadb -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='test'")"
-expect "LOAD DATA LOCAL is off"                    "OFF" "$(vps mariadb -N -e "SHOW VARIABLES LIKE 'local_infile'")"
+expect "LOAD DATA LOCAL is off"                    "OFF" "$(vps mariadb -N -e "SHOW GLOBAL VARIABLES LIKE 'local_infile'")"
+expect "the panel's settings are in effect"        "/var/lib/mysql-files/" "$(vps mariadb -N -e 'SELECT @@secure_file_priv')"
+expect "the tuned buffer pool is in effect"        "$(vsh "awk '/innodb_buffer_pool_size/{print \$3}' /etc/mysql/mariadb.conf.d/99-vpanel.cnf | tr -d M")"   "$(vps mariadb -N -e 'SELECT @@innodb_buffer_pool_size DIV 1048576')"
+vsh 'my_print_defaults --mysqld 2>&1 | grep -iE "infile|buffer_pool|bind" | tr "\n" " "; echo; ls /etc/mysql/mariadb.conf.d/; grep -rn includedir /etc/mysql/' | sed 's/^/   | /'
 expect "buffer pool follows the VPS"               "innodb_buffer_pool_size" "$(vps cat /etc/mysql/mariadb.conf.d/99-vpanel.cnf)"
 expect "the panel sees it"                         '"installed":true' "$(papi GET /api/mariadb)"
 
