@@ -11,11 +11,13 @@ import type { ChartKind, ChartSeries } from './types'
 // theme changes; it follows its container's width via ResizeObserver.
 // The legend is rendered here (not by uPlot): it shows the latest sample, or
 // the sample under the cursor. Arrow keys move the cursor when focused.
+// `bars` draws the series as bars (counts per interval) instead of lines.
 const props = defineProps<{
   time: number[]
   series: ChartSeries[]
   kind: ChartKind
   label: string
+  bars?: boolean
 }>()
 
 const HEIGHT = 208
@@ -33,7 +35,16 @@ const shownIdx = computed(() => {
 
 function formatValue(v: number | null | undefined): string {
   if (v === null || v === undefined) return '–'
-  return props.kind === 'percent' ? `${num(v, 1, true)}%` : rate(v)
+  switch (props.kind) {
+    case 'percent':
+      return `${num(v, 1, true)}%`
+    case 'rate':
+      return rate(v)
+    case 'count':
+      return num(v)
+    default:
+      return num(v, 2)
+  }
 }
 
 function cssVar(name: string): string {
@@ -50,6 +61,9 @@ function withAlpha(hex: string, a: number): string {
 // Rate axis: every tick is labelled in the same unit (picked from the axis
 // maximum) and steps are round numbers of that unit: 0,5 / 1 / 1,5 MB/s.
 const NICE_STEPS = [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500]
+
+// Count axis: whole-number steps only (no "1,5 connections").
+const COUNT_STEPS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 50000, 100000]
 
 function aligned(): uPlot.AlignedData {
   return [props.time, ...props.series.map((s) => s.data)]
@@ -71,18 +85,19 @@ function build(): void {
   const surface = cssVar('--surface')
   const font = `11px ${cssVar('--font-sans')}`
   const colors = props.series.map((s) => cssVar(s.color))
-  const percent = props.kind === 'percent'
+  const kind = props.kind
+  const percent = kind === 'percent'
 
   const yAxis: uPlot.Axis = {
     stroke: axisText,
     font,
-    size: percent ? 44 : 72,
+    size: percent ? 44 : kind === 'rate' ? 72 : 48,
     gap: 6,
     grid: { stroke: grid, width: 1 },
     ticks: { show: false },
     values: (_u, splits) => splits.map((v) => `${v}%`),
   }
-  if (!percent) {
+  if (kind === 'rate') {
     yAxis.incrs = (_u, _axis, _min, max) => {
       const { div } = byteScale(max)
       return NICE_STEPS.map((k) => k * div)
@@ -91,7 +106,14 @@ function build(): void {
       const { div, unit } = byteScale(u.scales.y.max ?? 0)
       return splits.map((v) => `${num(v / div, 2)} ${unit}/s`)
     }
+  } else if (!percent) {
+    if (kind === 'count') yAxis.incrs = COUNT_STEPS
+    yAxis.values = (_u, splits) => splits.map((v) => num(v, 2))
   }
+
+  // Headroom above the largest value; a flat-zero series still gets an axis.
+  const yRange = (floor: number): uPlot.Range.Function => (_u, _min, max) => [0, Math.max(max * 1.15, floor)]
+  const barPaths = props.bars ? uPlot.paths.bars?.({ size: [0.7, 24], gap: 1 }) : undefined
 
   const opts: uPlot.Options = {
     width: Math.max(el.clientWidth, 160),
@@ -110,7 +132,7 @@ function build(): void {
     },
     scales: {
       x: { time: true },
-      y: { range: percent ? [0, 100] : (_u, _min, max) => [0, Math.max(max * 1.15, 1024)] },
+      y: { range: percent ? [0, 100] : yRange(kind === 'rate' ? 1024 : kind === 'count' ? 4 : 1) },
     },
     axes: [
       {
@@ -129,8 +151,15 @@ function build(): void {
       {},
       ...props.series.map((s, i) => {
         const line: uPlot.Series = { label: s.label, stroke: colors[i], width: 2, points: { show: false } }
-        // An area wash only when it cannot overlap another series.
-        if (props.series.length === 1) line.fill = withAlpha(colors[i], 0.1)
+        if (s.dash) line.dash = s.dash
+        if (barPaths) {
+          line.paths = barPaths
+          line.width = 0
+          line.fill = withAlpha(colors[i], 0.8)
+        } else if (props.series.length === 1) {
+          // An area wash only when it cannot overlap another series.
+          line.fill = withAlpha(colors[i], 0.1)
+        }
         return line
       }),
     ],
@@ -205,7 +234,12 @@ onBeforeUnmount(() => {
     <figcaption class="chart-legend" :aria-live="focused ? 'polite' : 'off'">
       <span class="chart-when">{{ hoverIdx === null || !hasData ? 'Hiện tại' : dateTime(time[shownIdx]) }}</span>
       <span v-for="s in series" :key="s.label" class="chart-key">
-        <span class="chart-swatch" :style="{ background: `var(${s.color})` }" aria-hidden="true" />
+        <span
+          class="chart-swatch"
+          :class="{ 'is-dashed': s.dash, 'is-bar': bars }"
+          :style="{ '--swatch': `var(${s.color})` }"
+          aria-hidden="true"
+        />
         <span class="chart-key-label">{{ s.label }}</span>
         <span class="chart-key-value">{{ hasData ? formatValue(s.data[shownIdx]) : '–' }}</span>
       </span>
@@ -253,6 +287,15 @@ onBeforeUnmount(() => {
   width: 12px;
   height: 3px;
   border-radius: 2px;
+  background: var(--swatch);
+}
+.chart-swatch.is-dashed {
+  border-radius: 0;
+  background: repeating-linear-gradient(90deg, var(--swatch) 0 4px, transparent 4px 6px);
+}
+.chart-swatch.is-bar {
+  width: 9px;
+  height: 9px;
 }
 .chart-key-value {
   min-width: 5.5em;

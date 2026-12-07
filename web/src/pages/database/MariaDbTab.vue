@@ -30,12 +30,15 @@ import DbImportDialog from './DbImportDialog.vue'
 import DbPasswordDialog from './DbPasswordDialog.vue'
 import DbRestoreDialog from './DbRestoreDialog.vue'
 import JobDialog from './JobDialog.vue'
+import MariaDbUpgrade from './MariaDbUpgrade.vue'
 import ServiceControls from './ServiceControls.vue'
-import { compareSeries, isRunning, MARIADB_HOST, MARIADB_PORT, type Credentials } from './shared'
+import { isRunning, MARIADB_HOST, MARIADB_PORT, type Credentials } from './shared'
 
 // The MariaDB tab once MariaDB is installed: status and controls, the
-// databases with their users, and the backups.
-const props = defineProps<{ service: ServiceInfo | null }>()
+// databases with their users, and the backups. With `strip` false (the
+// "Database" tab of the MariaDB app, whose overview already has status,
+// controls and upgrade) only the databases and the backups are shown.
+const props = withDefaults(defineProps<{ service: ServiceInfo | null; strip?: boolean }>(), { strip: true })
 const emit = defineEmits<{ missing: []; changed: [] }>()
 
 const status = shallowRef<MariaDBStatus | null>(null)
@@ -155,49 +158,16 @@ function onJobFinished(j: Job): void {
   void reload()
 }
 
-// ---- upgrade to a newer release series ----
-/** newest first */
-const upgrades = computed(() => [...(props.service?.upgrades ?? [])].sort((a, b) => compareSeries(b, a)))
-const upgradeTo = ref('')
-watch(
-  upgrades,
-  (u) => {
-    if (!u.includes(upgradeTo.value)) upgradeTo.value = u[0] ?? ''
-  },
-  { immediate: true },
-)
-const upgrading = ref(false)
-
-// An upgrade already running (started before a reload): follow it.
+// ---- upgrade to a newer release series (MariaDbUpgrade starts it) ----
+// An upgrade already running (started before a reload): follow it. Without
+// the strip the page around this tab follows it instead.
 watch(
   () => props.service?.job,
   (j) => {
-    if (j && j.kind === 'upgrade' && isRunning(j) && !job.value) job.value = j
+    if (props.strip && j && j.kind === 'upgrade' && isRunning(j) && !job.value) job.value = j
   },
   { immediate: true },
 )
-
-async function upgrade(): Promise<void> {
-  const to = upgradeTo.value
-  if (!to || upgrading.value) return
-  const from = props.service?.series ? ` ${props.service.series}` : ''
-  const ok = await confirmDialog({
-    title: `Nâng cấp MariaDB${from} lên ${to}?`,
-    message:
-      'Trước khi nâng cấp, panel sao lưu mọi database. Sau đó MariaDB được cài bản mới và khởi động lại: các ứng dụng mất kết nối trong chốc lát. ' +
-      'Không hỗ trợ quay về dòng phiên bản cũ sau khi đã nâng cấp; nếu cần, chỉ có thể khôi phục dữ liệu từ bản sao lưu.',
-    confirmText: `Nâng cấp lên ${to}`,
-  })
-  if (!ok) return
-  upgrading.value = true
-  try {
-    showJob(await api.serviceUpgrade('mariadb', to))
-  } catch (e) {
-    toastError(e)
-  } finally {
-    upgrading.value = false
-  }
-}
 
 function closeJob(): void {
   job.value = null
@@ -260,8 +230,13 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
     </div>
 
     <template v-else-if="status">
+      <p v-if="!strip && stale" class="stale" role="status">
+        <span class="stale-dot" aria-hidden="true" />
+        Mất kết nối, đang thử lại…
+      </p>
+
       <!-- status strip -->
-      <section class="card strip" aria-label="Trạng thái MariaDB">
+      <section v-if="strip" class="card strip" aria-label="Trạng thái MariaDB">
         <div class="strip-main">
           <div class="strip-facts">
             <BaseBadge :tone="status.running ? 'ok' : 'danger'">
@@ -283,25 +258,7 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
           <ServiceControls name="mariadb" title="MariaDB" :running="status.running" @done="reload" />
         </div>
         <p v-if="service?.source" class="strip-source">Nguồn cài đặt: {{ service.source }}</p>
-        <div v-if="upgrades.length" class="strip-upgrade">
-          <p class="upgrade-text">
-            <AppIcon name="arrow-up" :size="14" />
-            Có dòng phiên bản mới hơn{{ upgrades.length > 1 ? ':' : ` (${upgrades[0]}).` }}
-          </p>
-          <div class="upgrade-acts">
-            <select
-              v-if="upgrades.length > 1"
-              v-model="upgradeTo"
-              class="input upgrade-select"
-              aria-label="Phiên bản nâng cấp"
-            >
-              <option v-for="(u, i) in upgrades" :key="u" :value="u">MariaDB {{ u }}{{ i === 0 ? ' (mới nhất)' : '' }}</option>
-            </select>
-            <BaseButton size="sm" variant="primary" :loading="upgrading" @click="upgrade">
-              Nâng cấp lên {{ upgradeTo }}
-            </BaseButton>
-          </div>
-        </div>
+        <MariaDbUpgrade :service="service" @started="showJob" />
         <div class="strip-tune">
           <p class="tune-text">
             <span class="fact-k">Cấu hình tự tối ưu:</span>
@@ -478,7 +435,7 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
 
     <!-- first load -->
     <div v-else class="stack" aria-hidden="true">
-      <div class="card card-pad skeleton-stack">
+      <div v-if="strip" class="card card-pad skeleton-stack">
         <SkeletonBlock width="40%" />
         <SkeletonBlock width="70%" />
       </div>
@@ -547,37 +504,6 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
   font-size: var(--fs-xs);
   color: var(--text-3);
   overflow-wrap: anywhere;
-}
-.strip-upgrade {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
-  padding: 8px 16px;
-  border-top: 1px solid var(--accent-border);
-  background: var(--accent-soft);
-}
-.upgrade-text {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-sm);
-  color: var(--accent);
-  font-weight: 500;
-}
-.upgrade-acts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.upgrade-select {
-  width: auto;
-  min-height: 30px;
-  padding-top: 3px;
-  padding-bottom: 3px;
-  font-size: var(--fs-sm);
 }
 .strip-tune {
   display: flex;

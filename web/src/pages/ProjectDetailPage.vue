@@ -5,6 +5,7 @@ import { api } from '../api'
 import { ApiError, errorMessage, isHandled } from '../api/http'
 import type { Project, ProjectStatus } from '../api/types'
 import BarMeter from '../components/BarMeter.vue'
+import LogViewer, { type LogLoader } from '../components/LogViewer.vue'
 import AlertBox from '../components/ui/AlertBox.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
@@ -19,7 +20,6 @@ import { parentDir } from './files/paths'
 import ProjectActions from './projects/ProjectActions.vue'
 import ProjectConfig from './projects/ProjectConfig.vue'
 import ProjectDanger from './projects/ProjectDanger.vue'
-import ProjectLogs from './projects/ProjectLogs.vue'
 import ProjectStateBadge from './projects/ProjectStateBadge.vue'
 import { cpuTime, ensureProjectDefaults, isUp, projectDefaults, uptime } from './projects/shared'
 
@@ -127,6 +127,8 @@ function onDeleted(): void {
   toast.success(`Đã xoá project ${name.value}`)
   void router.replace({ name: 'projects' })
 }
+
+const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
 
 const status = computed(() => project.value?.status ?? null)
 const memoryPct = computed(() => {
@@ -273,7 +275,12 @@ const memoryPct = computed(() => {
         </p>
       </BaseCard>
 
-      <ProjectLogs :key="`logs-${project.name}`" :name="project.name" />
+      <LogViewer
+        :key="`logs-${project.name}`"
+        :load="loadLogs"
+        :label="`Nhật ký của ${project.name}`"
+        subtitle="Đầu ra của ứng dụng và các sự kiện của dịch vụ"
+      />
 
       <div class="grid">
         <ProjectConfig

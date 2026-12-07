@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { api } from '../../api'
-import type { ServiceAction, ServiceName } from '../../api/types'
+import type { ServiceAction } from '../../api/types'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import type { IconName } from '../../components/ui/icons'
 import { confirmDialog } from '../../state/confirm'
 import { toast, toastError } from '../../state/toast'
 
-// Start / Stop / Restart for MariaDB or Redis. Stopping asks first: every
-// application that uses the service loses its connection.
-const props = defineProps<{ name: ServiceName; title: string; running: boolean }>()
+// Start / Stop / Restart for a service (MariaDB, Redis, …). Stopping asks
+// first: every application that uses the service loses its connection.
+// `disabled`: a job (upgrade, uninstall) is working on the service.
+const props = defineProps<{ name: string; title: string; running: boolean; disabled?: boolean }>()
 const emit = defineEmits<{ done: [] }>()
 
 const ACTIONS: { id: ServiceAction; label: string; icon: IconName; done: string }[] = [
@@ -24,7 +25,7 @@ const busy = ref<ServiceAction | ''>('')
 const can = (a: ServiceAction): boolean => (a === 'start' ? !props.running : props.running || a === 'restart')
 
 async function run(a: (typeof ACTIONS)[number]): Promise<void> {
-  if (busy.value || !can(a.id)) return
+  if (busy.value || props.disabled || !can(a.id)) return
   if (a.id !== 'start') {
     const ok = await confirmDialog({
       title: `${a.label} ${props.title}?`,
@@ -57,7 +58,7 @@ async function run(a: (typeof ACTIONS)[number]): Promise<void> {
       :key="a.id"
       size="sm"
       :loading="busy === a.id"
-      :disabled="!can(a.id) || (!!busy && busy !== a.id)"
+      :disabled="disabled || !can(a.id) || (!!busy && busy !== a.id)"
       @click="run(a)"
     >
       <template #icon><AppIcon :name="a.icon" :size="14" /></template>

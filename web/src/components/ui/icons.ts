@@ -5,6 +5,7 @@ const CIRCLE = 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0'
 
 export const icons = {
   dashboard: 'M4 4h7v7H4z M13 4h7v4h-7z M13 11h7v9h-7z M4 14h7v6H4z',
+  apps: 'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M17 14v6 M14 17h6',
   shield: 'M12 3l7 3v5c0 4.6-3 8.3-7 10c-4-1.7-7-5.4-7-10V6z M9 12l2 2l4-4',
   logs: 'M6 3h9l4 4v14H6z M15 3v4h4 M9 12h7 M9 16h7',
   settings: 'M4 7h9 M17 7h3 M13 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M4 17h3 M11 17h9 M7 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0',

@@ -13,10 +13,9 @@ import EmptyState from '../../components/ui/EmptyState.vue'
 import FormField from '../../components/ui/FormField.vue'
 import SkeletonBlock from '../../components/ui/SkeletonBlock.vue'
 import { usePolling } from '../../composables/usePolling'
-import { confirmDialog } from '../../state/confirm'
-import { toast, toastError } from '../../state/toast'
+import { toast } from '../../state/toast'
 import { fromMB, num, pct } from '../../utils/format'
-import CopyValue from './CopyValue.vue'
+import RedisConnection from './RedisConnection.vue'
 import ServiceControls from './ServiceControls.vue'
 import { REDIS_POLICIES } from './shared'
 
@@ -88,26 +87,22 @@ const turningOff = computed(() => !!status.value && status.value.password_enable
 
 // ---- save ----
 const saving = ref(false)
-const rotating = ref(false)
 
-function request(newPassword: boolean): RedisSettingsReq | null {
-  const s = status.value
-  if (!s) return null
+function request(): RedisSettingsReq | null {
+  if (!status.value) return null
   const raw = form.maxmemory.trim()
   const mb = Number(raw)
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(mb)) {
     formError.value = 'Nhập số MB là số nguyên (0 = không giới hạn).'
     return null
   }
-  // A password rotation keeps the saved settings, not half-edited ones.
-  if (newPassword) return { password_enabled: true, new_password: true, maxmemory_mb: s.maxmemory_mb, policy: s.policy }
   return { password_enabled: form.password_enabled, new_password: false, maxmemory_mb: mb, policy: form.policy }
 }
 
 async function save(): Promise<void> {
   if (saving.value) return
   formError.value = ''
-  const req = request(false)
+  const req = request()
   if (!req) return
   saving.value = true
   try {
@@ -120,30 +115,12 @@ async function save(): Promise<void> {
   }
 }
 
-async function rotate(): Promise<void> {
-  if (rotating.value || !status.value) return
-  const ok = await confirmDialog({
-    title: 'Đổi mật khẩu Redis?',
-    message:
-      'Panel sinh mật khẩu mới và Redis dùng nó ngay. Các ứng dụng đang dùng mật khẩu cũ sẽ không kết nối được cho tới khi bạn cập nhật cấu hình của chúng.',
-    confirmText: 'Đổi mật khẩu',
-  })
-  if (!ok) return
-  const req = request(true)
-  if (!req) return
-  rotating.value = true
-  try {
-    const keep = { ...form }
-    const wasDirty = dirty.value
-    apply(await api.redisSettings(req), true)
-    // edits in progress on the memory settings survive the rotation
-    if (wasDirty) Object.assign(form, { maxmemory: keep.maxmemory, policy: keep.policy })
-    toast.success('Đã đổi mật khẩu Redis')
-  } catch (e) {
-    toastError(e)
-  } finally {
-    rotating.value = false
-  }
+/** The password was rotated: edits in progress on the memory settings survive it. */
+function onRotated(s: RedisStatus): void {
+  const keep = { ...form }
+  const wasDirty = dirty.value
+  apply(s, true)
+  if (wasDirty) Object.assign(form, { maxmemory: keep.maxmemory, policy: keep.policy })
 }
 
 function revert(): void {
@@ -209,29 +186,7 @@ function revert(): void {
         </BaseCard>
 
         <!-- password & connection -->
-        <BaseCard class="span-7" title="Kết nối từ ứng dụng">
-          <template #actions>
-            <BaseButton size="sm" :loading="rotating" :disabled="!status.password_enabled" @click="rotate">
-              <template #icon><AppIcon name="key" :size="14" /></template>
-              Đổi mật khẩu
-            </BaseButton>
-          </template>
-          <div class="conn">
-            <CopyValue v-if="status.password_enabled" label="Mật khẩu" :value="status.password" secret />
-            <AlertBox v-else tone="warn">
-              Redis đang không yêu cầu mật khẩu: mọi chương trình trên VPS này đều đọc và ghi được dữ liệu.
-            </AlertBox>
-            <p class="conn-hint">Đặt trong cấu hình (ví dụ tệp <code>.env</code>) của ứng dụng:</p>
-            <CopyValue label="REDIS_ADDR" :value="`REDIS_ADDR=${addr}`" />
-            <CopyValue
-              v-if="status.password_enabled"
-              label="REDIS_PASSWORD"
-              :value="`REDIS_PASSWORD=${status.password}`"
-              display="REDIS_PASSWORD=••••••••••••"
-              secret
-            />
-          </div>
-        </BaseCard>
+        <RedisConnection class="span-7" :status="status" @updated="onRotated" />
       </div>
 
       <!-- settings -->
@@ -319,8 +274,7 @@ function revert(): void {
 .fact-k {
   color: var(--text-2);
 }
-.fact code,
-.conn-hint code {
+.fact code {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
 }
@@ -369,15 +323,6 @@ function revert(): void {
   margin-top: 6px;
 }
 
-.conn {
-  display: grid;
-  gap: 10px;
-}
-.conn-hint {
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-}
-
 .rform {
   display: grid;
   gap: 14px;
@@ -395,68 +340,6 @@ function revert(): void {
 .is-mono {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
-}
-
-/* a checkbox drawn as an on/off switch */
-.switch {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: fit-content;
-  cursor: pointer;
-}
-.switch input {
-  position: absolute;
-  opacity: 0;
-  width: 36px;
-  height: 20px;
-  margin: 0;
-}
-.switch-track {
-  flex: none;
-  position: relative;
-  width: 36px;
-  height: 20px;
-  margin-top: 1px;
-  border-radius: 999px;
-  background: var(--border-strong);
-  transition: background-color 0.15s ease;
-}
-.switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--surface);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: transform 0.15s ease;
-}
-.switch input:checked + .switch-track {
-  background: var(--accent-solid);
-}
-.switch input:checked + .switch-track .switch-thumb {
-  transform: translateX(16px);
-}
-.switch input:focus-visible + .switch-track {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-.switch input:disabled + .switch-track {
-  opacity: 0.5;
-}
-.switch-text {
-  display: grid;
-  gap: 1px;
-}
-.switch-label {
-  font-weight: 500;
-}
-.switch-hint {
-  font-size: var(--fs-sm);
-  color: var(--text-2);
 }
 
 @container (max-width: 520px) {

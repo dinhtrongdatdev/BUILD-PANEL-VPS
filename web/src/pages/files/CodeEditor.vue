@@ -27,7 +27,9 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 // constructable stylesheet (adoptedStyleSheets) instead, which CSP allows, so
 // the editor is mounted in one. Colours come from the app's CSS variables,
 // which inherit through the shadow boundary, so both themes just work.
-const props = defineProps<{ doc: string; filename: string }>()
+// `autofocus` false: embedded in a page (a service's extra configuration)
+// rather than opened on purpose in the editor dialog.
+const props = withDefaults(defineProps<{ doc: string; filename: string; autofocus?: boolean }>(), { autofocus: true })
 const emit = defineEmits<{ dirty: [dirty: boolean] }>()
 
 const host = ref<HTMLElement | null>(null)
@@ -135,6 +137,9 @@ async function languageFor(filename: string): Promise<Extension | null> {
     case 'bash':
     case 'zsh':
       return StreamLanguage.define((await import('@codemirror/legacy-modes/mode/shell')).shell)
+    case 'cnf':
+    case 'ini':
+      return StreamLanguage.define((await import('@codemirror/legacy-modes/mode/properties')).properties)
     default:
       return null
   }
@@ -187,7 +192,7 @@ onMounted(() => {
     }),
   })
   saved = view.state.doc
-  view.focus()
+  if (props.autofocus) view.focus()
 
   void languageFor(props.filename)
     .then((ext) => {

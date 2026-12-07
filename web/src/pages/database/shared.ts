@@ -79,6 +79,10 @@ export function compareSeries(a: string, b: string): number {
 
 export const isRunning = (job: Job | null | undefined): boolean => job?.state === 'running'
 
+/** An uninstall or an upgrade is not an install, even on a service that is not installed (any more). */
+export const isInstallJob = (job: Job | null | undefined): job is Job =>
+  !!job && job.kind !== 'uninstall' && job.kind !== 'upgrade'
+
 export interface PolicyInfo {
   value: string
   label: string

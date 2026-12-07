@@ -63,6 +63,8 @@
   /* chart series (categorical, CVD-checked pair) and chrome */
   --chart-1: #257de0;
   --chart-2: #f47230;
+  /* third series (swap): also drawn dashed, so it does not rely on hue */
+  --chart-3: #a8478c;
   --chart-grid: #e7e9ed;
 
   /* syntax colours of the file editor */
@@ -122,6 +124,7 @@
 
   --chart-1: #338ced;
   --chart-2: #e76624;
+  --chart-3: #d77fbe;
   --chart-grid: #2a2f36;
 
   --code-keyword: #d2a8ff;

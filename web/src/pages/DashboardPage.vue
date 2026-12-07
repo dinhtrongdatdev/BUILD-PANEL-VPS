@@ -15,6 +15,7 @@ import PageHeader from '../components/ui/PageHeader.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { usePolling } from '../composables/usePolling'
 import { bytes, clock, dateTime, duration, fromGB, fromMB, num, pct, rate } from '../utils/format'
+import HealthSummaryCard from './health/HealthSummaryCard.vue'
 
 // uPlot is only needed here, and only once there is something to draw.
 const TimeChart = defineAsyncComponent(() => import('../components/charts/TimeChart.vue'))
@@ -199,6 +200,8 @@ const tuningGroups = computed<TuningGroup[]>(() => {
         Hoạt động {{ duration(overview.uptime_sec) }}
       </span>
     </PageHeader>
+
+    <HealthSummaryCard class="health-line" />
 
     <div v-if="!overview && overviewError" class="card">
       <EmptyState icon="alert" title="Không tải được dữ liệu hệ thống">
@@ -433,6 +436,9 @@ const tuningGroups = computed<TuningGroup[]>(() => {
 </template>
 
 <style scoped>
+.health-line {
+  margin-bottom: 16px;
+}
 .live {
   display: inline-flex;
   align-items: center;

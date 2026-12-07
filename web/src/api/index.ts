@@ -17,7 +17,12 @@ import type {
   FileSizeResp,
   FileWriteReq,
   FirewallStatus,
+  HealthHistory,
+  HealthRange,
+  HealthResp,
   History,
+  Incident,
+  IncidentsResp,
   JobResp,
   JobStartResp,
   ListParams,
@@ -40,8 +45,10 @@ import type {
   RedisSettingsReq,
   RedisStatus,
   ServiceAction,
+  ServiceConfig,
+  ServiceConfigSetReq,
   ServiceInfo,
-  ServiceName,
+  ServiceLogsResp,
   SessionInfo,
   SessionsResp,
   StageResp,
@@ -74,7 +81,27 @@ function project(p: Project): Project {
   return p
 }
 
-const serviceUrl = (name: ServiceName, rest: string): string => `/api/services/${encodeURIComponent(name)}${rest}`
+function serviceConfig(c: ServiceConfig): ServiceConfig {
+  return {
+    params: list(c.params).map((p) => ({
+      ...p,
+      options: list(p.options),
+      unit: p.unit || '',
+      help: p.help || '',
+      auto: p.auto ?? '',
+      value: p.value ?? '',
+      min: p.min || 0,
+      max: p.max || 0,
+    })),
+    custom: c.custom || '',
+    custom_path: c.custom_path || '',
+    custom_help: c.custom_help || '',
+    effective: c.effective || '',
+    effective_path: c.effective_path || '',
+  }
+}
+
+const serviceUrl = (name: string, rest: string): string => `/api/services/${encodeURIComponent(name)}${rest}`
 
 const projectUrl =(name: string, rest = ''): string => `/api/projects/${encodeURIComponent(name)}${rest}`
 
@@ -119,6 +146,53 @@ export const api = {
     return h
   },
   tuning: () => get<TuningResp>('/api/system/tuning'),
+
+  // ---- health ----
+  health: async (opts?: RequestOptions): Promise<HealthResp> => {
+    const r = await get<HealthResp>('/api/health', undefined, opts)
+    r.checks = list(r.checks).map((c) => ({
+      ...c,
+      where: c.where || '',
+      value: c.value || '',
+      detail: c.detail || '',
+      hint: c.hint || '',
+      link: c.link || '',
+      since: c.since || 0,
+    }))
+    const a = r.attacks
+    r.attacks = {
+      panel_fails: a?.panel_fails || 0,
+      ssh_fails: a?.ssh_fails || 0,
+      probes: a?.probes || 0,
+      bans: a?.bans || 0,
+      new_bans: a?.new_bans || 0,
+      top: list(a?.top),
+      ssh_password_auth: !!a?.ssh_password_auth,
+    }
+    return r
+  },
+  /** Newest first; the next page is `before` = the smallest id seen. Fewer than `limit` rows = the end. */
+  healthIncidents: async (p: { before?: number; limit: number }, opts?: RequestOptions): Promise<Incident[]> =>
+    list((await get<IncidentsResp>('/api/health/incidents', { before: p.before || undefined, limit: p.limit }, opts)).incidents),
+  healthHistory: async (range: HealthRange, opts?: RequestOptions): Promise<HealthHistory> => {
+    const h = await get<HealthHistory>('/api/health/history', { range }, opts)
+    return {
+      step_sec: h.step_sec || 60,
+      t: list(h.t),
+      cpu: list(h.cpu),
+      mem: list(h.mem),
+      swap: list(h.swap),
+      load: list(h.load),
+      disk: list(h.disk),
+      rx: list(h.rx),
+      tx: list(h.tx),
+      disk_read: list(h.disk_read),
+      disk_write: list(h.disk_write),
+      db_conns: list(h.db_conns),
+      redis_mem: list(h.redis_mem),
+      fails: list(h.fails),
+    }
+  },
 
   // ---- audit & login history ----
   audit: async (p: ListParams) => page(await get<Page<AuditEntry>>('/api/audit', listQuery(p))),
@@ -213,14 +287,35 @@ export const api = {
       upgrades: list(s.upgrades),
       series: s.series || '',
       source: s.source || '',
+      enabled: !!s.enabled,
+      log_sources: list(s.log_sources),
+      data_dir: s.data_dir || '',
     })),
   /** An empty version installs the default series. */
-  serviceInstall: async (name: ServiceName, version = '') =>
+  serviceInstall: async (name: string, version = '') =>
     (await post<JobStartResp>(serviceUrl(name, '/install'), version ? { version } : {})).job,
   /** Moves MariaDB to a newer release series (every database is backed up first). */
-  serviceUpgrade: async (name: ServiceName, version: string) =>
+  serviceUpgrade: async (name: string, version: string) =>
     (await post<JobStartResp>(serviceUrl(name, '/upgrade'), { version })).job,
-  serviceAction: (name: ServiceName, action: ServiceAction) => post<unknown>(serviceUrl(name, '/action'), { action }),
+  /** start, stop, restart; enable / disable = start at boot or not */
+  serviceAction: (name: string, action: ServiceAction) => post<unknown>(serviceUrl(name, '/action'), { action }),
+  /** Same cursor rules as projectLogs; `source` is one of the service's `log_sources`. */
+  serviceLogs: async (
+    name: string,
+    p: { source: string; lines: number; after?: string },
+    opts?: RequestOptions,
+  ): Promise<ServiceLogsResp> => {
+    const r = await get<ServiceLogsResp>(serviceUrl(name, '/logs'), p, opts)
+    return { entries: list(r.entries), cursor: r.cursor || '' }
+  },
+  serviceConfig: async (name: string, opts?: RequestOptions) =>
+    serviceConfig(await get<ServiceConfig>(serviceUrl(name, '/config'), undefined, opts)),
+  /** Writes the configuration and restarts the service; on failure the old configuration is back. */
+  serviceConfigSet: async (name: string, req: ServiceConfigSetReq) =>
+    serviceConfig(await post<ServiceConfig>(serviceUrl(name, '/config'), req)),
+  /** Without `keepData` the data directory goes too (MariaDB: each database is backed up first). */
+  serviceUninstall: async (name: string, keepData: boolean) =>
+    (await post<JobStartResp>(serviceUrl(name, '/uninstall'), { keep_data: keepData })).job,
   /** New log lines from index `after` on; `next` is the `after` of the following call. */
   job: async (id: string, after: number, opts?: RequestOptions): Promise<JobResp> => {
     const r = await get<JobResp>(`/api/jobs/${encodeURIComponent(id)}`, { after }, opts)

@@ -9,6 +9,7 @@ import BaseButton from '../components/ui/BaseButton.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
+import { appInfo } from './apps/catalog'
 import MariaDbTab from './database/MariaDbTab.vue'
 import RedisTab from './database/RedisTab.vue'
 import ServiceInstall from './database/ServiceInstall.vue'
@@ -22,28 +23,8 @@ interface TabDef {
 }
 
 const TABS: TabDef[] = [
-  {
-    id: 'mariadb',
-    label: 'MariaDB',
-    points: [
-      'Cài bản MariaDB LTS bạn chọn bên dưới, từ kho chính thức của MariaDB.',
-      'Chỉ nghe trên 127.0.0.1: ứng dụng trên VPS kết nối được, bên ngoài thì không.',
-      'Tài khoản root chỉ đăng nhập được bằng user root của máy chủ, không dùng mật khẩu.',
-      'Xoá user ẩn danh và database test có sẵn.',
-      'Tự tối ưu bộ nhớ và số kết nối theo RAM, CPU của VPS này.',
-    ],
-  },
-  {
-    id: 'redis',
-    label: 'Redis',
-    points: [
-      'Cài bản Redis ổn định mới nhất từ kho chính thức packages.redis.io (có kiểm tra khoá ký).',
-      'Chỉ nghe trên 127.0.0.1: ứng dụng trên VPS kết nối được, bên ngoài thì không.',
-      'Bật mật khẩu ngay từ đầu (panel tự sinh).',
-      'Đặt giới hạn bộ nhớ vừa với RAM của VPS.',
-      'Tự động cài các bản cập nhật bảo mật.',
-    ],
-  },
+  { id: 'mariadb', label: 'MariaDB', points: appInfo('mariadb').points },
+  { id: 'redis', label: 'Redis', points: appInfo('redis').points },
 ]
 
 const route = useRoute()

@@ -155,6 +155,110 @@ export interface History {
   disk_write: number[]
 }
 
+// ---- health: problems, attacks, history, incidents ----
+// The core re-evaluates every check once a minute.
+
+/** info is neutral (worth knowing, nothing to fix); warn and crit are problems. */
+export type HealthLevel = 'ok' | 'info' | 'warn' | 'crit'
+
+export type HealthGroup = 'system' | 'services' | 'mariadb' | 'redis' | 'security'
+
+export interface HealthCheck {
+  key: string
+  group: HealthGroup | (string & {})
+  /** the place, for display: "Ổ đĩa /", "MariaDB", "Project shop" */
+  where: string
+  title: string
+  level: HealthLevel | (string & {})
+  value: string
+  detail: string
+  /** what to do about it */
+  hint: string
+  /** panel route where it can be dealt with ("/apps/mariadb", "/security"); "" = none */
+  link: string
+  /** when the current problem started; 0 when ok */
+  since: number
+}
+
+/** One address that failed to sign in or probed the panel (last 24 hours). */
+export interface Attacker {
+  ip: string
+  /** failed panel sign-ins */
+  panel: number
+  /** failed SSH connections */
+  ssh: number
+  /** requests for paths that do not exist */
+  probes: number
+  banned: boolean
+  last_seen: number
+}
+
+/** Counts cover the last 24 hours, except `bans` (active now). */
+export interface Attacks {
+  panel_fails: number
+  ssh_fails: number
+  probes: number
+  bans: number
+  new_bans: number
+  /** worst first */
+  top: Attacker[]
+  /** sshd still accepts passwords */
+  ssh_password_auth: boolean
+}
+
+export interface HealthResp {
+  checked_at: number
+  /** worst level of all checks */
+  level: HealthLevel | (string & {})
+  /** worst first */
+  checks: HealthCheck[]
+  attacks: Attacks
+}
+
+/** A period during which a check was warn or crit. */
+export interface Incident {
+  id: number
+  key: string
+  /** the worst level reached */
+  level: HealthLevel | (string & {})
+  where: string
+  title: string
+  value: string
+  started: number
+  /** 0 = still ongoing */
+  ended: number
+}
+
+export interface IncidentsResp {
+  incidents: Incident[]
+}
+
+export type HealthRange = '6h' | '24h' | '7d' | '30d'
+
+/**
+ * Columnar: every series has the same length as `t`, one point per
+ * `step_sec`. Rates are bytes per second; `fails` counts failed sign-ins
+ * (panel and SSH) per point; `db_conns` and `redis_mem` (percent of Redis's
+ * memory limit) are -1 while the service is not installed.
+ */
+export interface HealthHistory {
+  step_sec: number
+  t: number[]
+  cpu: number[]
+  mem: number[]
+  swap: number[]
+  load: number[]
+  /** root filesystem, percent used */
+  disk: number[]
+  rx: number[]
+  tx: number[]
+  disk_read: number[]
+  disk_write: number[]
+  db_conns: number[]
+  redis_mem: number[]
+  fails: number[]
+}
+
 // ---- tuning ----
 
 export interface Hardware {
@@ -360,11 +464,14 @@ export interface LogEntry {
   message: string
 }
 
-export interface ProjectLogsResp {
+/** A page of journal (or log file) lines; the same shape for projects and services. */
+export interface LogsResp {
   entries: LogEntry[]
   /** pass back as `after` to get only newer lines */
   cursor: string
 }
+
+export type ProjectLogsResp = LogsResp
 
 // ---- file manager ----
 // Works inside /www/wwwroot only; every path is absolute.
@@ -495,9 +602,59 @@ export interface ServiceInfo {
   upgrades: string[]
   /** where the packages come from */
   source: string
+  /** starts at boot */
+  enabled: boolean
+  /** what the `source` of the logs endpoint accepts: journal, slow (MariaDB), file (Redis) */
+  log_sources: string[]
+  /** where the service keeps its data */
+  data_dir: string
 }
 
-export type ServiceAction = 'start' | 'stop' | 'restart'
+/** enable / disable: start at boot or not */
+export type ServiceAction = 'start' | 'stop' | 'restart' | 'enable' | 'disable'
+
+/** Lines read from a file have `time` 0 when they carry no timestamp the panel understands. */
+export type ServiceLogsResp = LogsResp
+
+export type ConfigParamType = 'int' | 'bool' | 'enum'
+
+/**
+ * One tunable setting. `auto` is what the panel computes for this VPS,
+ * `value` the administrator's override ("" = use `auto`). int: `min`/`max`
+ * and `unit`; bool: "on"/"off"; enum: one of `options`.
+ */
+export interface ConfigParam {
+  key: string
+  label: string
+  help: string
+  type: ConfigParamType | (string & {})
+  unit: string
+  min: number
+  max: number
+  options: string[]
+  auto: string
+  value: string
+}
+
+/**
+ * A service's configuration page. `custom` is extra raw configuration read
+ * before the panel's own file (so the form and the panel's security settings
+ * win); `effective` is the panel's generated file, read-only.
+ */
+export interface ServiceConfig {
+  params: ConfigParam[]
+  custom: string
+  custom_path: string
+  custom_help: string
+  effective: string
+  effective_path: string
+}
+
+/** `values`: key -> override, "" (or missing) = automatic. Applying restarts the service. */
+export interface ServiceConfigSetReq {
+  values: Record<string, string>
+  custom: string
+}
 
 export interface MariaDBDatabase {
   name: string

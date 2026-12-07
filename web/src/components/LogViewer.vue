@@ -1,20 +1,46 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, useId } from 'vue'
-import { api } from '../../api'
-import { errorMessage, isHandled } from '../../api/http'
-import type { LogEntry } from '../../api/types'
-import AppIcon from '../../components/ui/AppIcon.vue'
-import BaseButton from '../../components/ui/BaseButton.vue'
-import BaseCard from '../../components/ui/BaseCard.vue'
-import EmptyState from '../../components/ui/EmptyState.vue'
-import SkeletonBlock from '../../components/ui/SkeletonBlock.vue'
-import { usePolling } from '../../composables/usePolling'
-import { clockMs, dateTime, num } from '../../utils/format'
+import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue'
+import { errorMessage, isHandled, type RequestOptions } from '../api/http'
+import type { LogEntry, LogsResp } from '../api/types'
+import { usePolling } from '../composables/usePolling'
+import { clockMs, dateTime, num } from '../utils/format'
+import AppIcon from './ui/AppIcon.vue'
+import BaseButton from './ui/BaseButton.vue'
+import BaseCard from './ui/BaseCard.vue'
+import EmptyState from './ui/EmptyState.vue'
+import SkeletonBlock from './ui/SkeletonBlock.vue'
 
-// "Nhật ký": the journal of the project's service. Loads the last lines, then
-// follows with the cursor of the previous answer while "Theo dõi trực tiếp"
-// is on (usePolling already pauses while the tab is hidden).
-const props = defineProps<{ name: string }>()
+// "Nhật ký": the journal of a service (a Go project, MariaDB, Redis, …) or a
+// log file. Loads the last lines, then follows with the cursor of the
+// previous answer while "Theo dõi trực tiếp" is on (usePolling already pauses
+// while the tab is hidden). With several `sources` a switch picks one; each
+// switch starts over from the last lines of the new source.
+export interface LogSource {
+  id: string
+  label: string
+  /** the card's subtitle while this source is shown */
+  subtitle?: string
+  /** said when the source has no line at all */
+  empty?: string
+}
+
+export type LogLoader = (
+  p: { source: string; lines: number; after?: string },
+  opts: RequestOptions,
+) => Promise<LogsResp>
+
+const props = withDefaults(
+  defineProps<{
+    load: LogLoader
+    /** accessible name of the log box ("Nhật ký của …") */
+    label: string
+    subtitle?: string
+    sources?: LogSource[]
+    /** what writes the lines, for the empty message ("ứng dụng") */
+    writer?: string
+  }>(),
+  { subtitle: '', sources: () => [], writer: 'ứng dụng' },
+)
 
 const PAGE = 200
 const MAX_LINES = 2000
@@ -52,14 +78,40 @@ const filterId = useId()
 
 let seq = 0
 let cursor = ''
+/** bumped when the source changes: answers about the previous one are dropped */
+let epoch = 0
+
+const source = ref(props.sources[0]?.id ?? '')
+const current = computed(() => props.sources.find((s) => s.id === source.value) ?? null)
+const sourceName = useId()
+
+watch(
+  () => props.sources.map((s) => s.id).join(','),
+  () => {
+    if (!props.sources.some((s) => s.id === source.value)) source.value = props.sources[0]?.id ?? ''
+  },
+)
+
+watch(source, () => {
+  epoch++
+  cursor = ''
+  lines.value = []
+  loaded.value = false
+  error.value = ''
+  stale.value = false
+  pinned.value = true
+  poll.refresh()
+})
 
 function toLine(e: LogEntry): Line {
   // Colour codes meant for a terminal would only show up as noise here.
-  const message = e.message.replace(ANSI, '')
+  const message = (e.message || '').replace(ANSI, '')
+  // A line read from a file whose timestamp the panel does not understand has time 0.
+  const timed = e.time > 0
   return {
     id: ++seq,
-    clock: clockMs(e.time),
-    when: dateTime(Math.floor(e.time / 1000)),
+    clock: timed ? clockMs(e.time) : '',
+    when: timed ? dateTime(Math.floor(e.time / 1000)) : '',
     tone: e.priority <= 3 ? 'is-err' : e.priority === 4 ? 'is-warn' : '',
     system: e.system,
     message,
@@ -82,12 +134,15 @@ function show(entries: LogEntry[], replace: boolean): void {
   if (pinned.value) void scrollToEnd()
 }
 
-const poll = usePolling(async (signal) => {
-  if (loaded.value && !follow.value) return
+/** One round of reading for the source as it is when called; false once the source changed meanwhile. */
+async function pull(signal: AbortSignal): Promise<boolean> {
+  const mine = epoch
+  const src = source.value
   try {
     for (let round = 0; round < CATCH_UP; round++) {
       const after = cursor
-      const r = await api.projectLogs(props.name, { lines: PAGE, after: after || undefined }, { signal })
+      const r = await props.load({ source: src, lines: PAGE, after: after || undefined }, { signal })
+      if (mine !== epoch) return false
       // An empty cursor means "nothing new": keep the one we have.
       if (r.cursor) cursor = r.cursor
       // Without a cursor the answer is the whole tail again, not an increment.
@@ -98,9 +153,19 @@ const poll = usePolling(async (signal) => {
       if (!after || r.entries.length < PAGE) break
     }
   } catch (e) {
-    if (isHandled(e)) return
+    if (mine !== epoch) return false
+    if (isHandled(e)) return true
     if (loaded.value) stale.value = true
     else error.value = errorMessage(e)
+  }
+  return true
+}
+
+const poll = usePolling(async (signal) => {
+  // the source may change while a request is on its way: then read the new one at once
+  for (let i = 0; i < 3; i++) {
+    if (loaded.value && !follow.value) return
+    if (await pull(signal)) return
   }
 }, POLL_MS)
 
@@ -133,7 +198,15 @@ const summary = computed(() => {
 </script>
 
 <template>
-  <BaseCard title="Nhật ký" subtitle="Đầu ra của ứng dụng và các sự kiện của dịch vụ" flush>
+  <BaseCard title="Nhật ký" :subtitle="current?.subtitle || subtitle" flush>
+    <div v-if="sources.length > 1" class="sources">
+      <div class="seg" role="radiogroup" aria-label="Nguồn nhật ký">
+        <label v-for="s in sources" :key="s.id" class="seg-item">
+          <input v-model="source" type="radio" :name="sourceName" :value="s.id" />
+          <span>{{ s.label }}</span>
+        </label>
+      </div>
+    </div>
     <div class="toolbar">
       <div class="search" role="search">
         <AppIcon name="search" />
@@ -172,7 +245,7 @@ const summary = computed(() => {
         tabindex="0"
         role="log"
         aria-live="off"
-        :aria-label="`Nhật ký của ${name}`"
+        :aria-label="label"
         :aria-busy="!loaded"
         @scroll.passive="onScroll"
       >
@@ -183,14 +256,16 @@ const summary = computed(() => {
           {{
             needle
               ? `Không có dòng nào khớp “${filter.trim()}”.`
-              : follow
-                ? 'Chưa có dòng nhật ký nào. Dòng mới sẽ hiện ở đây ngay khi ứng dụng ghi ra.'
-                : 'Chưa có dòng nhật ký nào. Bật “Theo dõi trực tiếp” để nhận dòng mới.'
+              : current?.empty
+                ? current.empty
+                : follow
+                  ? `Chưa có dòng nhật ký nào. Dòng mới sẽ hiện ở đây ngay khi ${writer} ghi ra.`
+                  : 'Chưa có dòng nhật ký nào. Bật “Theo dõi trực tiếp” để nhận dòng mới.'
           }}
         </p>
         <template v-else>
           <div v-for="l in visible" :key="l.id" class="log-line" :class="[l.tone, { 'is-system': l.system }]">
-            <time class="log-time" :title="l.when">{{ l.clock }}</time>
+            <time v-if="l.clock" class="log-time" :title="l.when">{{ l.clock }}</time>
             <span v-if="l.system" class="log-tag">systemd</span>
             <span class="log-msg">{{ l.message }}</span>
           </div>
@@ -214,6 +289,50 @@ const summary = computed(() => {
 </template>
 
 <style scoped>
+.sources {
+  padding: 12px 16px 0;
+}
+/* the source switch: radio buttons drawn as a segmented control */
+.seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.seg-item {
+  position: relative;
+  display: inline-flex;
+  cursor: pointer;
+}
+.seg-item input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.seg-item span {
+  padding: 4px 12px;
+  border-radius: calc(var(--radius) - 2px);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-2);
+}
+.seg-item:hover span {
+  color: var(--text);
+}
+.seg-item input:checked + span {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.seg-item input:focus-visible + span {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
 .log-tools {
   display: flex;
   flex-wrap: wrap;

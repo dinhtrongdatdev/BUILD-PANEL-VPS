@@ -1,0 +1,103 @@
+// What the "Ứng dụng" pages know about each service beyond what the API
+// says: a one-line description, the install promises, what uninstalling
+// without keeping the data destroys. A service the panel learns to install
+// later still shows up (from /api/services) with the generic fallback.
+
+import type { Job, ServiceInfo } from '../../api/types'
+import type { IconName } from '../../components/ui/icons'
+import type { Tone } from '../database/shared'
+
+export interface AppInfo {
+  description: string
+  icon: IconName
+  /** what installing does, shown on the install card */
+  points: string[]
+  /** what is lost when uninstalling without "Giữ lại dữ liệu" */
+  dataLoss: string
+}
+
+const APPS: Record<string, AppInfo> = {
+  mariadb: {
+    description: 'Cơ sở dữ liệu SQL',
+    icon: 'database',
+    points: [
+      'Cài bản MariaDB LTS bạn chọn bên dưới, từ kho chính thức của MariaDB.',
+      'Chỉ nghe trên 127.0.0.1: ứng dụng trên VPS kết nối được, bên ngoài thì không.',
+      'Tài khoản root chỉ đăng nhập được bằng user root của máy chủ, không dùng mật khẩu.',
+      'Xoá user ẩn danh và database test có sẵn.',
+      'Tự tối ưu bộ nhớ và số kết nối theo RAM, CPU của VPS này.',
+    ],
+    dataLoss: 'xóa toàn bộ database; trước đó panel sao lưu từng database, bản sao lưu được giữ lại',
+  },
+  redis: {
+    description: 'Bộ nhớ đệm / hàng đợi trong RAM',
+    icon: 'memory',
+    points: [
+      'Cài bản Redis ổn định mới nhất từ kho chính thức packages.redis.io (có kiểm tra khoá ký).',
+      'Chỉ nghe trên 127.0.0.1: ứng dụng trên VPS kết nối được, bên ngoài thì không.',
+      'Bật mật khẩu ngay từ đầu (panel tự sinh).',
+      'Đặt giới hạn bộ nhớ vừa với RAM của VPS.',
+      'Tự động cài các bản cập nhật bảo mật.',
+    ],
+    dataLoss: 'xóa toàn bộ dữ liệu Redis',
+  },
+}
+
+export function appInfo(name: string): AppInfo {
+  return (
+    APPS[name] ?? {
+      description: '',
+      icon: 'box',
+      points: [],
+      dataLoss: 'xóa toàn bộ dữ liệu của ứng dụng',
+    }
+  )
+}
+
+export const appTitle = (s: ServiceInfo): string => s.title || s.name
+
+const STATES: Record<string, { label: string; tone: Tone }> = {
+  active: { label: 'Đang chạy', tone: 'ok' },
+  activating: { label: 'Đang khởi động', tone: 'accent' },
+  reloading: { label: 'Đang tải lại', tone: 'accent' },
+  deactivating: { label: 'Đang dừng', tone: 'accent' },
+  inactive: { label: 'Đã dừng', tone: 'neutral' },
+  failed: { label: 'Lỗi', tone: 'danger' },
+  absent: { label: 'Chưa cài', tone: 'neutral' },
+}
+
+export function serviceState(s: ServiceInfo): { label: string; tone: Tone } {
+  if (!s.installed) return STATES.absent
+  return STATES[s.state] ?? { label: s.state || 'Không rõ', tone: 'neutral' }
+}
+
+/** Start/Stop/Restart treat these as "running". */
+export const isServiceUp = (state: string): boolean =>
+  state === 'active' || state === 'activating' || state === 'reloading'
+
+/** "11.8 (11.8.3)", or whichever of the two is known. */
+export function versionText(s: ServiceInfo): string {
+  if (s.series && s.version && s.version !== s.series) return `${s.series} (${s.version})`
+  return s.series || s.version || ''
+}
+
+/** What the logs endpoint's sources are called on screen. */
+export const LOG_SOURCE_LABELS: Record<string, string> = {
+  journal: 'Dịch vụ (systemd)',
+  slow: 'Truy vấn chậm',
+  file: 'File log',
+}
+
+/** Verb for a job on an app card ("Đang cài đặt", …). */
+export function jobVerb(job: Job): string {
+  switch (job.kind) {
+    case 'install':
+      return 'Đang cài đặt'
+    case 'upgrade':
+      return 'Đang nâng cấp'
+    case 'uninstall':
+      return 'Đang gỡ cài đặt'
+    default:
+      return 'Đang chạy tác vụ'
+  }
+}

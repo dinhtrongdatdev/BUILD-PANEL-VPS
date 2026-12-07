@@ -5,7 +5,8 @@ import ThemeToggle from '../components/ThemeToggle.vue'
 import UserMenu from '../components/UserMenu.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
 import BrandMark from '../components/ui/BrandMark.vue'
-import { navItems, type NavItem } from '../nav'
+import { useHealth } from '../composables/useHealth'
+import { navItems, type NavBadge, type NavItem } from '../nav'
 import { session } from '../state/session'
 
 const route = useRoute()
@@ -15,6 +16,25 @@ const sidebar = ref<HTMLElement | null>(null)
 
 const hostname = computed(() => session.user?.hostname || window.location.hostname)
 const version = computed(() => session.user?.version ?? '')
+
+// Keeps the health summary polled (once a minute, tab visible) for the
+// "Giám sát" badge; the dashboard and the health page read the same copy.
+useHealth()
+
+const badges = computed(() => {
+  const out: Record<string, NavBadge | null> = {}
+  for (const item of navItems) out[item.name] = item.badge?.() ?? null
+  return out
+})
+
+/** On phones the sidebar is a closed drawer: a badge also flags the menu button. */
+const menuAlert = computed(() => {
+  for (const item of navItems) {
+    const b = badges.value[item.name]
+    if (b) return { tone: b.tone, label: `${item.label}: ${b.label}` }
+  }
+  return null
+})
 
 // Not RouterLink's own "active" class: the home entry has an empty child path,
 // which vue-router treats as active on every sibling route.
@@ -71,6 +91,16 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
         >
           <AppIcon :name="item.icon" :size="18" />
           <span>{{ item.label }}</span>
+          <template v-if="badges[item.name]">
+            <span
+              class="nav-badge"
+              :class="`is-${badges[item.name]!.tone}`"
+              :title="badges[item.name]!.label"
+              aria-hidden="true"
+              >{{ badges[item.name]!.count }}</span
+            >
+            <span class="sr-only">({{ badges[item.name]!.label }})</span>
+          </template>
         </RouterLink>
       </nav>
       <p v-if="version" class="sidebar-foot">Phiên bản {{ version }}</p>
@@ -83,12 +113,13 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
           ref="menuButton"
           type="button"
           class="icon-btn menu-btn"
-          aria-label="Mở menu"
+          :aria-label="menuAlert ? `Mở menu (${menuAlert.label})` : 'Mở menu'"
           aria-controls="sidebar"
           :aria-expanded="drawerOpen"
           @click="openDrawer"
         >
           <AppIcon name="menu" :size="20" />
+          <span v-if="menuAlert" class="menu-alert" :class="`is-${menuAlert.tone}`" aria-hidden="true" />
         </button>
         <div class="topbar-host" title="Tên máy chủ">
           <AppIcon name="server" />

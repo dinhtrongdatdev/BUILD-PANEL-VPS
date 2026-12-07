@@ -1,24 +1,34 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { api } from '../../api'
-import type { Job, ServiceInfo, ServiceName } from '../../api/types'
+import type { Job, ServiceInfo } from '../../api/types'
 import AlertBox from '../../components/ui/AlertBox.vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import FormField from '../../components/ui/FormField.vue'
 import { toastError } from '../../state/toast'
 import JobLog from './JobLog.vue'
-import { isRunning } from './shared'
+import { isInstallJob, isRunning } from './shared'
 
 // A service that is not installed yet: what installing does, the button, and
 // then the install log. An install that is already running (started from
 // another tab, or before a reload) is followed straight away.
-const props = defineProps<{ name: ServiceName; title: string; service: ServiceInfo | null; points: string[] }>()
-const emit = defineEmits<{ installed: [] }>()
+//
+// `compact` (a card of the "Ứng dụng" list): only the version picker and the
+// button; the started job is handed to the caller (`started`), which shows
+// its progress and follows installs that are already running.
+const props = withDefaults(
+  defineProps<{ name: string; title: string; service: ServiceInfo | null; points?: string[]; compact?: boolean }>(),
+  { points: () => [] },
+)
+const emit = defineEmits<{ installed: []; started: [job: Job] }>()
 
-const job = ref<Job | null>(isRunning(props.service?.job) ? props.service!.job! : null)
+/** the service's job, when it is an install */
+const installJob = (j: Job | null | undefined): Job | null => (isInstallJob(j) ? j : null)
+
+const job = ref<Job | null>(!props.compact && isRunning(installJob(props.service?.job)) ? props.service!.job! : null)
 /** the previous install, when it failed and nothing runs now */
-const lastFailed = ref(!job.value && props.service?.job?.state === 'failed' ? props.service.job : null)
+const lastFailed = ref(!job.value && installJob(props.service?.job)?.state === 'failed' ? props.service!.job! : null)
 const starting = ref(false)
 const result = ref('')
 
@@ -33,7 +43,11 @@ watch(versions, (v) => {
 watch(
   () => props.service?.job,
   (j) => {
-    if (!job.value && j && isRunning(j)) {
+    if (props.compact) {
+      lastFailed.value = installJob(j)?.state === 'failed' ? j! : null
+      return
+    }
+    if (!job.value && j && isRunning(installJob(j))) {
       lastFailed.value = null
       job.value = j
     }
@@ -46,7 +60,9 @@ async function install(): Promise<void> {
   try {
     result.value = ''
     lastFailed.value = null
-    job.value = await api.serviceInstall(props.name, version.value)
+    const started = await api.serviceInstall(props.name, version.value)
+    if (props.compact) emit('started', started)
+    else job.value = started
   } catch (e) {
     toastError(e)
   } finally {
@@ -60,7 +76,31 @@ function onFinished(j: Job): void {
 </script>
 
 <template>
-  <section class="card install" :aria-label="`Cài đặt ${title}`">
+  <div v-if="compact" class="install-compact">
+    <div class="install-row">
+      <select
+        v-if="versions.length"
+        v-model="version"
+        class="input install-select"
+        :aria-label="`Phiên bản ${title}`"
+        :disabled="starting"
+      >
+        <option v-for="(v, i) in versions" :key="v" :value="v">
+          {{ title }} {{ v }}{{ i === 0 ? ' (khuyên dùng)' : '' }}
+        </option>
+      </select>
+      <BaseButton variant="primary" size="sm" :loading="starting" @click="install">
+        <template #icon><AppIcon name="download" :size="14" /></template>
+        Cài đặt
+      </BaseButton>
+    </div>
+    <p v-if="lastFailed" class="install-failed">
+      <AppIcon name="alert" :size="14" />
+      <span>Lần cài trước không thành công{{ lastFailed.error ? `: ${lastFailed.error}` : '.' }}</span>
+    </p>
+  </div>
+
+  <section v-else class="card install" :aria-label="`Cài đặt ${title}`">
     <div class="install-head">
       <span class="install-icon" aria-hidden="true"><AppIcon name="database" :size="22" /></span>
       <div class="install-heading">
@@ -119,6 +159,37 @@ function onFinished(j: Job): void {
 </template>
 
 <style scoped>
+.install-compact {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.install-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.install-select {
+  width: auto;
+  max-width: 100%;
+  min-height: 30px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  font-size: var(--fs-sm);
+}
+.install-failed {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+.install-failed .icon {
+  flex: none;
+  margin-top: 3px;
+}
 .install {
   display: grid;
   gap: 14px;

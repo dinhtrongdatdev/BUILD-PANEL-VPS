@@ -4,6 +4,7 @@
 
 import type { Component } from 'vue'
 import type { IconName } from './components/ui/icons'
+import { healthCounts, problemText } from './composables/useHealth'
 
 export interface NavItem {
   /** route name, unique */
@@ -17,6 +18,15 @@ export interface NavItem {
   component: () => Promise<{ default: Component }>
   /** further pages of the module that are not in the sidebar (detail views) */
   subPages?: NavSubPage[]
+  /** a count shown next to the label (reactive: read during render); null = none */
+  badge?: () => NavBadge | null
+}
+
+export interface NavBadge {
+  count: number
+  tone: 'danger' | 'warn'
+  /** what the count means, for screen readers and the tooltip */
+  label: string
 }
 
 export interface NavSubPage {
@@ -29,6 +39,25 @@ export interface NavSubPage {
 
 export const navItems: NavItem[] = [
   { name: 'dashboard', path: '', label: 'Tổng quan', icon: 'dashboard', component: () => import('./pages/DashboardPage.vue') },
+  {
+    name: 'health',
+    path: 'health',
+    label: 'Giám sát',
+    icon: 'activity',
+    component: () => import('./pages/HealthPage.vue'),
+    badge: () => {
+      const { crit, warn, problems } = healthCounts.value
+      return problems ? { count: problems, tone: crit ? 'danger' : 'warn', label: problemText(crit, warn) } : null
+    },
+  },
+  {
+    name: 'apps',
+    path: 'apps',
+    label: 'Ứng dụng',
+    icon: 'apps',
+    component: () => import('./pages/AppsPage.vue'),
+    subPages: [{ name: 'app-detail', path: 'apps/:name', component: () => import('./pages/AppDetailPage.vue') }],
+  },
   {
     name: 'projects',
     path: 'projects',
