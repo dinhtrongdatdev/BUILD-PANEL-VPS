@@ -272,10 +272,18 @@ func (s *Server) fileUpload(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, rpc.NewError(http.StatusRequestEntityTooLarge, "too_large", "File lớn hơn giới hạn 2 GB"))
 		return
 	}
-	longRequest(w)
 	q := r.URL.Query()
-	params := url.Values{"dir": {q.Get("dir")}, "name": {q.Get("name")}, "overwrite": {q.Get("overwrite")}}
-	data, err := s.core.InvokeStream(r.Context(), rpc.MFilesUpload, s.meta(r), params,
+	s.streamUp(w, r, rpc.MFilesUpload, url.Values{"dir": {q.Get("dir")}, "name": {q.Get("name")}, "overwrite": {q.Get("overwrite")}})
+}
+
+// streamUp sends the request body to a raw-body core method.
+func (s *Server) streamUp(w http.ResponseWriter, r *http.Request, method string, params url.Values) {
+	if r.ContentLength > maxUpload {
+		s.writeError(w, rpc.NewError(http.StatusRequestEntityTooLarge, "too_large", "File lớn hơn giới hạn 2 GB"))
+		return
+	}
+	longRequest(w)
+	data, err := s.core.InvokeStream(r.Context(), method, s.meta(r), params,
 		http.MaxBytesReader(w, r.Body, maxUpload), r.ContentLength)
 	if err != nil {
 		s.writeError(w, err)
@@ -304,9 +312,13 @@ func asciiName(n string) string {
 // attachment. The browser is told never to render it: a downloaded HTML or
 // SVG file must not run in the panel's origin.
 func (s *Server) fileDownload(w http.ResponseWriter, r *http.Request) {
+	s.download(w, r, rpc.MFilesDownload, url.Values{"path": {r.URL.Query().Get("path")}})
+}
+
+// download streams a file from a core download method as an attachment.
+func (s *Server) download(w http.ResponseWriter, r *http.Request, method string, params url.Values) {
 	longRequest(w)
-	body, name, size, err := s.core.InvokeDownload(r.Context(), rpc.MFilesDownload, s.meta(r),
-		url.Values{"path": {r.URL.Query().Get("path")}})
+	body, name, size, err := s.core.InvokeDownload(r.Context(), method, s.meta(r), params)
 	if err != nil {
 		s.writeError(w, err)
 		return
@@ -390,6 +402,37 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/projects/{name}/action", named[rpc.ProjectActionReq](s, rpc.MProjectsAction, true))
 	mux.Handle("POST /api/projects/{name}/fix-permissions", named[rpc.ProjectNameReq](s, rpc.MProjectsFixPerms, true))
 	mux.Handle("GET /api/projects/{name}/logs", http.HandlerFunc(s.projectLogs))
+
+	// MariaDB, Redis and the background jobs that install and back them up.
+	mux.Handle("GET /api/services", get(s, rpc.MServicesList))
+	mux.Handle("POST /api/services/{name}/install", named[rpc.ServiceReq](s, rpc.MServiceInstall, true))
+	mux.Handle("POST /api/services/{name}/action", named[rpc.ServiceActionReq](s, rpc.MServiceAction, true))
+	mux.Handle("GET /api/jobs/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		after, _ := strconv.Atoi(r.URL.Query().Get("after"))
+		data, err := rpc.InvokeRaw(r.Context(), s.core, rpc.MJobGet, s.meta(r), &rpc.JobReq{ID: r.PathValue("id"), After: after})
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+		writeRaw(w, r, data)
+	}))
+	mux.Handle("GET /api/mariadb", get(s, rpc.MMariaDB))
+	mux.Handle("POST /api/mariadb/databases", post[rpc.MariaDBCreateReq](s, rpc.MMariaDBCreate))
+	mux.Handle("POST /api/mariadb/databases/delete", post[rpc.MariaDBDropReq](s, rpc.MMariaDBDrop))
+	mux.Handle("POST /api/mariadb/users/password", post[rpc.MariaDBPasswordReq](s, rpc.MMariaDBPassword))
+	mux.Handle("POST /api/mariadb/tune", post[rpc.Empty](s, rpc.MMariaDBTune))
+	mux.Handle("GET /api/mariadb/backups", get(s, rpc.MMariaDBBackups))
+	mux.Handle("POST /api/mariadb/backups", post[rpc.MariaDBDatabaseReq](s, rpc.MMariaDBBackup))
+	mux.Handle("POST /api/mariadb/backups/delete", post[rpc.MariaDBBackupIDReq](s, rpc.MMariaDBBDelete))
+	mux.Handle("POST /api/mariadb/backups/restore", post[rpc.MariaDBRestoreReq](s, rpc.MMariaDBRestore))
+	mux.Handle("GET /api/mariadb/backups/download", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.download(w, r, rpc.MMariaDBDownload, url.Values{"id": {r.URL.Query().Get("id")}})
+	}))
+	mux.Handle("PUT /api/mariadb/import", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.streamUp(w, r, rpc.MMariaDBImport, url.Values{"database": {r.URL.Query().Get("database")}})
+	}))
+	mux.Handle("GET /api/redis", get(s, rpc.MRedis))
+	mux.Handle("POST /api/redis/settings", post[rpc.RedisSettingsReq](s, rpc.MRedisSettings))
 
 	// File manager.
 	byPath := func(q url.Values, r *rpc.FilePathReq) { r.Path = q.Get("path") }

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -151,3 +152,68 @@ func (w *capWriter) Write(p []byte) (int, error) {
 }
 
 func (w *capWriter) String() string { return w.buf.String() }
+
+// Stream describes where a streamed command reads and writes. Any field may
+// be nil. Stderr defaults to a capture returned in the error.
+type Stream struct {
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+	// Env adds variables (KEY=value) to the fixed environment.
+	Env []string
+}
+
+// RunStream executes name with args, wiring stdin and stdout to the given
+// streams instead of buffering them. Use it for large data (database dumps
+// and imports) and for live progress (package installs).
+func (r *Runner) RunStream(ctx context.Context, s Stream, name string, args ...string) error {
+	p, err := r.resolve(name)
+	if err != nil {
+		return err
+	}
+	for _, a := range args {
+		if strings.ContainsRune(a, 0) {
+			return errors.New("execx: NUL byte in argument")
+		}
+	}
+	for _, e := range s.Env {
+		k, _, ok := strings.Cut(e, "=")
+		if !ok || k == "" || k == "PATH" || strings.ContainsRune(e, 0) {
+			return errors.New("execx: invalid environment entry")
+		}
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultTimeout)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, p, args...)
+	cmd.Env = append([]string{
+		"PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+		"LC_ALL=C",
+		"LANG=C",
+		"DEBIAN_FRONTEND=noninteractive",
+	}, s.Env...)
+	cmd.Dir = "/"
+	cmd.Stdin = s.Stdin
+	cmd.Stdout = s.Stdout
+	var errb capWriter
+	if s.Stderr != nil {
+		cmd.Stderr = io.MultiWriter(s.Stderr, &errb)
+	} else {
+		cmd.Stderr = &errb
+	}
+	cmd.WaitDelay = 5 * time.Second
+	runErr := cmd.Run()
+	if runErr == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("%s: %w", name, ctx.Err())
+	}
+	var ee *exec.ExitError
+	if errors.As(runErr, &ee) {
+		return &ExitError{Name: name, Code: ee.ExitCode(), Stderr: errb.String()}
+	}
+	return fmt.Errorf("%s: %w", name, runErr)
+}

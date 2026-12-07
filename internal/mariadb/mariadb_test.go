@@ -1,0 +1,126 @@
+package mariadb
+
+import (
+	"strings"
+	"testing"
+
+	"vpanel/internal/tuner"
+)
+
+func TestValidation(t *testing.T) {
+	for _, ok := range []string{"shop", "shop_db", "A1", strings.Repeat("a", 64)} {
+		if ValidDB(ok) != nil {
+			t.Errorf("ValidDB(%q) rejected", ok)
+		}
+	}
+	for _, bad := range []string{"", "mysql", "MySQL", "information_schema", "sys", "a-b", "a b", "a`b", "a;DROP", strings.Repeat("a", 65), "a'b"} {
+		if ValidDB(bad) == nil {
+			t.Errorf("ValidDB(%q) accepted", bad)
+		}
+	}
+	for _, bad := range []string{"", "root", "ROOT", "mysql", "a.b", "a'b", "a@b", strings.Repeat("u", 33)} {
+		if ValidUser(bad) == nil {
+			t.Errorf("ValidUser(%q) accepted", bad)
+		}
+	}
+	for _, ok := range []string{"Abcdef123456", "p@ss.W0rd!x/y"} {
+		if err := ValidPassword(ok); err != nil {
+			t.Errorf("ValidPassword(%q): %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"short1A", "aaaaaaaaaaaaaa", "has space 123A", "quote'123456A", `back\slash123A`, "back`tick123A", `dq"uote123456A`, strings.Repeat("a1", 40)} {
+		if ValidPassword(bad) == nil {
+			t.Errorf("ValidPassword(%q) accepted", bad)
+		}
+	}
+}
+
+func TestSQLBuilders(t *testing.T) {
+	sql := sqlCreate("shop", "shop_app", "Abcdef123456", true)
+	for _, want := range []string{
+		"CREATE DATABASE `shop` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
+		"CREATE USER 'shop_app'@'localhost' IDENTIFIED BY 'Abcdef123456';",
+		"CREATE USER 'shop_app'@'127.0.0.1' IDENTIFIED BY 'Abcdef123456';",
+		"GRANT ALL PRIVILEGES ON `shop`.* TO 'shop_app'@'localhost';",
+		"GRANT ALL PRIVILEGES ON `shop`.* TO 'shop_app'@'127.0.0.1';",
+	} {
+		if !strings.Contains(sql, want) {
+			t.Errorf("create is missing %q:\n%s", want, sql)
+		}
+	}
+	if strings.Contains(sqlCreate("shop", "shop_app", "Abcdef123456", false), "CREATE USER") {
+		t.Error("an existing user was re-created")
+	}
+	if strings.Contains(sqlCreate("shop", "", "", false), "USER") {
+		t.Error("a user was made although none was asked for")
+	}
+	if s := sqlDrop("shop", []string{"shop_app"}); !strings.Contains(s, "DROP USER IF EXISTS 'shop_app'@'127.0.0.1';") || !strings.Contains(s, "DROP DATABASE IF EXISTS `shop`;") {
+		t.Errorf("drop:\n%s", s)
+	}
+	if s := sqlPassword("u", "Abcdef123456"); strings.Count(s, "ALTER USER IF EXISTS") != 2 {
+		t.Errorf("password:\n%s", s)
+	}
+	h := sqlHarden("vps-1")
+	for _, want := range []string{"DROP USER IF EXISTS ''@'localhost';", "DROP USER IF EXISTS 'root'@'%';", "DROP DATABASE IF EXISTS test;", "DROP USER IF EXISTS ''@'vps-1';"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("harden is missing %q", want)
+		}
+	}
+	if strings.Contains(sqlHarden("x'; DROP DATABASE mysql; --"), "DROP DATABASE mysql") {
+		t.Error("hostname injected into SQL")
+	}
+	// Unchecked values must never be turned into SQL.
+	for name, f := range map[string]func(){
+		"db":       func() { sqlCreate("a`b", "", "", false) },
+		"user":     func() { sqlPassword("a'b", "Abcdef123456") },
+		"password": func() { sqlPassword("u", "x' OR '1") },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("unchecked %s reached SQL", name)
+				}
+			}()
+			f()
+		}()
+	}
+}
+
+func TestRenderConfig(t *testing.T) {
+	plan := tuner.Compute(tuner.Hardware{Cores: 4, MemTotalMB: 7941, DiskTotalGB: 58, DiskFreeGB: 50}, tuner.ProfileBalanced)
+	c := RenderConfig(plan.MariaDB)
+	for _, want := range []string{
+		"bind-address = 127.0.0.1", "skip-name-resolve", "local-infile = 0", "secure-file-priv = /var/lib/mysql-files",
+		"character-set-server = utf8mb4", "innodb_buffer_pool_size = ", "max_connections = ", "performance_schema = ",
+	} {
+		if !strings.Contains(c, want) {
+			t.Errorf("config is missing %q", want)
+		}
+	}
+	// Variables removed or deprecated in MariaDB 12 must not appear.
+	for _, gone := range []string{"innodb_buffer_pool_instances", "innodb_flush_method", "query_cache"} {
+		if strings.Contains(c, gone) {
+			t.Errorf("config sets %s", gone)
+		}
+	}
+}
+
+func TestStatusParsingHelpers(t *testing.T) {
+	r := rows("shop\t1024\t3\nblog\t0\t0\n")
+	if len(r) != 2 || r[0][1] != "1024" || r[1][0] != "blog" {
+		t.Fatalf("rows: %v", r)
+	}
+	if unescapeGrantDB(`my\_app`) != "my_app" {
+		t.Error("grant pattern")
+	}
+	for _, ok := range []string{"shop_20261207-030000.sql.gz", "shop_20261207-030000_auto.sql.gz"} {
+		if !ValidBackupID(ok) {
+			t.Errorf("backup id %q rejected", ok)
+		}
+	}
+	for _, bad := range []string{"", "../x.sql.gz", "shop.sql", "a/b_20261207-030000.sql.gz", "shop_2026-12-07.sql.gz"} {
+		if ValidBackupID(bad) {
+			t.Errorf("backup id %q accepted", bad)
+		}
+	}
+}

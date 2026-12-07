@@ -548,3 +548,218 @@ type TrashIDReq struct {
 type FileEntryResp struct {
 	Entry FileEntry `json:"entry"`
 }
+
+// ---- services (MariaDB, Redis) ----
+
+// Installing a service or backing up a database takes minutes, longer than
+// an HTTP request may stay open, so such work runs as a background job and
+// the page follows its log.
+const (
+	MServicesList   = "Services.List"    // GET  /api/services
+	MServiceInstall = "Services.Install" // POST /api/services/{name}/install
+	MServiceAction  = "Services.Action"  // POST /api/services/{name}/action
+	MJobGet         = "Jobs.Get"         // GET  /api/jobs/{id}?after=
+
+	MMariaDB         = "MariaDB.Status"         // GET  /api/mariadb
+	MMariaDBCreate   = "MariaDB.Create"         // POST /api/mariadb/databases
+	MMariaDBDrop     = "MariaDB.Drop"           // POST /api/mariadb/databases/delete
+	MMariaDBPassword = "MariaDB.Password"       // POST /api/mariadb/users/password
+	MMariaDBBackup   = "MariaDB.Backup"         // POST /api/mariadb/backups
+	MMariaDBBackups  = "MariaDB.Backups"        // GET  /api/mariadb/backups
+	MMariaDBBDelete  = "MariaDB.BackupDelete"   // POST /api/mariadb/backups/delete
+	MMariaDBRestore  = "MariaDB.Restore"        // POST /api/mariadb/backups/restore
+	MMariaDBImport   = "MariaDB.Import"         // PUT  /api/mariadb/import?database=  (raw .sql or .sql.gz body)
+	MMariaDBDownload = "MariaDB.BackupDownload" // GET  /api/mariadb/backups/download?id=
+	MMariaDBTune     = "MariaDB.Tune"           // POST /api/mariadb/tune
+
+	MRedis         = "Redis.Status"   // GET  /api/redis
+	MRedisSettings = "Redis.Settings" // POST /api/redis/settings
+)
+
+// Job is a background task. State is running, done or failed.
+type Job struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`  // install, backup, restore, import
+	Title    string `json:"title"` // Vietnamese, for display
+	State    string `json:"state"`
+	Started  int64  `json:"started"`
+	Finished int64  `json:"finished"`
+	Error    string `json:"error"`
+}
+
+// JobReq asks for a job's log lines from index After on.
+type JobReq struct {
+	ID    string `json:"id"`
+	After int    `json:"after"`
+}
+
+// JobResp carries new log lines; Next is the After to ask for next time.
+type JobResp struct {
+	Job   Job      `json:"job"`
+	Lines []string `json:"lines"`
+	Next  int      `json:"next"`
+}
+
+// Service describes MariaDB or Redis on this server. State is active,
+// inactive, failed or absent (not installed). Job is the running (or last)
+// install job, if any.
+type Service struct {
+	Name      string `json:"name"` // mariadb, redis
+	Title     string `json:"title"`
+	Installed bool   `json:"installed"`
+	Version   string `json:"version"`
+	State     string `json:"state"`
+	Listen    string `json:"listen"`
+	MemoryMB  int    `json:"memory_mb"`
+	Job       *Job   `json:"job,omitempty"`
+}
+
+type ServicesResp struct {
+	Services []Service `json:"services"`
+}
+
+type ServiceReq struct {
+	Name string `json:"name"`
+}
+
+func (r *ServiceReq) SetName(n string) { r.Name = n }
+
+// ServiceActionReq.Action is start, stop or restart.
+type ServiceActionReq struct {
+	Name   string `json:"name"`
+	Action string `json:"action"`
+}
+
+func (r *ServiceActionReq) SetName(n string) { r.Name = n }
+
+type JobStartResp struct {
+	Job Job `json:"job"`
+}
+
+// ---- MariaDB ----
+
+// MariaDBDatabase is one application database. Users are the accounts
+// granted access to it.
+type MariaDBDatabase struct {
+	Name   string   `json:"name"`
+	Bytes  int64    `json:"bytes"`
+	Tables int      `json:"tables"`
+	Users  []string `json:"users"`
+}
+
+// MariaDBUser is an account (always @localhost: the server only listens on
+// 127.0.0.1 and the unix socket).
+type MariaDBUser struct {
+	Name      string   `json:"name"`
+	Databases []string `json:"databases"`
+}
+
+// MariaDBTuning shows the main settings the panel derived for this VPS.
+type MariaDBTuning struct {
+	BufferPoolMB   int `json:"buffer_pool_mb"`
+	LogFileMB      int `json:"log_file_mb"`
+	MaxConnections int `json:"max_connections"`
+	TmpTableMB     int `json:"tmp_table_mb"`
+}
+
+type MariaDBStatus struct {
+	Installed bool              `json:"installed"`
+	Running   bool              `json:"running"`
+	Version   string            `json:"version"`
+	Socket    string            `json:"socket"`
+	Port      int               `json:"port"`
+	Tuning    MariaDBTuning     `json:"tuning"`
+	Databases []MariaDBDatabase `json:"databases"`
+	Users     []MariaDBUser     `json:"users"`
+}
+
+// MariaDBCreateReq creates a database and, unless User is empty, an account
+// with full rights on it only. An empty Password means "generate one".
+// Names: letters, digits and _ (database up to 64, user up to 32).
+type MariaDBCreateReq struct {
+	Database string `json:"database"`
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+// MariaDBCreateResp returns the password once; it is not stored anywhere.
+type MariaDBCreateResp struct {
+	Database string `json:"database"`
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+// MariaDBDropReq deletes a database; with DropUsers, the accounts that only
+// had access to it are deleted too.
+type MariaDBDropReq struct {
+	Database  string `json:"database"`
+	DropUsers bool   `json:"drop_users"`
+}
+
+// MariaDBPasswordReq sets a new password (empty = generate one).
+type MariaDBPasswordReq struct {
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+type MariaDBPasswordResp struct {
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+type MariaDBDatabaseReq struct {
+	Database string `json:"database"`
+}
+
+// MariaDBBackup is one compressed dump. ID is the file name.
+type MariaDBBackup struct {
+	ID       string `json:"id"`
+	Database string `json:"database"`
+	Bytes    int64  `json:"bytes"`
+	Time     int64  `json:"time"`
+	Auto     bool   `json:"auto"`
+}
+
+// MariaDBBackupsResp lists backups, newest first. Automatic backups of
+// every database run daily at about 03:00 and the last KeepDays are kept.
+type MariaDBBackupsResp struct {
+	Backups  []MariaDBBackup `json:"backups"`
+	KeepDays int             `json:"keep_days"`
+}
+
+type MariaDBBackupIDReq struct {
+	ID string `json:"id"`
+}
+
+// MariaDBRestoreReq loads a backup into Database (which must exist).
+type MariaDBRestoreReq struct {
+	ID       string `json:"id"`
+	Database string `json:"database"`
+}
+
+// ---- Redis ----
+
+// RedisStatus. Password is shown so it can be copied into an app's config;
+// with PasswordEnabled false Redis accepts any local client.
+type RedisStatus struct {
+	Installed       bool    `json:"installed"`
+	Running         bool    `json:"running"`
+	Version         string  `json:"version"`
+	Flavor          string  `json:"flavor"` // redis or valkey
+	Listen          string  `json:"listen"`
+	PasswordEnabled bool    `json:"password_enabled"`
+	Password        string  `json:"password"`
+	MaxMemoryMB     int     `json:"maxmemory_mb"`
+	Policy          string  `json:"policy"`
+	UsedMemoryMB    float64 `json:"used_memory_mb"`
+	Keys            int64   `json:"keys"`
+}
+
+// RedisSettingsReq. Policy is one of noeviction, allkeys-lru,
+// volatile-lru, allkeys-lfu, volatile-lfu, volatile-ttl.
+type RedisSettingsReq struct {
+	PasswordEnabled bool   `json:"password_enabled"`
+	NewPassword     bool   `json:"new_password"`
+	MaxMemoryMB     int    `json:"maxmemory_mb"`
+	Policy          string `json:"policy"`
+}

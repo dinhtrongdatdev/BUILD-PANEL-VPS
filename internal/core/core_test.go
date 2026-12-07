@@ -936,3 +936,48 @@ func TestProjectsLifecycle(t *testing.T) {
 		}
 	}
 }
+
+func TestDatabaseServicesAreGuarded(t *testing.T) {
+	h := newHarness(t)
+	m, _, _ := h.signIn()
+	// Nothing without a session.
+	_, err := call[rpc.Empty, rpc.ServicesResp](h, rpc.MServicesList, rpc.Meta{ClientIP: adminIP}, &rpc.Empty{})
+	wantCode(t, err, 401, "unauthorized")
+	// Installing, deleting and loading need the 2FA re-check.
+	_, err = call[rpc.ServiceReq, rpc.JobStartResp](h, rpc.MServiceInstall, m, &rpc.ServiceReq{Name: "mariadb"})
+	wantCode(t, err, 403, "elevation_required")
+	_, err = call[rpc.MariaDBDropReq, rpc.Empty](h, rpc.MMariaDBDrop, m, &rpc.MariaDBDropReq{Database: "shop"})
+	wantCode(t, err, 403, "elevation_required")
+	_, err = call[rpc.RedisSettingsReq, rpc.RedisStatus](h, rpc.MRedisSettings, m, &rpc.RedisSettingsReq{})
+	wantCode(t, err, 403, "elevation_required")
+
+	// Nothing is installed on a development machine.
+	sv, err := call[rpc.Empty, rpc.ServicesResp](h, rpc.MServicesList, m, &rpc.Empty{})
+	if err != nil || len(sv.Services) != 2 || sv.Services[0].Installed || sv.Services[1].State != "absent" {
+		t.Fatalf("services: %+v %v", sv, err)
+	}
+	st, err := call[rpc.Empty, rpc.MariaDBStatus](h, rpc.MMariaDB, m, &rpc.Empty{})
+	if err != nil || st.Installed || st.Tuning.BufferPoolMB == 0 {
+		t.Fatalf("mariadb status: %+v %v", st, err)
+	}
+	_, err = call[rpc.MariaDBCreateReq, rpc.MariaDBCreateResp](h, rpc.MMariaDBCreate, m, &rpc.MariaDBCreateReq{Database: "shop", User: "shop"})
+	if err == nil {
+		t.Fatal("create succeeded without MariaDB")
+	}
+	// Bad input is refused before anything else.
+	_, err = call[rpc.MariaDBCreateReq, rpc.MariaDBCreateResp](h, rpc.MMariaDBCreate, m, &rpc.MariaDBCreateReq{Database: "x`; DROP DATABASE mysql; --"})
+	wantCode(t, err, 400, "invalid")
+	_, err = call[rpc.MariaDBCreateReq, rpc.MariaDBCreateResp](h, rpc.MMariaDBCreate, m, &rpc.MariaDBCreateReq{Database: "shop", User: "root"})
+	wantCode(t, err, 400, "invalid")
+	rd, err := call[rpc.Empty, rpc.RedisStatus](h, rpc.MRedis, m, &rpc.Empty{})
+	if err != nil || rd.Installed || rd.MaxMemoryMB < 64 {
+		t.Fatalf("redis status: %+v %v", rd, err)
+	}
+	if bk, err := call[rpc.Empty, rpc.MariaDBBackupsResp](h, rpc.MMariaDBBackups, m, &rpc.Empty{}); err != nil || len(bk.Backups) != 0 || bk.KeepDays != 7 {
+		t.Fatalf("backups: %+v %v", bk, err)
+	}
+	_, err = call[rpc.MariaDBBackupIDReq, rpc.Empty](h, rpc.MMariaDBBDelete, m, &rpc.MariaDBBackupIDReq{ID: "../../etc/passwd"})
+	wantCode(t, err, 400, "invalid")
+	_, err = call[rpc.JobReq, rpc.JobResp](h, rpc.MJobGet, m, &rpc.JobReq{ID: "nope"})
+	wantCode(t, err, 404, "not_found")
+}

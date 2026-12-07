@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"os/user"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"sync"
@@ -25,6 +26,9 @@ import (
 	"vpanel/internal/files"
 	"vpanel/internal/firewall"
 	"vpanel/internal/goapp"
+	"vpanel/internal/jobs"
+	"vpanel/internal/mariadb"
+	"vpanel/internal/redisd"
 	"vpanel/internal/rpc"
 	"vpanel/internal/store"
 	"vpanel/internal/sysinfo"
@@ -63,6 +67,9 @@ type Core struct {
 	stmtSession *sql.Stmt
 	banCap      *rateCap
 	apps        *goapp.Manager
+	jobs        *jobs.Manager
+	maria       *mariadb.Manager
+	redis       *redisd.Manager
 	fs          *files.Manager
 	projMu      sync.Mutex // serialises changes to projects
 	// decoy holds the cost parameters of the stored password hash; the
@@ -76,7 +83,8 @@ type Core struct {
 // NewRunner returns the command runner with every program the core may start.
 func NewRunner() *execx.Runner {
 	return execx.New("nft", "systemctl", "systemd-run", "sshd", "ss", "sysctl",
-		"useradd", "userdel", "usermod", "ufw", "swapon", "mkswap", "fallocate", "journalctl")
+		"useradd", "userdel", "usermod", "ufw", "swapon", "mkswap", "fallocate", "journalctl",
+		"apt-get", "apt-cache", "dpkg-query", "gpg", "chown", "mariadb", "mariadb-dump")
 }
 
 // New builds a Core on an open database.
@@ -110,6 +118,9 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 	// In development nothing is created in the system: no accounts, no
 	// units; only files under the development directory.
 	c.apps = goapp.NewManager(run, fsm, paths.AppEnvDir(), runtime.GOARCH, dev)
+	c.jobs = jobs.New(ctx, log)
+	c.maria = mariadb.NewManager(run, filepath.Join(paths.DataDir, "backups", "mariadb"))
+	c.redis = redisd.NewManager(run)
 	if err := c.reload(ctx); err != nil {
 		return nil, err
 	}
@@ -252,6 +263,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 
 	go c.sampler.Run(ctx)
 	go c.janitor(ctx)
+	go c.autoBackups(ctx)
 	// Projects from 0.2 move to the aaPanel-style layout.
 	c.migrateProjects(ctx)
 	// A firewall change that was never confirmed must not outlive its timer
@@ -317,6 +329,26 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MProjectsUpdate, rpc.LevelElevated, c.projectsUpdate)
 	rpc.Register(s, rpc.MProjectsDelete, rpc.LevelElevated, c.projectsDelete)
 	rpc.Register(s, rpc.MProjectsFixPerms, rpc.LevelElevated, c.projectsFixPerms)
+
+	// MariaDB and Redis. Installing, deleting, changing passwords and
+	// loading data need the 2FA re-check.
+	rpc.Register(s, rpc.MServicesList, rpc.LevelSession, c.servicesList)
+	rpc.Register(s, rpc.MServiceInstall, rpc.LevelElevated, c.serviceInstall)
+	rpc.Register(s, rpc.MServiceAction, rpc.LevelSession, c.serviceAction)
+	rpc.Register(s, rpc.MJobGet, rpc.LevelSession, c.jobGet)
+	rpc.Register(s, rpc.MMariaDB, rpc.LevelSession, c.mariaStatus)
+	rpc.Register(s, rpc.MMariaDBCreate, rpc.LevelSession, c.mariaCreate)
+	rpc.Register(s, rpc.MMariaDBDrop, rpc.LevelElevated, c.mariaDrop)
+	rpc.Register(s, rpc.MMariaDBPassword, rpc.LevelElevated, c.mariaPassword)
+	rpc.Register(s, rpc.MMariaDBTune, rpc.LevelElevated, c.mariaTune)
+	rpc.Register(s, rpc.MMariaDBBackup, rpc.LevelSession, c.mariaBackup)
+	rpc.Register(s, rpc.MMariaDBBackups, rpc.LevelSession, c.mariaBackups)
+	rpc.Register(s, rpc.MMariaDBBDelete, rpc.LevelSession, c.mariaBackupDelete)
+	rpc.Register(s, rpc.MMariaDBRestore, rpc.LevelElevated, c.mariaRestore)
+	rpc.RegisterStream(s, rpc.MMariaDBImport, rpc.LevelElevated, maxImport+1, c.mariaImport)
+	rpc.RegisterDownload(s, rpc.MMariaDBDownload, rpc.LevelSession, c.mariaDownload)
+	rpc.Register(s, rpc.MRedis, rpc.LevelSession, c.redisStatus)
+	rpc.Register(s, rpc.MRedisSettings, rpc.LevelElevated, c.redisSettingsSet)
 
 	// File manager: inside /www/wwwroot only. A signed-in session is enough;
 	// what runs as which user is decided by projects, which need 2FA again.

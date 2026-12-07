@@ -309,6 +309,96 @@ expect "project actions are in the audit log"      'project.create' "$audit"
 expect "file actions are in the audit log"         'file.upload' "$audit"
 
 # ---------------------------------------------------------------------------
+step "MariaDB and Redis"
+papi() { vps bash /root/vpanel/papi.sh "$PORT" "$@"; }
+# job_wait <id>: wait for a background job; echo its final state.
+job_wait() {
+  local id="$1" st=""
+  for _ in $(seq 1 450); do
+    st="$(papi GET "/api/jobs/$id" | grep -oE '"state":"[a-z]+"' | head -1 | cut -d'"' -f4)"
+    [[ "$st" != "running" && -n "$st" ]] && break
+    sleep 2
+  done
+  if [[ "$st" != "done" ]]; then
+    printf '%s\n' "$(papi GET "/api/jobs/$id" | tr ',' '\n' | tail -25)" | sed 's/^/   | /' >&2
+  fi
+  echo "$st"
+}
+job_id() { grep -oE '"id":"[0-9a-f]+"' | head -1 | cut -d'"' -f4; }
+# sql <user> <password> <database> <statement>: run as an application user over TCP.
+sql() { vsh "MYSQL_PWD='$2' mariadb -h 127.0.0.1 -u '$1' -N -B $3 -e \"$4\"" 2>&1; }
+
+expect "installing needs 2FA again" 'elevation_required' "$(papi POST /api/services/mariadb/install)"
+papi elevate >/dev/null
+J="$(papi POST /api/services/mariadb/install | job_id)"
+[[ -n "$J" ]] && ok "MariaDB install started" || bad "MariaDB install did not start"
+expect "MariaDB installed by the panel"            "done" "$(job_wait "$J")"
+check  "mariadb.service is running"                vps systemctl is-active --quiet mariadb
+check  "and enabled at boot"                       vps systemctl is-enabled --quiet mariadb
+expect "it is MariaDB 12.3"                        "12.3." "$(vps mariadb --version)"
+expect "the key was checked and bound to the repo" "Signed-By: /etc/apt/keyrings/mariadb.gpg" "$(vps cat /etc/apt/sources.list.d/mariadb.sources)"
+expect "it listens on loopback only"               "127.0.0.1:3306" "$(vsh 'ss -ltnH sport = :3306')"
+absent "not on every address"                      "0.0.0.0:3306" "$(vsh 'ss -ltnH sport = :3306')"
+refute "port 3306 is not reachable from outside"   obs "nc -z -w 3 $IP 3306"
+expect "no anonymous accounts"                     "0" "$(vps mariadb -N -e "SELECT COUNT(*) FROM mysql.user WHERE User=''")"
+expect "no remote root"                            "0" "$(vps mariadb -N -e "SELECT COUNT(*) FROM mysql.user WHERE User='root' AND Host NOT IN ('localhost')")"
+expect "no test database"                          "0" "$(vps mariadb -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='test'")"
+expect "LOAD DATA LOCAL is off"                    "0" "$(vps mariadb -N -e 'SELECT @@local_infile')"
+expect "buffer pool follows the VPS"               "innodb_buffer_pool_size" "$(vps cat /etc/mysql/mariadb.conf.d/99-vpanel.cnf)"
+expect "the panel sees it"                         '"installed":true' "$(papi GET /api/mariadb)"
+
+# A database for an application.
+cr="$(papi POST /api/mariadb/databases '{"database":"shop","user":"shop"}')"
+expect "database and user created"                 '"user":"shop"' "$cr"
+DBPW="$(grep -oE '"password":"[^"]+"' <<<"$cr" | cut -d'"' -f4)"
+[[ ${#DBPW} -ge 20 ]] && ok "a strong password was generated" || bad "no generated password ($cr)"
+expect "the app user can work in its database over TCP" "42" \
+  "$(sql shop "$DBPW" shop 'CREATE TABLE t (id INT); INSERT INTO t VALUES (42); SELECT id FROM t')"
+expect "but cannot read other databases"           "denied" "$(sql shop "$DBPW" mysql 'SELECT User FROM user')"
+expect "a wrong password is refused"               "denied" "$(sql shop wrongpassword123 shop 'SELECT 1')"
+expect "the database is listed with its user"      '"users":["shop"]' "$(papi GET /api/mariadb)"
+
+# Backup, restore, import.
+J="$(papi POST /api/mariadb/backups '{"database":"shop"}' | job_id)"
+expect "backup finished"                           "done" "$(job_wait "$J")"
+BK="$(papi GET /api/mariadb/backups | grep -oE '"id":"shop_[0-9-]+\.sql\.gz"' | head -1 | cut -d'"' -f4)"
+[[ -n "$BK" ]] && ok "backup listed: $BK" || bad "backup not listed"
+expect "backups are root-only"                     "root 700" "$(vps stat -c '%U %a' /var/lib/vpanel/backups/mariadb)"
+sql shop "$DBPW" shop 'DROP TABLE t' >/dev/null
+papi elevate >/dev/null
+J="$(papi POST /api/mariadb/backups/restore "{\"id\":\"$BK\",\"database\":\"shop\"}" | job_id)"
+expect "restore finished"                          "done" "$(job_wait "$J")"
+expect "the dropped table is back"                 "42" "$(sql shop "$DBPW" shop 'SELECT id FROM t')"
+vsh "printf 'CREATE TABLE seeded (x INT);\nINSERT INTO seeded VALUES (7);\n' | gzip > /root/vpanel/seed.sql.gz"
+J="$(papi PUT '/api/mariadb/import?database=shop' @/root/vpanel/seed.sql.gz | job_id)"
+expect "import of a .sql.gz finished"              "done" "$(job_wait "$J")"
+expect "the imported data is there"                "7" "$(sql shop "$DBPW" shop 'SELECT x FROM seeded')"
+NEWPW="$(papi POST /api/mariadb/users/password '{"user":"shop"}' | grep -oE '"password":"[^"]+"' | cut -d'"' -f4)"
+expect "the old password stops working"            "denied" "$(sql shop "$DBPW" shop 'SELECT 1')"
+expect "the new one works"                         "1" "$(sql shop "$NEWPW" shop 'SELECT 1')"
+expect "SQL in a name is refused"                  '"code":"invalid"' "$(papi POST /api/mariadb/databases '{"database":"x`; DROP DATABASE mysql; --"}')"
+
+# Redis.
+J="$(papi POST /api/services/redis/install | job_id)"
+expect "Redis installed by the panel"              "done" "$(job_wait "$J")"
+RS="$(papi GET /api/redis)"
+expect "Redis is running"                          '"running":true' "$RS"
+RPW="$(grep -oE '"password":"[^"]+"' <<<"$RS" | cut -d'"' -f4)"
+CLI="$(vsh 'command -v redis-cli || command -v valkey-cli')"
+expect "it listens on loopback only"               "127.0.0.1:6379" "$(vsh 'ss -ltnH sport = :6379')"
+refute "port 6379 is not reachable from outside"   obs "nc -z -w 3 $IP 6379"
+expect "a client without the password is refused"  "NOAUTH" "$(vsh "$CLI -h 127.0.0.1 PING 2>&1")"
+expect "with the password it answers"              "PONG" "$(vsh "REDISCLI_AUTH='$RPW' $CLI -h 127.0.0.1 PING 2>&1")"
+papi elevate >/dev/null
+expect "memory limit changed from the panel"       '"maxmemory_mb":128' \
+  "$(papi POST /api/redis/settings '{"password_enabled":true,"maxmemory_mb":128,"policy":"allkeys-lru"}')"
+expect "and applied"                               "134217728" "$(vsh "REDISCLI_AUTH='$RPW' $CLI -h 127.0.0.1 CONFIG GET maxmemory 2>&1")"
+expect "the settings file is not world-readable"   "640" "$(vsh 'stat -c %a /etc/redis/vpanel.conf /etc/valkey/vpanel.conf 2>/dev/null | head -1')"
+audit="$(api '/api/audit?q=.&limit=200')"
+expect "database actions are in the audit log"     'mariadb.create' "$audit"
+expect "service installs are in the audit log"     'service.install' "$audit"
+
+# ---------------------------------------------------------------------------
 step "Attack from another machine"
 # 1. Scanning for the panel without knowing the entrance.
 att "for i in \$(seq 1 45); do curl -sk -m 3 -o /dev/null https://$IP:$PORT/admin\$i; done; true"
@@ -391,6 +481,9 @@ check  "everyone else can still connect"  obs "nc -z -w 3 $IP $PORT"
 ov="$(vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$NEWPASS" 2>&1)" && ok "sign-in works after the reboot" || bad "sign-in after reboot failed: $ov"
 expect "audit chain is still intact" '"ok":true' "$(api /api/audit/verify)"
 
+check  "MariaDB is running again after the reboot"   vps systemctl is-active --quiet mariadb
+expect "with the data"                              "42" "$(vsh "MYSQL_PWD='$NEWPW' mariadb -h 127.0.0.1 -u shop -N -B shop -e 'SELECT id FROM t'")"
+check  "Redis is running again after the reboot"    vsh 'systemctl is-active --quiet redis-server || systemctl is-active --quiet valkey-server'
 check  "the Go project is running again after the reboot" vps systemctl is-active --quiet vpanel-app-demo.service
 expect "and answers"                                "testapp v2" "$(vsh "curl -s -m 5 http://127.0.0.1:8090/")"
 papi() { vps bash /root/vpanel/papi.sh "$PORT" "$@"; }

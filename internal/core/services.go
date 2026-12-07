@@ -63,6 +63,7 @@ func (c *Core) webConfig(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.W
 var watched = []struct{ name, unit, alt string }{
 	{"Nginx", "nginx.service", ""},
 	{"MariaDB", "mariadb.service", ""},
+	{"Redis", "redis-server.service", "valkey-server.service"},
 	{"SSH", "ssh.service", "ssh.socket"},
 	{"Panel (web)", "vpanel-web.service", ""},
 	{"Tường lửa", "vpanel-firewall.service", ""},

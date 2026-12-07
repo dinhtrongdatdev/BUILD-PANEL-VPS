@@ -1,0 +1,560 @@
+package core
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"vpanel/internal/auth"
+	"vpanel/internal/jobs"
+	"vpanel/internal/mariadb"
+	"vpanel/internal/redisd"
+	"vpanel/internal/rpc"
+	"vpanel/internal/tuner"
+)
+
+// MariaDB and Redis: installed on demand from the panel, as background jobs.
+
+const (
+	keyRedis       = "redis.settings"
+	keyLastAutoBak = "mariadb.last_auto_backup"
+	maxImport      = 2 << 30
+)
+
+var (
+	errNotInstalled = rpc.NewError(http.StatusConflict, "not_installed", "Dịch vụ này chưa được cài")
+	errJobBusy      = rpc.NewError(http.StatusConflict, "busy", "Đang có một tác vụ cài đặt chạy, hãy đợi nó xong")
+)
+
+// dbFail maps errors from the database managers to the wire.
+func dbFail(err error) error {
+	var e *rpc.Error
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &e):
+		return e
+	case errors.Is(err, mariadb.ErrNotInstalled):
+		return errNotInstalled
+	case errors.Is(err, jobs.ErrBusy):
+		return errJobBusy
+	}
+	return rpc.NewError(http.StatusBadRequest, "db_error", firstLineOf(err))
+}
+
+func (c *Core) mariaTuning() tuner.MariaDB {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.plan.MariaDB
+}
+
+func (c *Core) memMB() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.hw.MemTotalMB
+}
+
+// redisSettings returns the stored settings, or fresh defaults.
+func (c *Core) redisSettings(ctx context.Context) (redisd.Settings, error) {
+	var s redisd.Settings
+	found, err := c.db.SettingJSON(ctx, keyRedis, &s)
+	if err != nil {
+		return s, err
+	}
+	if !found {
+		pw, err := auth.RandomString(32, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+		if err != nil {
+			return s, err
+		}
+		s = redisd.Settings{PasswordEnabled: true, Password: pw, MaxMemoryMB: redisd.DefaultMaxMemory(c.memMB()), Policy: "allkeys-lru"}
+	}
+	return s, nil
+}
+
+// ---- services ----
+
+func (c *Core) unitInfo(ctx context.Context, unit string) (state string, memMB int) {
+	res, err := c.run.Run(ctx, "systemctl", "show", unit, "-p", "LoadState,ActiveState,MemoryCurrent")
+	if err != nil {
+		return "absent", 0
+	}
+	m := map[string]string{}
+	for _, l := range strings.Split(res.Stdout, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok {
+			m[k] = v
+		}
+	}
+	switch {
+	case m["LoadState"] == "not-found":
+		state = "absent"
+	case m["ActiveState"] == "active" || m["ActiveState"] == "activating":
+		state = "active"
+	case m["ActiveState"] == "failed":
+		state = "failed"
+	default:
+		state = "inactive"
+	}
+	if n, err := strconv.ParseUint(m["MemoryCurrent"], 10, 64); err == nil && n < 1<<50 {
+		memMB = int(n >> 20)
+	}
+	return state, memMB
+}
+
+func (c *Core) servicesList(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.ServicesResp, error) {
+	out := &rpc.ServicesResp{}
+	md := rpc.Service{Name: "mariadb", Title: "MariaDB", Listen: "127.0.0.1:3306", State: "absent"}
+	if v, ok := c.maria.Installed(ctx); ok {
+		md.Installed, md.Version = true, v
+		md.State, md.MemoryMB = c.unitInfo(ctx, mariadb.Unit)
+	}
+	md.Job = c.jobs.Latest("install:mariadb")
+	rd := rpc.Service{Name: "redis", Title: "Redis", Listen: redisd.Addr, State: "absent"}
+	if v, ok := c.redis.Installed(ctx); ok {
+		rd.Installed, rd.Version = true, v
+		rd.State, rd.MemoryMB = c.unitInfo(ctx, c.redis.Unit(ctx))
+	}
+	rd.Job = c.jobs.Latest("install:redis")
+	out.Services = []rpc.Service{md, rd}
+	return out, nil
+}
+
+func (c *Core) installRunning() bool {
+	for _, k := range []string{"install:mariadb", "install:redis"} {
+		if j := c.jobs.Latest(k); j != nil && j.State == "running" {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Core) serviceInstall(ctx context.Context, call *rpc.Call, req *rpc.ServiceReq) (*rpc.JobStartResp, error) {
+	if c.installRunning() {
+		return nil, errJobBusy
+	}
+	actor := ""
+	if call.Session != nil {
+		actor = call.Session.Username
+	}
+	var fn func(context.Context, jobs.Log) error
+	var title string
+	switch req.Name {
+	case "mariadb":
+		if _, ok := c.maria.Installed(ctx); ok {
+			return nil, rpc.Invalid("MariaDB đã được cài")
+		}
+		title = "Cài MariaDB " + mariadb.Version
+		t := c.mariaTuning()
+		fn = func(ctx context.Context, log jobs.Log) error { return c.maria.Install(ctx, log, t, c.hostname) }
+	case "redis":
+		if _, ok := c.redis.Installed(ctx); ok {
+			return nil, rpc.Invalid("Redis đã được cài")
+		}
+		s, err := c.redisSettings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		title = "Cài Redis"
+		fn = func(ctx context.Context, log jobs.Log) error {
+			if err := c.redis.Install(ctx, log, s); err != nil {
+				return err
+			}
+			return c.db.SetSettingJSON(ctx, keyRedis, s)
+		}
+	default:
+		return nil, rpc.ErrNotFound
+	}
+	ip := call.ClientIP
+	j, err := c.jobs.Start("install", "install:"+req.Name, title, fn, func(err error) {
+		ok := err == nil
+		detail := ""
+		if err != nil {
+			detail = firstLineOf(err)
+		}
+		c.record(context.Background(), &rpc.Call{Meta: rpc.Meta{ClientIP: ip}, Session: &rpc.Session{Username: actor}}, "service.install", req.Name, detail, ok)
+	})
+	if err != nil {
+		return nil, dbFail(err)
+	}
+	return &rpc.JobStartResp{Job: j}, nil
+}
+
+func (c *Core) serviceAction(ctx context.Context, call *rpc.Call, req *rpc.ServiceActionReq) (*rpc.Empty, error) {
+	var unit string
+	switch req.Name {
+	case "mariadb":
+		if _, ok := c.maria.Installed(ctx); ok {
+			unit = mariadb.Unit
+		}
+	case "redis":
+		unit = c.redis.Unit(ctx)
+	default:
+		return nil, rpc.ErrNotFound
+	}
+	if unit == "" {
+		return nil, errNotInstalled
+	}
+	switch req.Action {
+	case "start", "stop", "restart":
+	default:
+		return nil, rpc.Invalid("Hành động phải là start, stop hoặc restart")
+	}
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	_, err := c.run.Run(cctx, "systemctl", req.Action, unit)
+	c.record(ctx, call, "service."+req.Action, req.Name, "", err == nil)
+	if err != nil {
+		return nil, dbFail(err)
+	}
+	return &rpc.Empty{}, nil
+}
+
+func (c *Core) jobGet(_ context.Context, _ *rpc.Call, req *rpc.JobReq) (*rpc.JobResp, error) {
+	r, ok := c.jobs.Get(req.ID, req.After)
+	if !ok {
+		return nil, rpc.NewError(http.StatusNotFound, "not_found", "Không tìm thấy tác vụ (có thể panel vừa khởi động lại)")
+	}
+	if r.Lines == nil {
+		r.Lines = []string{}
+	}
+	return &r, nil
+}
+
+// ---- MariaDB ----
+
+func (c *Core) mariaStatus(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.MariaDBStatus, error) {
+	st, err := c.maria.Status(ctx, c.mariaTuning())
+	return st, dbFail(err)
+}
+
+func (c *Core) mariaCreate(ctx context.Context, call *rpc.Call, req *rpc.MariaDBCreateReq) (*rpc.MariaDBCreateResp, error) {
+	if err := mariadb.ValidDB(req.Database); err != nil {
+		return nil, rpc.Invalid(err.Error())
+	}
+	pw := req.Password
+	if req.User != "" {
+		if err := mariadb.ValidUser(req.User); err != nil {
+			return nil, rpc.Invalid(err.Error())
+		}
+		if pw == "" {
+			var err error
+			if pw, err = auth.RandomString(24, "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"); err != nil {
+				return nil, err
+			}
+		} else if err := mariadb.ValidPassword(pw); err != nil {
+			return nil, rpc.Invalid(err.Error())
+		}
+	}
+	if exists, err := c.maria.Exists(ctx, req.Database); err == nil && exists {
+		return nil, rpc.NewError(http.StatusConflict, "exists", "Đã có database "+req.Database)
+	}
+	newUser, err := c.maria.Create(ctx, req.Database, req.User, pw)
+	detail := "user " + req.User
+	if req.User == "" {
+		detail = "không tạo user"
+	}
+	c.record(ctx, call, "mariadb.create", req.Database, detail, err == nil)
+	if err != nil {
+		return nil, dbFail(err)
+	}
+	out := &rpc.MariaDBCreateResp{Database: req.Database, User: req.User}
+	if newUser {
+		out.Password = pw
+	}
+	return out, nil
+}
+
+func (c *Core) mariaDrop(ctx context.Context, call *rpc.Call, req *rpc.MariaDBDropReq) (*rpc.Empty, error) {
+	if err := mariadb.ValidDB(req.Database); err != nil {
+		return nil, rpc.Invalid(err.Error())
+	}
+	gone, err := c.maria.Drop(ctx, req.Database, req.DropUsers)
+	c.record(ctx, call, "mariadb.drop", req.Database, "xóa user: "+strings.Join(gone, ", "), err == nil)
+	if err != nil {
+		return nil, dbFail(err)
+	}
+	return &rpc.Empty{}, nil
+}
+
+func (c *Core) mariaPassword(ctx context.Context, call *rpc.Call, req *rpc.MariaDBPasswordReq) (*rpc.MariaDBPasswordResp, error) {
+	if err := mariadb.ValidUser(req.User); err != nil {
+		return nil, rpc.Invalid(err.Error())
+	}
+	pw := req.Password
+	if pw == "" {
+		var err error
+		if pw, err = auth.RandomString(24, "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"); err != nil {
+			return nil, err
+		}
+	} else if err := mariadb.ValidPassword(pw); err != nil {
+		return nil, rpc.Invalid(err.Error())
+	}
+	err := c.maria.SetPassword(ctx, req.User, pw)
+	c.record(ctx, call, "mariadb.password", req.User, "", err == nil)
+	if err != nil {
+		return nil, dbFail(err)
+	}
+	return &rpc.MariaDBPasswordResp{User: req.User, Password: pw}, nil
+}
+
+func (c *Core) mariaTune(ctx context.Context, call *rpc.Call, _ *rpc.Empty) (*rpc.Empty, error) {
+	if _, ok := c.maria.Installed(ctx); !ok {
+		return nil, errNotInstalled
+	}
+	t := c.mariaTuning()
+	err := c.maria.ApplyConfig(ctx, t)
+	c.record(ctx, call, "mariadb.tune", "", "buffer pool "+strconv.Itoa(t.BufferPoolMB)+" MB", err == nil)
+	if err != nil {
+		return nil, dbFail(err)
+	}
+	return &rpc.Empty{}, nil
+}
+
+// backupJob dumps the given databases (all application databases when
+// none is named).
+func (c *Core) backupJob(dbs []string, auto bool, actorCall *rpc.Call) (rpc.Job, error) {
+	title := "Sao lưu tất cả database"
+	if len(dbs) == 1 {
+		title = "Sao lưu database " + dbs[0]
+	}
+	key := "backup"
+	return c.jobs.Start("backup", key, title, func(ctx context.Context, log jobs.Log) error {
+		list := dbs
+		if len(list) == 0 {
+			var err error
+			if list, err = c.maria.AppDatabases(ctx); err != nil {
+				return err
+			}
+			if len(list) == 0 {
+				log.Printf("Chưa có database nào để sao lưu")
+				return nil
+			}
+		}
+		for _, db := range list {
+			if _, err := c.maria.Backup(ctx, log, db, auto); err != nil {
+				return err
+			}
+		}
+		if n := c.maria.PruneAuto(); n > 0 {
+			log.Printf("Đã xóa %d bản sao lưu tự động cũ hơn %d ngày", n, mariadb.KeepDays)
+		}
+		return nil
+	}, func(err error) {
+		action := "mariadb.backup"
+		if auto {
+			action = "mariadb.auto_backup"
+		}
+		detail := ""
+		if err != nil {
+			detail = firstLineOf(err)
+		}
+		c.record(context.Background(), actorCall, action, strings.Join(dbs, ", "), detail, err == nil)
+	})
+}
+
+func (c *Core) mariaBackup(ctx context.Context, call *rpc.Call, req *rpc.MariaDBDatabaseReq) (*rpc.JobStartResp, error) {
+	var dbs []string
+	if req.Database != "" {
+		if err := mariadb.ValidDB(req.Database); err != nil {
+			return nil, rpc.Invalid(err.Error())
+		}
+		dbs = []string{req.Database}
+	}
+	if _, ok := c.maria.Installed(ctx); !ok {
+		return nil, errNotInstalled
+	}
+	j, err := c.backupJob(dbs, false, call)
+	if err != nil {
+		return nil, dbFail(err)
+	}
+	return &rpc.JobStartResp{Job: j}, nil
+}
+
+func (c *Core) mariaBackups(_ context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.MariaDBBackupsResp, error) {
+	return &rpc.MariaDBBackupsResp{Backups: c.maria.Backups(), KeepDays: mariadb.KeepDays}, nil
+}
+
+func (c *Core) mariaBackupDelete(ctx context.Context, call *rpc.Call, req *rpc.MariaDBBackupIDReq) (*rpc.Empty, error) {
+	err := c.maria.DeleteBackup(req.ID)
+	c.record(ctx, call, "mariadb.backup_delete", req.ID, "", err == nil)
+	if err != nil {
+		return nil, rpc.Invalid(err.Error())
+	}
+	return &rpc.Empty{}, nil
+}
+
+func (c *Core) loadJob(kind, title, db, file string, cleanup bool, call *rpc.Call, action string) (rpc.Job, error) {
+	return c.jobs.Start(kind, "load:"+db, title, func(ctx context.Context, log jobs.Log) error {
+		if cleanup {
+			defer os.Remove(file)
+		}
+		return c.maria.Load(ctx, log, db, file)
+	}, func(err error) {
+		detail := ""
+		if err != nil {
+			detail = firstLineOf(err)
+		}
+		c.record(context.Background(), call, action, db, detail, err == nil)
+	})
+}
+
+func (c *Core) mariaRestore(ctx context.Context, call *rpc.Call, req *rpc.MariaDBRestoreReq) (*rpc.JobStartResp, error) {
+	path, err := c.maria.BackupPath(req.ID)
+	if err != nil {
+		return nil, rpc.Invalid(err.Error())
+	}
+	if err := mariadb.ValidDB(req.Database); err != nil {
+		return nil, rpc.Invalid(err.Error())
+	}
+	if ok, err := c.maria.Exists(ctx, req.Database); err != nil {
+		return nil, dbFail(err)
+	} else if !ok {
+		return nil, rpc.Invalid("Không có database " + req.Database + ": hãy tạo nó trước")
+	}
+	j, err := c.loadJob("restore", "Khôi phục "+req.ID+" vào "+req.Database, req.Database, path, false, call, "mariadb.restore")
+	if err != nil {
+		return nil, dbFail(err)
+	}
+	return &rpc.JobStartResp{Job: j}, nil
+}
+
+// mariaImport receives a .sql or .sql.gz as the raw body, then loads it.
+func (c *Core) mariaImport(ctx context.Context, call *rpc.Call, params url.Values, body io.Reader) (any, error) {
+	db := params.Get("database")
+	if err := mariadb.ValidDB(db); err != nil {
+		return nil, rpc.Invalid(err.Error())
+	}
+	if ok, err := c.maria.Exists(ctx, db); err != nil {
+		return nil, dbFail(err)
+	} else if !ok {
+		return nil, rpc.Invalid("Không có database " + db)
+	}
+	if err := os.MkdirAll(c.maria.BackupDir, 0o700); err != nil {
+		return nil, err
+	}
+	var rnd [6]byte
+	_, _ = rand.Read(rnd[:])
+	tmp := filepath.Join(c.maria.BackupDir, ".import-"+hex.EncodeToString(rnd[:]))
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	n, err := io.Copy(f, io.LimitReader(body, maxImport+1))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil || n > maxImport || n == 0 {
+		os.Remove(tmp)
+		if n > maxImport {
+			return nil, rpc.NewError(http.StatusRequestEntityTooLarge, "too_large", "File lớn hơn 2 GB")
+		}
+		if n == 0 {
+			return nil, rpc.Invalid("File rỗng")
+		}
+		return nil, err
+	}
+	j, err := c.loadJob("import", "Nhập dữ liệu vào "+db, db, tmp, true, call, "mariadb.import")
+	if err != nil {
+		os.Remove(tmp)
+		return nil, dbFail(err)
+	}
+	return &rpc.JobStartResp{Job: j}, nil
+}
+
+func (c *Core) mariaDownload(_ context.Context, _ *rpc.Call, params url.Values) (*rpc.Download, error) {
+	id := params.Get("id")
+	p, err := c.maria.BackupPath(id)
+	if err != nil {
+		return nil, rpc.Invalid(err.Error())
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return &rpc.Download{Body: f, Name: id, Size: fi.Size()}, nil
+}
+
+// autoBackups dumps every database once a day after 03:00.
+func (c *Core) autoBackups(ctx context.Context) {
+	t := time.NewTicker(10 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		now := c.now()
+		if now.Hour() < 3 {
+			continue
+		}
+		today := now.Format("2006-01-02")
+		if last, _, _ := c.db.Setting(ctx, keyLastAutoBak); last == today {
+			continue
+		}
+		if _, ok := c.maria.Installed(ctx); !ok {
+			continue
+		}
+		if dbs, err := c.maria.AppDatabases(ctx); err != nil || len(dbs) == 0 {
+			continue
+		}
+		if _, err := c.backupJob(nil, true, nil); err == nil {
+			_ = c.db.SetSetting(ctx, keyLastAutoBak, today)
+		}
+	}
+}
+
+// ---- Redis ----
+
+func (c *Core) redisStatus(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.RedisStatus, error) {
+	s, err := c.redisSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.redis.Status(ctx, s), nil
+}
+
+func (c *Core) redisSettingsSet(ctx context.Context, call *rpc.Call, req *rpc.RedisSettingsReq) (*rpc.RedisStatus, error) {
+	if _, ok := c.redis.Installed(ctx); !ok {
+		return nil, errNotInstalled
+	}
+	s, err := c.redisSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.PasswordEnabled, s.MaxMemoryMB, s.Policy = req.PasswordEnabled, req.MaxMemoryMB, req.Policy
+	if req.NewPassword || s.Password == "" {
+		if s.Password, err = auth.RandomString(32, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.Validate(c.memMB()); err != nil {
+		return nil, rpc.Invalid(err.Error())
+	}
+	err = c.redis.Apply(ctx, nil, s)
+	detail := strconv.Itoa(s.MaxMemoryMB) + " MB, " + s.Policy + ", mật khẩu " + strconv.FormatBool(s.PasswordEnabled)
+	if req.NewPassword {
+		detail += ", đổi mật khẩu"
+	}
+	c.record(ctx, call, "redis.settings", "", detail, err == nil)
+	if err != nil {
+		return nil, dbFail(err)
+	}
+	if err := c.db.SetSettingJSON(ctx, keyRedis, s); err != nil {
+		return nil, err
+	}
+	return c.redis.Status(ctx, s), nil
+}
