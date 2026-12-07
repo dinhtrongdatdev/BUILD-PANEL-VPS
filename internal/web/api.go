@@ -386,6 +386,15 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/system/history", get(s, rpc.MSystemHistory))
 	mux.Handle("GET /api/system/tuning", get(s, rpc.MSystemTuning))
 
+	mux.Handle("GET /api/health", get(s, rpc.MHealth))
+	mux.Handle("GET /api/health/incidents", query(s, rpc.MHealthIncidents, func(q url.Values, r *rpc.IncidentsReq) {
+		r.Before, _ = strconv.ParseInt(q.Get("before"), 10, 64)
+		r.Limit, _ = strconv.Atoi(q.Get("limit"))
+	}))
+	mux.Handle("GET /api/health/history", query(s, rpc.MHealthHistory, func(q url.Values, r *rpc.HealthHistoryReq) {
+		r.Range = q.Get("range")
+	}))
+
 	mux.Handle("GET /api/audit", list(s, rpc.MAuditList))
 	mux.Handle("GET /api/audit/verify", get(s, rpc.MAuditVerify))
 	mux.Handle("GET /api/logins", list(s, rpc.MLoginsList))
@@ -408,6 +417,27 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/services/{name}/install", named[rpc.ServiceReq](s, rpc.MServiceInstall, true))
 	mux.Handle("POST /api/services/{name}/action", named[rpc.ServiceActionReq](s, rpc.MServiceAction, true))
 	mux.Handle("POST /api/services/{name}/upgrade", named[rpc.ServiceReq](s, rpc.MServiceUpgrade, true))
+	mux.Handle("GET /api/services/{name}/config", named[rpc.ServiceReq](s, rpc.MServiceConfig, false))
+	mux.Handle("POST /api/services/{name}/config", named[rpc.ServiceConfigSetReq](s, rpc.MServiceConfigSet, true))
+	mux.Handle("POST /api/services/{name}/uninstall", named[rpc.ServiceUninstallReq](s, rpc.MServiceUninstall, true))
+	mux.Handle("GET /api/services/{name}/logs", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		req := &rpc.ServiceLogsReq{Name: r.PathValue("name"), Source: q.Get("source"), After: q.Get("after")}
+		if v := q.Get("lines"); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > 2000 {
+				s.writeError(w, rpc.Invalid("Tham số lines không hợp lệ"))
+				return
+			}
+			req.Lines = n
+		}
+		data, err := rpc.InvokeRaw(r.Context(), s.core, rpc.MServiceLogs, s.meta(r), req)
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+		writeRaw(w, r, data)
+	}))
 	mux.Handle("GET /api/jobs/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		after, _ := strconv.Atoi(r.URL.Query().Get("after"))
 		data, err := rpc.InvokeRaw(r.Context(), s.core, rpc.MJobGet, s.meta(r), &rpc.JobReq{ID: r.PathValue("id"), After: after})

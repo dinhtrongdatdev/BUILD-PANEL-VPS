@@ -13,9 +13,12 @@ Hệ điều hành hỗ trợ: **Ubuntu 24.04 / 26.04 LTS**.
 - **Go project** (kiểu aaPanel): đưa file lên bằng trình quản lý file, rồi tạo project trỏ tới file chạy. Panel chạy nó bằng một user hệ thống riêng (không shell) sở hữu thư mục của nó, tự chạy khi boot, tự khởi động lại khi chết, có sandbox systemd và giới hạn RAM/CPU, xem log trực tiếp kèm sự kiện vòng đời. Cập nhật app: thay file rồi bấm Khởi động lại.
 
 - **MariaDB** (chọn dòng LTS khi cài: 12.3, 11.8, 11.4, 10.11 tùy bản Ubuntu) từ kho chính thức, khóa ký được kiểm tra vân tay. Gia cố (chỉ nghe 127.0.0.1, không user ẩn danh, không database test, root chỉ qua socket), tự tối ưu theo RAM/CPU, tự cài bản vá trong cùng dòng, nâng lên dòng LTS mới hơn bằng một nút (tự sao lưu trước). Tạo database kèm user riêng, đổi mật khẩu, sao lưu/khôi phục/nhập `.sql`, sao lưu tự động hằng ngày giữ 7 ngày.
-- **Redis** bản ổn định mới nhất từ kho chính thức packages.redis.io: chỉ nghe 127.0.0.1, bật mật khẩu mặc định, giới hạn RAM theo VPS, tự cài bản vá.
+- **Redis** bản ổn định mới nhất từ kho chính thức packages.redis.io: chỉ nghe 127.0.0.1, bật mật khẩu mặc định, giới hạn RAM theo VPS, tự cài bản vá. Chặn sẵn các lệnh hay bị lợi dụng (đổi thư mục dữ liệu qua `CONFIG SET`, `DEBUG`, `MODULE LOAD`).
+- **Ứng dụng** (MariaDB, Redis): khởi động / dừng / khởi động lại, bật tắt tự chạy khi boot, xem nhật ký (journal, truy vấn chậm, file log của Redis), cấu hình bằng form (để trống = tự động theo VPS) cùng ô cấu hình bổ sung, gỡ cài (giữ hoặc xóa dữ liệu; MariaDB luôn được sao lưu trước khi xóa). Mỗi lần đổi cấu hình đều khởi động lại và kiểm tra; không lên được thì tự khôi phục cấu hình cũ. Unit systemd được siết thêm (không leo quyền, không chạm kernel/thiết bị) và khi hết RAM kernel sẽ dừng project trước, Redis sau, MariaDB cuối cùng.
+- **Giám sát**: mỗi phút kiểm tra ổ đĩa (đầy, sắp đầy, đầy nhanh, hết inode), RAM/swap, tiến trình bị kernel giết vì hết RAM, tải CPU, dịch vụ chết hoặc khởi động lại liên tục, MariaDB (hết kết nối, đăng nhập sai, truy vấn chậm, sao lưu cũ), Redis (đầy bộ nhớ, từ chối kết nối, không ghi được xuống đĩa), firewall, dò mật khẩu panel/SSH, đồng hồ, cần khởi động lại. Mỗi vấn đề nói rõ ở đâu, vì sao và cách xử lý; lưu nhật ký sự cố 90 ngày và biểu đồ lịch sử 30 ngày.
+- **Chặn dò mật khẩu SSH**: panel đọc log SSH; IP có 10 kết nối thất bại trong 10 phút bị firewall chặn mọi port, lâu dần nếu tái phạm. IP bạn từng đăng nhập SSH hoặc panel trong 30 ngày không bao giờ bị chặn kiểu này.
 
-Chưa có (theo thứ tự sẽ làm): phpMyAdmin, gắn domain + nginx + SSL tự gia hạn, trung tâm bảo mật, thống kê lịch sử + báo cáo.
+Chưa có (theo thứ tự sẽ làm): phpMyAdmin, gắn domain + nginx + SSL tự gia hạn, báo cáo ngày/tuần.
 
 Go app nghe ở `127.0.0.1:$PORT` (panel đặt biến `PORT`). Cho tới khi có phần gắn domain, app chưa truy cập được từ Internet.
 

@@ -224,3 +224,45 @@ type HardwareFacts struct {
 	DiskFreeGB  int
 	Rotational  bool
 }
+
+// Avg is the mean of the samples over a recent period.
+type Avg struct {
+	CPU, Mem, Load        float64
+	Rx, Tx, DRead, DWrite float64
+	N                     int
+}
+
+// Average returns the mean of the samples taken in the last d.
+func (s *Sampler) Average(d time.Duration) Avg {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var a Avg
+	from := time.Now().Add(-d).Unix()
+	start := (s.head - s.n + historyLen) % historyLen
+	for i := 0; i < s.n; i++ {
+		p := s.ring[(start+i)%historyLen]
+		if p.t < from {
+			continue
+		}
+		a.CPU += p.cpu
+		a.Mem += p.mem
+		a.Load += p.load
+		a.Rx += p.rx
+		a.Tx += p.tx
+		a.DRead += p.dread
+		a.DWrite += p.dwrite
+		a.N++
+	}
+	if a.N > 0 {
+		n := float64(a.N)
+		a.CPU, a.Mem, a.Load = round1(a.CPU/n), round1(a.Mem/n), math.Round(a.Load/n*100)/100
+		a.Rx, a.Tx, a.DRead, a.DWrite = math.Round(a.Rx/n), math.Round(a.Tx/n), math.Round(a.DRead/n), math.Round(a.DWrite/n)
+	}
+	return a
+}
+
+// Disks returns the mounted filesystems (shared with the overview).
+func (s *Sampler) Disks() []Disk {
+	d, _ := s.heavy()
+	return d
+}

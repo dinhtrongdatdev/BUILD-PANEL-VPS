@@ -624,6 +624,12 @@ type Service struct {
 	Upgrades []string `json:"upgrades"`
 	// Source says where the packages come from.
 	Source string `json:"source"`
+	// Enabled says whether the service starts at boot.
+	Enabled bool `json:"enabled"`
+	// LogSources lists what ServiceLogsReq.Source accepts.
+	LogSources []string `json:"log_sources"`
+	// DataDir is where the service keeps its data.
+	DataDir string `json:"data_dir"`
 }
 
 type ServicesResp struct {
@@ -639,7 +645,8 @@ type ServiceReq struct {
 
 func (r *ServiceReq) SetName(n string) { r.Name = n }
 
-// ServiceActionReq.Action is start, stop or restart.
+// ServiceActionReq.Action is start, stop, restart, enable (start at boot)
+// or disable (do not start at boot).
 type ServiceActionReq struct {
 	Name   string `json:"name"`
 	Action string `json:"action"`
@@ -777,4 +784,183 @@ type RedisSettingsReq struct {
 	NewPassword     bool   `json:"new_password"`
 	MaxMemoryMB     int    `json:"maxmemory_mb"`
 	Policy          string `json:"policy"`
+}
+
+// ---- app management (logs, configuration, uninstall) ----
+
+const (
+	MServiceLogs      = "Services.Logs"      // GET  /api/services/{name}/logs?source=&lines=&after=
+	MServiceConfig    = "Services.Config"    // GET  /api/services/{name}/config
+	MServiceConfigSet = "Services.ConfigSet" // POST /api/services/{name}/config
+	MServiceUninstall = "Services.Uninstall" // POST /api/services/{name}/uninstall
+)
+
+// ServiceLogsReq. Source is one of the service's LogSources (see
+// ServiceInfo): "journal" (systemd: start, stop, crashes and what the
+// server prints), "slow" (MariaDB slow query log) or "file" (Redis log
+// file). Pass the previous reply's Cursor as After to get only new lines.
+type ServiceLogsReq struct {
+	Name   string `json:"name"`
+	Source string `json:"source"`
+	Lines  int    `json:"lines"`
+	After  string `json:"after"`
+}
+
+// ServiceLogsResp reuses LogEntry. Lines read from a file have Time 0 when
+// the line carries no timestamp the panel understands.
+type ServiceLogsResp struct {
+	Entries []LogEntry `json:"entries"`
+	Cursor  string     `json:"cursor"`
+}
+
+// ConfigParam is one tunable setting. Auto is the value the panel computes
+// for this VPS; Value is the administrator's override ("" = use Auto).
+// Type is "int" (with Min/Max and Unit), "bool" ("on"/"off") or "enum"
+// (one of Options).
+type ConfigParam struct {
+	Key     string   `json:"key"`
+	Label   string   `json:"label"`
+	Help    string   `json:"help"`
+	Type    string   `json:"type"`
+	Unit    string   `json:"unit"`
+	Min     int      `json:"min"`
+	Max     int      `json:"max"`
+	Options []string `json:"options"`
+	Auto    string   `json:"auto"`
+	Value   string   `json:"value"`
+}
+
+// ServiceConfig is a service's configuration page. Custom is extra raw
+// configuration the administrator maintains (CustomPath says where it
+// lives); it is read before the panel's own file, so the form's values and
+// the panel's security settings always win. Effective is the panel's
+// generated file, shown read-only.
+type ServiceConfig struct {
+	Params        []ConfigParam `json:"params"`
+	Custom        string        `json:"custom"`
+	CustomPath    string        `json:"custom_path"`
+	CustomHelp    string        `json:"custom_help"`
+	Effective     string        `json:"effective"`
+	EffectivePath string        `json:"effective_path"`
+}
+
+// ServiceConfigSetReq. Values maps Key -> value; "" (or a missing key)
+// means automatic. Applying restarts the service; if it does not come back,
+// the previous configuration is restored.
+type ServiceConfigSetReq struct {
+	Name   string            `json:"name"`
+	Values map[string]string `json:"values"`
+	Custom string            `json:"custom"`
+}
+
+func (r *ServiceConfigSetReq) SetName(n string) { r.Name = n }
+
+// ServiceUninstallReq. Without KeepData the service's data directory is
+// deleted too (MariaDB: every database; a last backup of each is taken
+// first and kept with the other backups).
+type ServiceUninstallReq struct {
+	Name     string `json:"name"`
+	KeepData bool   `json:"keep_data"`
+}
+
+func (r *ServiceUninstallReq) SetName(n string) { r.Name = n }
+
+// ---- health: problems, attacks and history ----
+
+const (
+	MHealth          = "Health.Status"    // GET /api/health
+	MHealthIncidents = "Health.Incidents" // GET /api/health/incidents?before=&limit=
+	MHealthHistory   = "Health.History"   // GET /api/health/history?range=6h|24h|7d|30d
+)
+
+// HealthCheck is one thing the panel watches. Level is ok, info, warn or
+// crit. Where names the place ("Ổ đĩa /", "MariaDB", "Project shop"); Link
+// is the panel page where it can be dealt with.
+type HealthCheck struct {
+	Key    string `json:"key"`
+	Group  string `json:"group"` // system, services, mariadb, redis, security
+	Where  string `json:"where"`
+	Title  string `json:"title"`
+	Level  string `json:"level"`
+	Value  string `json:"value"`
+	Detail string `json:"detail"`
+	Hint   string `json:"hint"`
+	Link   string `json:"link"`
+	// Since is when the current problem started (0 when ok).
+	Since int64 `json:"since"`
+}
+
+// Attacker is one address that failed to sign in or probed the panel.
+type Attacker struct {
+	IP       string `json:"ip"`
+	Panel    int    `json:"panel"`  // failed panel sign-ins
+	SSH      int    `json:"ssh"`    // failed SSH connections
+	Probes   int    `json:"probes"` // requests for paths that do not exist
+	Banned   bool   `json:"banned"`
+	LastSeen int64  `json:"last_seen"`
+}
+
+// Attacks summarises the last 24 hours.
+type Attacks struct {
+	PanelFails      int        `json:"panel_fails"`
+	SSHFails        int        `json:"ssh_fails"`
+	Probes          int        `json:"probes"`
+	Bans            int        `json:"bans"`     // active now
+	NewBans         int        `json:"new_bans"` // in the last 24 hours
+	Top             []Attacker `json:"top"`      // worst first
+	SSHPasswordAuth bool       `json:"ssh_password_auth"`
+}
+
+type HealthResp struct {
+	CheckedAt int64         `json:"checked_at"`
+	Level     string        `json:"level"` // worst level of all checks
+	Checks    []HealthCheck `json:"checks"`
+	Attacks   Attacks       `json:"attacks"`
+}
+
+// Incident is a period during which a check was warn or crit. Ended is 0
+// while it lasts.
+type Incident struct {
+	ID      int64  `json:"id"`
+	Key     string `json:"key"`
+	Level   string `json:"level"` // the worst reached
+	Where   string `json:"where"`
+	Title   string `json:"title"`
+	Value   string `json:"value"`
+	Started int64  `json:"started"`
+	Ended   int64  `json:"ended"`
+}
+
+type IncidentsReq struct {
+	Before int64 `json:"before"` // id; 0 = newest
+	Limit  int   `json:"limit"`
+}
+
+type IncidentsResp struct {
+	Incidents []Incident `json:"incidents"`
+}
+
+type HealthHistoryReq struct {
+	Range string `json:"range"`
+}
+
+// HealthHistory is columnar like HistoryResp, one row per StepSec. Rates
+// are bytes per second; Fails counts failed sign-ins (panel and SSH) per
+// step; DBConns is MariaDB's connections in use, RedisMem Redis's memory as
+// a percentage of its limit (-1 when not installed).
+type HealthHistory struct {
+	StepSec   int       `json:"step_sec"`
+	T         []int64   `json:"t"`
+	CPU       []float64 `json:"cpu"`
+	Mem       []float64 `json:"mem"`
+	Swap      []float64 `json:"swap"`
+	Load      []float64 `json:"load"`
+	Disk      []float64 `json:"disk"`
+	Rx        []float64 `json:"rx"`
+	Tx        []float64 `json:"tx"`
+	DiskRead  []float64 `json:"disk_read"`
+	DiskWrite []float64 `json:"disk_write"`
+	DBConns   []float64 `json:"db_conns"`
+	RedisMem  []float64 `json:"redis_mem"`
+	Fails     []float64 `json:"fails"`
 }

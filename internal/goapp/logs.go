@@ -136,6 +136,20 @@ func statusFromShow(m map[string]string, hasBinary bool) rpc.ProjectStatus {
 	return st
 }
 
+// ExitText describes how a main process ended, from systemd's ExecMainCode
+// and ExecMainStatus; "" for a clean exit.
+func ExitText(code, status string) string {
+	switch code {
+	case "1": // CLD_EXITED
+		if status != "" && status != "0" {
+			return "thoát với mã " + status
+		}
+	case "2", "3": // CLD_KILLED, CLD_DUMPED
+		return "bị dừng bởi tín hiệu " + signalName(status)
+	}
+	return ""
+}
+
 func signalName(n string) string {
 	switch n {
 	case "9":

@@ -253,8 +253,14 @@ func (m *Manager) Action(ctx context.Context, s rpc.ProjectSettings, action stri
 		// Files uploaded since may lack the execute bit.
 		_ = m.Files.MakeExecutable(s.Exec)
 	case "stop":
+		// A project the administrator stopped stays stopped, also after a
+		// reboot; the health page then knows it is not a failure.
+		return m.systemctl(ctx, "disable", "--now", UnitName(s.Name))
 	default:
 		return errors.New("hành động phải là start, stop hoặc restart")
+	}
+	if err := m.systemctl(ctx, "enable", UnitName(s.Name)); err != nil {
+		return err
 	}
 	return m.systemctl(ctx, action, UnitName(s.Name))
 }

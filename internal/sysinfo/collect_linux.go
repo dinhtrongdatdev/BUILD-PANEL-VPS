@@ -213,3 +213,25 @@ func (s *Sampler) topProcs(n int) []Proc {
 	}
 	return out
 }
+
+// OOMKills is the kernel's count of processes killed for lack of memory
+// since boot (/proc/vmstat oom_kill).
+func OOMKills() (uint64, bool) {
+	for _, l := range strings.Split(readFile("/proc/vmstat"), "\n") {
+		if v, ok := strings.CutPrefix(l, "oom_kill "); ok {
+			n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64)
+			return n, err == nil
+		}
+	}
+	return 0, false
+}
+
+// ClockSynced reports whether the kernel clock is kept in sync (by NTP or
+// chrony): the same flag timedatectl shows as "System clock synchronized".
+func ClockSynced() (synced, known bool) {
+	var tx unix.Timex
+	if _, err := unix.Adjtimex(&tx); err != nil {
+		return false, false
+	}
+	return tx.Status&unix.STA_UNSYNC == 0, true
+}

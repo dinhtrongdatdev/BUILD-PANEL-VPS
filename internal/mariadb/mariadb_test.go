@@ -88,7 +88,7 @@ func TestSQLBuilders(t *testing.T) {
 
 func TestRenderConfig(t *testing.T) {
 	plan := tuner.Compute(tuner.Hardware{Cores: 4, MemTotalMB: 7941, DiskTotalGB: 58, DiskFreeGB: 50}, tuner.ProfileBalanced)
-	c := RenderConfig(plan.MariaDB)
+	c := RenderConfig(DefaultOptions(plan.MariaDB))
 	for _, want := range []string{
 		"bind-address = 127.0.0.1", "skip-name-resolve", "local-infile = 0", "secure-file-priv = /var/lib/mysql-files",
 		"character-set-server = utf8mb4", "innodb_buffer_pool_size = ", "max_connections = ", "performance_schema = ",
@@ -145,5 +145,46 @@ func TestSeries(t *testing.T) {
 	}
 	if Series[0] != Version {
 		t.Error("the default must be the newest series")
+	}
+}
+
+func TestOverridesAndCustom(t *testing.T) {
+	auto := DefaultOptions(tuner.Compute(tuner.Hardware{Cores: 4, MemTotalMB: 7941}, tuner.ProfileBalanced).MariaDB)
+	o, err := ApplyOverrides(auto, map[string]string{"max_connections": "300", "performance_schema": "on", "slow_query_log": "off", "buffer_pool_mb": ""}, 7941)
+	if err != nil || o.MaxConnections != 300 || !o.PerformanceSchema || o.SlowLog || o.BufferPoolMB != auto.BufferPoolMB {
+		t.Fatalf("overrides: %+v %v", o, err)
+	}
+	c := RenderConfig(o)
+	if !strings.Contains(c, "max_connections = 300") || !strings.Contains(c, "slow_query_log = OFF") || !strings.Contains(c, "bind-address = 127.0.0.1") {
+		t.Fatalf("rendered:\n%s", c)
+	}
+	for name, bad := range map[string]map[string]string{
+		"unknown key":          {"bind_address": "0.0.0.0"},
+		"out of range":         {"max_connections": "999999"},
+		"not a number":         {"buffer_pool_mb": "1G; DROP"},
+		"bad bool":             {"slow_query_log": "yes"},
+		"pool larger than RAM": {"buffer_pool_mb": "8000"},
+	} {
+		if _, err := ApplyOverrides(auto, bad, 7941); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	ps := Params(auto, map[string]string{"max_connections": "300"}, 7941)
+	found := false
+	for _, p := range ps {
+		if p.Key == "max_connections" {
+			found = p.Value == "300" && p.Auto != "" && p.Type == "int"
+		}
+	}
+	if !found || len(ps) < 10 {
+		t.Fatalf("params: %+v", ps)
+	}
+	if err := ValidCustom("[mysqld]\n# comment\nquery_cache_type = 0\nskip-log-bin\ninnodb_flush_log_at_trx_commit=2\n"); err != nil {
+		t.Fatalf("valid custom refused: %v", err)
+	}
+	for _, bad := range []string{"!include /etc/shadow", "!includedir /tmp", "key = value\x00", "bad line with spaces", strings.Repeat("a", 70<<10)} {
+		if ValidCustom(bad) == nil {
+			t.Errorf("custom %q accepted", clipLine(bad))
+		}
 	}
 }

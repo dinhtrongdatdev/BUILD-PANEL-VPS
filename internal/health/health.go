@@ -1,0 +1,529 @@
+// Package health turns facts gathered about the VPS into a list of checks:
+// what is wrong, where, how bad, and what to do about it. It has no I/O;
+// the core gathers a Snapshot and calls Evaluate.
+package health
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+
+	"vpanel/internal/rpc"
+)
+
+const (
+	OK   = "ok"
+	Info = "info"
+	Warn = "warn"
+	Crit = "crit"
+)
+
+var rank = map[string]int{OK: 0, Info: 1, Warn: 2, Crit: 3}
+
+// Worse reports whether level a is worse than b.
+func Worse(a, b string) bool { return rank[a] > rank[b] }
+
+// Problem reports whether a level is worth an incident.
+func Problem(level string) bool { return rank[level] >= rank[Warn] }
+
+// Disk is one mounted filesystem.
+type Disk struct {
+	Mount         string
+	UsedPct       float64
+	FreeGB        float64
+	InodesUsedPct float64
+	// HoursToFull is the projection from the recent growth; 0 = not filling.
+	HoursToFull float64
+}
+
+// Unit is a service the panel looks after.
+type Unit struct {
+	Key   string // svc:mariadb, app:shop
+	Where string // "MariaDB", "Project shop"
+	Link  string
+	// State: running, starting, failed, stopped, absent.
+	State string
+	// Wanted: the unit is enabled or should be running (a project the
+	// user did not stop).
+	Wanted bool
+	// Restarts in the observation window (15 minutes).
+	Restarts int
+	LastExit string
+	Critical bool // the panel's own services: a stop is always critical
+}
+
+// MariaDB facts; nil when not installed or not running.
+type MariaDB struct {
+	Running       bool
+	Conns         int // Threads_connected
+	MaxConns      int
+	MaxUsed       int     // Max_used_connections since start
+	RefusedConns  int     // Connection_errors_max_connections, in the window
+	DeniedLogins  int     // Access_denied_errors, in the window
+	SlowQueries   int     // in the window
+	WindowMin     int     // minutes the deltas cover
+	LastBackupAge float64 // hours; -1 = never
+	HasDatabases  bool
+}
+
+// Redis facts; nil when not installed.
+type Redis struct {
+	Running    bool
+	UsedMB     float64
+	MaxMB      float64
+	Policy     string
+	Evicted    int // in the window
+	Rejected   int // rejected_connections in the window
+	DeniedAuth int // acl_access_denied_auth in the window
+	RDBStatus  string
+	AOFStatus  string
+	AOFEnabled bool
+	WindowMin  int
+}
+
+// Security facts, all for the last 10 minutes unless named otherwise.
+type Security struct {
+	PanelFails   int
+	PanelFailIPs int
+	SSHFails     int
+	SSHFailIPs   int
+	NewBans1h    int
+	SSHPassword  bool // sshd accepts passwords
+	FirewallUp   bool
+}
+
+// Snapshot is everything Evaluate looks at.
+type Snapshot struct {
+	Cores       int
+	MemTotalMB  int64
+	MemAvailMB  int64
+	SwapTotalMB int64
+	SwapUsedMB  int64
+	Load5       float64
+	CPU10m      float64 // average CPU % over 10 minutes
+	OOMKills    int     // in the last hour
+	OOMVictims  []string
+	Disks       []Disk
+	Units       []Unit
+	MariaDB     *MariaDB
+	Redis       *Redis
+	Security    Security
+	// TimeSynced is nil when unknown.
+	TimeSynced     *bool
+	RebootRequired bool
+}
+
+// Evaluate returns every check, worst first.
+func Evaluate(s Snapshot) []rpc.HealthCheck {
+	var out []rpc.HealthCheck
+	add := func(c rpc.HealthCheck) {
+		if c.Level == "" {
+			c.Level = OK
+		}
+		out = append(out, c)
+	}
+
+	// ---- system ----
+	for _, d := range s.Disks {
+		add(diskCheck(d))
+	}
+	add(memCheck(s))
+	if s.SwapTotalMB > 0 {
+		add(swapCheck(s))
+	}
+	add(oomCheck(s))
+	add(loadCheck(s))
+	if s.TimeSynced != nil {
+		c := rpc.HealthCheck{Key: "sys:time", Group: "system", Where: "Đồng hồ hệ thống", Title: "Đồng hồ đồng bộ", Link: "/settings"}
+		if !*s.TimeSynced {
+			c.Level, c.Title = Warn, "Đồng hồ chưa đồng bộ"
+			c.Detail = "Giờ của VPS không được đồng bộ qua NTP. Mã 2FA và chứng chỉ SSL phụ thuộc vào giờ chính xác."
+			c.Hint = "Chạy: timedatectl set-ntp true"
+		}
+		add(c)
+	}
+	if s.RebootRequired {
+		add(rpc.HealthCheck{Key: "sys:reboot", Group: "system", Where: "Hệ điều hành", Level: Info,
+			Title:  "Cần khởi động lại",
+			Detail: "Bản cập nhật bảo mật (thường là kernel) chỉ có hiệu lực sau khi khởi động lại VPS.",
+			Hint:   "Chọn lúc ít người dùng rồi chạy: reboot"})
+	}
+
+	// ---- services ----
+	for _, u := range s.Units {
+		add(unitCheck(u))
+	}
+
+	// ---- MariaDB, Redis ----
+	if s.MariaDB != nil {
+		for _, c := range mariaChecks(*s.MariaDB) {
+			add(c)
+		}
+	}
+	if s.Redis != nil {
+		for _, c := range redisChecks(*s.Redis) {
+			add(c)
+		}
+	}
+
+	// ---- security ----
+	for _, c := range securityChecks(s.Security) {
+		add(c)
+	}
+
+	sort.SliceStable(out, func(i, j int) bool { return rank[out[i].Level] > rank[out[j].Level] })
+	return out
+}
+
+// WorstLevel of a list of checks.
+func WorstLevel(cs []rpc.HealthCheck) string {
+	w := OK
+	for _, c := range cs {
+		if Worse(c.Level, w) {
+			w = c.Level
+		}
+	}
+	return w
+}
+
+func gb(v float64) string {
+	if v < 1 {
+		return fmt.Sprintf("%.0f MB", v*1024)
+	}
+	return fmt.Sprintf("%.1f GB", v)
+}
+
+func diskCheck(d Disk) rpc.HealthCheck {
+	c := rpc.HealthCheck{Key: "disk:" + d.Mount, Group: "system", Where: "Ổ đĩa " + d.Mount, Title: "Dung lượng ổ đĩa", Link: "/files",
+		Value: fmt.Sprintf("%.0f%% đã dùng, còn %s", d.UsedPct, gb(d.FreeGB))}
+	switch {
+	case d.UsedPct >= 95 || d.FreeGB < 0.5:
+		c.Level, c.Title = Crit, "Ổ đĩa gần đầy"
+	case d.UsedPct >= 85 || d.FreeGB < 2:
+		c.Level, c.Title = Warn, "Ổ đĩa sắp đầy"
+	case d.HoursToFull > 0 && d.HoursToFull < 24:
+		c.Level, c.Title = Warn, "Ổ đĩa đang đầy lên nhanh"
+	}
+	if d.HoursToFull > 0 && d.HoursToFull < 72 {
+		c.Value += fmt.Sprintf("; theo tốc độ hiện tại sẽ đầy sau ~%s", hours(d.HoursToFull))
+	}
+	if c.Level != OK {
+		c.Detail = "Khi ổ đĩa đầy, MariaDB và Redis ngừng ghi được, log bị mất và app có thể lỗi."
+		c.Hint = "Xem thư mục lớn trong Quản lý file, dọn log cũ, bản sao lưu cũ và Thùng rác."
+	}
+	if d.InodesUsedPct >= 90 {
+		c.Level = maxLevel(c.Level, Warn)
+		if d.InodesUsedPct >= 97 {
+			c.Level = Crit
+		}
+		c.Title = "Ổ đĩa hết chỗ cho file mới (inode)"
+		c.Value += fmt.Sprintf("; inode đã dùng %.0f%%", d.InodesUsedPct)
+		c.Detail = "Có quá nhiều file nhỏ (thường là cache hoặc session của app). Dù còn dung lượng, không tạo được file mới."
+		c.Hint = "Tìm thư mục có rất nhiều file và dọn bớt."
+	}
+	return c
+}
+
+func hours(h float64) string {
+	if h < 1 {
+		return fmt.Sprintf("%.0f phút", h*60)
+	}
+	if h < 48 {
+		return fmt.Sprintf("%.0f giờ", h)
+	}
+	return fmt.Sprintf("%.0f ngày", h/24)
+}
+
+func memCheck(s Snapshot) rpc.HealthCheck {
+	c := rpc.HealthCheck{Key: "sys:mem", Group: "system", Where: "RAM", Title: "Bộ nhớ RAM", Link: "/"}
+	if s.MemTotalMB <= 0 {
+		return c
+	}
+	pct := 100 * float64(s.MemAvailMB) / float64(s.MemTotalMB)
+	c.Value = fmt.Sprintf("còn trống %d MB (%.0f%%) trên %d MB", s.MemAvailMB, pct, s.MemTotalMB)
+	switch {
+	case pct < 5 || s.MemAvailMB < 64:
+		c.Level, c.Title = Crit, "Gần hết RAM"
+	case pct < 10:
+		c.Level, c.Title = Warn, "RAM sắp hết"
+	}
+	if c.Level != OK {
+		c.Detail = "Khi hết RAM, kernel sẽ giết tiến trình (thường là tiến trình lớn nhất: MariaDB hoặc app)."
+		c.Hint = "Xem tiến trình tốn RAM ở Tổng quan; giảm buffer pool của MariaDB, giới hạn RAM của project hoặc nâng cấp VPS."
+	}
+	return c
+}
+
+func swapCheck(s Snapshot) rpc.HealthCheck {
+	c := rpc.HealthCheck{Key: "sys:swap", Group: "system", Where: "Swap", Title: "Bộ nhớ swap", Link: "/"}
+	pct := 100 * float64(s.SwapUsedMB) / float64(s.SwapTotalMB)
+	c.Value = fmt.Sprintf("đã dùng %d / %d MB (%.0f%%)", s.SwapUsedMB, s.SwapTotalMB, pct)
+	switch {
+	case pct >= 90:
+		c.Level, c.Title = Crit, "Swap gần đầy"
+	case pct >= 60:
+		c.Level, c.Title = Warn, "Dùng nhiều swap"
+	}
+	if c.Level != OK {
+		c.Detail = "VPS thiếu RAM nên phải dùng ổ đĩa thay RAM, mọi thứ chậm đi nhiều."
+		c.Hint = "Giảm bộ nhớ MariaDB/Redis/project hoặc nâng RAM."
+	}
+	return c
+}
+
+func oomCheck(s Snapshot) rpc.HealthCheck {
+	c := rpc.HealthCheck{Key: "sys:oom", Group: "system", Where: "RAM", Title: "Không có tiến trình bị giết vì hết RAM", Link: "/logs"}
+	if s.OOMKills > 0 {
+		c.Level, c.Title = Crit, "Tiến trình bị giết vì hết RAM"
+		c.Value = fmt.Sprintf("%d lần trong 1 giờ qua", s.OOMKills)
+		if len(s.OOMVictims) > 0 {
+			c.Value += ": " + strings.Join(s.OOMVictims, ", ")
+		}
+		c.Detail = "Kernel (OOM killer) đã giết tiến trình để giải phóng RAM. Dịch vụ đó có thể vừa bị gián đoạn."
+		c.Hint = "Giảm bộ nhớ dành cho MariaDB/Redis, đặt giới hạn RAM cho project, thêm swap hoặc nâng RAM."
+	}
+	return c
+}
+
+func loadCheck(s Snapshot) rpc.HealthCheck {
+	c := rpc.HealthCheck{Key: "sys:cpu", Group: "system", Where: "CPU", Title: "Tải CPU", Link: "/"}
+	cores := float64(max(1, s.Cores))
+	c.Value = fmt.Sprintf("CPU %.0f%% (10 phút), load %.2f / %d nhân", s.CPU10m, s.Load5, max(1, s.Cores))
+	switch {
+	case s.Load5 >= cores*4:
+		c.Level, c.Title = Crit, "CPU quá tải"
+	case s.CPU10m >= 90 || s.Load5 >= cores*2:
+		c.Level, c.Title = Warn, "CPU tải cao kéo dài"
+	}
+	if c.Level != OK {
+		c.Detail = "Máy xử lý không kịp, các request bị chậm."
+		c.Hint = "Xem tiến trình tốn CPU ở Tổng quan; nếu là app, kiểm tra vòng lặp/lượng truy cập bất thường (có thể đang bị tấn công)."
+	}
+	return c
+}
+
+func unitCheck(u Unit) rpc.HealthCheck {
+	c := rpc.HealthCheck{Key: u.Key, Group: "services", Where: u.Where, Link: u.Link, Title: "Đang chạy"}
+	stoppedLevel := Warn
+	if u.Critical {
+		stoppedLevel = Crit
+	}
+	switch {
+	case u.Restarts >= 3:
+		c.Level, c.Title = Crit, "Khởi động lại liên tục (crash loop)"
+		c.Value = fmt.Sprintf("%d lần trong 15 phút", u.Restarts)
+		c.Detail = "Dịch vụ chạy rồi chết lặp đi lặp lại."
+		c.Hint = "Mở Nhật ký để xem lỗi ngay trước mỗi lần dừng."
+	case u.State == "failed":
+		c.Level, c.Title = Crit, "Đã dừng vì lỗi"
+		c.Detail = "Dịch vụ không chạy và systemd không còn tự khởi động lại."
+		c.Hint = "Xem Nhật ký, sửa lỗi rồi bấm Khởi động."
+	case (u.State == "stopped" || u.State == "absent") && u.Wanted:
+		c.Level, c.Title = stoppedLevel, "Không chạy"
+		c.Detail = "Dịch vụ được đặt để chạy nhưng hiện đang dừng."
+		c.Hint = "Bấm Khởi động; nếu không lên được, xem Nhật ký."
+	case u.State == "stopped" || u.State == "absent":
+		c.Level, c.Title = Info, "Đang tắt"
+	case u.State == "starting":
+		c.Level, c.Title = Info, "Đang khởi động"
+	case u.Restarts > 0:
+		c.Level, c.Title = Warn, "Vừa tự khởi động lại"
+		c.Value = fmt.Sprintf("%d lần trong 15 phút", u.Restarts)
+		c.Detail = "Tiến trình đã chết và được systemd chạy lại."
+		c.Hint = "Xem Nhật ký để biết vì sao nó dừng."
+	}
+	if u.LastExit != "" && c.Level != OK && c.Level != Info {
+		if c.Value != "" {
+			c.Value += "; "
+		}
+		c.Value += "lần dừng gần nhất: " + u.LastExit
+	}
+	return c
+}
+
+func mariaChecks(m MariaDB) []rpc.HealthCheck {
+	link := "/apps/mariadb"
+	var out []rpc.HealthCheck
+	if !m.Running {
+		return nil // the unit check reports it
+	}
+	c := rpc.HealthCheck{Key: "mdb:conns", Group: "mariadb", Where: "MariaDB", Title: "Số kết nối", Link: link}
+	if m.MaxConns > 0 {
+		pct := 100 * float64(m.Conns) / float64(m.MaxConns)
+		c.Value = fmt.Sprintf("%d / %d kết nối (cao nhất từ khi chạy: %d)", m.Conns, m.MaxConns, m.MaxUsed)
+		switch {
+		case m.RefusedConns > 0:
+			c.Level, c.Title = Crit, "Từ chối kết nối: hết chỗ (Too many connections)"
+			c.Value = fmt.Sprintf("%d kết nối bị từ chối trong %d phút; %s", m.RefusedConns, m.WindowMin, c.Value)
+		case pct >= 95:
+			c.Level, c.Title = Crit, "Sắp hết chỗ cho kết nối mới"
+		case pct >= 80:
+			c.Level, c.Title = Warn, "Dùng gần hết số kết nối"
+		}
+		if c.Level != OK {
+			c.Detail = "Khi đạt giới hạn, app nhận lỗi \"Too many connections\". Thường do app mở kết nối mà không đóng, hoặc lượng truy cập tăng đột biến."
+			c.Hint = "Kiểm tra pool kết nối của app (SetMaxOpenConns); nếu cần, tăng \"Số kết nối tối đa\" trong Cấu hình MariaDB."
+		}
+	}
+	out = append(out, c)
+
+	c = rpc.HealthCheck{Key: "mdb:auth", Group: "mariadb", Where: "MariaDB", Title: "Đăng nhập database", Link: link}
+	if m.DeniedLogins > 0 {
+		c.Value = fmt.Sprintf("%d lần sai mật khẩu trong %d phút", m.DeniedLogins, m.WindowMin)
+		c.Level = Info
+		if m.DeniedLogins >= 20 {
+			c.Level, c.Title = Warn, "Nhiều lần đăng nhập database sai"
+			c.Detail = "MariaDB chỉ nghe trên 127.0.0.1, nên đây là một chương trình trên chính VPS: app cấu hình sai mật khẩu, hoặc một app bị chiếm đang dò mật khẩu."
+			c.Hint = "Xem Nhật ký MariaDB và kiểm tra cấu hình kết nối của các project."
+		}
+	}
+	out = append(out, c)
+
+	c = rpc.HealthCheck{Key: "mdb:slow", Group: "mariadb", Where: "MariaDB", Title: "Truy vấn chậm", Link: link}
+	if m.SlowQueries > 0 {
+		c.Level = Info
+		c.Value = fmt.Sprintf("%d truy vấn chậm trong %d phút", m.SlowQueries, m.WindowMin)
+		if m.SlowQueries >= 30 {
+			c.Level, c.Title = Warn, "Nhiều truy vấn chậm"
+			c.Detail = "Truy vấn chạy lâu làm app chậm và giữ kết nối lâu hơn."
+			c.Hint = "Mở Nhật ký → Truy vấn chậm để xem câu lệnh; thường cần thêm index."
+		}
+	}
+	out = append(out, c)
+
+	if m.HasDatabases {
+		c = rpc.HealthCheck{Key: "mdb:backup", Group: "mariadb", Where: "MariaDB", Title: "Sao lưu", Link: "/database"}
+		lost := "Nếu ổ đĩa hỏng, VPS bị xóa hay dữ liệu bị ghi đè nhầm, sẽ không có gì để khôi phục."
+		switch {
+		case m.LastBackupAge < 0:
+			c.Detail = lost
+			c.Level, c.Title, c.Value = Warn, "Chưa có bản sao lưu nào", "chưa sao lưu"
+			c.Hint = "Bấm Sao lưu trong trang Database; panel cũng tự sao lưu hằng ngày lúc ~3 giờ sáng."
+		case m.LastBackupAge > 50:
+			c.Level, c.Title, c.Detail = Warn, "Bản sao lưu đã cũ", lost
+			c.Value = fmt.Sprintf("bản mới nhất cách đây %s", hours(m.LastBackupAge))
+			c.Hint = "Kiểm tra sao lưu tự động trong trang Database (có thể ổ đĩa đầy hoặc MariaDB dừng lúc sao lưu)."
+		default:
+			c.Value = fmt.Sprintf("bản mới nhất cách đây %s", hours(math.Max(m.LastBackupAge, 0.02)))
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func redisChecks(r Redis) []rpc.HealthCheck {
+	link := "/apps/redis"
+	if !r.Running {
+		return nil
+	}
+	var out []rpc.HealthCheck
+	c := rpc.HealthCheck{Key: "redis:mem", Group: "redis", Where: "Redis", Title: "Bộ nhớ Redis", Link: link}
+	if r.MaxMB > 0 {
+		pct := 100 * r.UsedMB / r.MaxMB
+		c.Value = fmt.Sprintf("%.0f / %.0f MB (%.0f%%)", r.UsedMB, r.MaxMB, pct)
+		full := r.Policy == "noeviction"
+		switch {
+		case full && pct >= 95:
+			c.Level, c.Title = Crit, "Redis đầy: lệnh ghi bị từ chối"
+			c.Detail = "Chính sách noeviction: khi đầy, Redis trả lỗi OOM cho mọi lệnh ghi."
+		case full && pct >= 80:
+			c.Level, c.Title = Warn, "Redis sắp đầy"
+			c.Detail = "Chính sách noeviction: khi đầy, Redis sẽ từ chối lệnh ghi."
+		case r.Evicted > 0:
+			c.Level, c.Title = Info, "Redis đang xóa bớt khóa vì đầy"
+			c.Value += fmt.Sprintf("; %d khóa bị xóa trong %d phút", r.Evicted, r.WindowMin)
+			c.Detail = "Bình thường với cache; nếu app lưu dữ liệu cần giữ (session, hàng đợi) thì đang mất dữ liệu."
+		}
+		if c.Level == Warn || c.Level == Crit || r.Evicted > 0 {
+			c.Hint = "Tăng \"Giới hạn bộ nhớ\" trong Cấu hình Redis, hoặc đặt thời hạn (TTL) cho khóa trong app."
+		}
+	}
+	out = append(out, c)
+
+	c = rpc.HealthCheck{Key: "redis:conns", Group: "redis", Where: "Redis", Title: "Kết nối", Link: link}
+	if r.Rejected > 0 {
+		c.Level, c.Title = Crit, "Redis từ chối kết nối"
+		c.Value = fmt.Sprintf("%d kết nối bị từ chối trong %d phút", r.Rejected, r.WindowMin)
+		c.Detail = "Đã chạm giới hạn số client (maxclients)."
+		c.Hint = "Kiểm tra pool kết nối của app; app mở kết nối mà không đóng."
+	}
+	out = append(out, c)
+
+	c = rpc.HealthCheck{Key: "redis:auth", Group: "redis", Where: "Redis", Title: "Xác thực", Link: link}
+	if r.DeniedAuth > 0 {
+		c.Level = Info
+		c.Value = fmt.Sprintf("%d lần sai mật khẩu trong %d phút", r.DeniedAuth, r.WindowMin)
+		if r.DeniedAuth >= 20 {
+			c.Level, c.Title = Warn, "Nhiều lần sai mật khẩu Redis"
+			c.Detail = "Redis chỉ nghe trên 127.0.0.1: một chương trình trên VPS dùng sai mật khẩu hoặc đang dò mật khẩu."
+			c.Hint = "Kiểm tra cấu hình Redis của các project; đổi mật khẩu Redis nếu nghi bị lộ."
+		}
+	}
+	out = append(out, c)
+
+	c = rpc.HealthCheck{Key: "redis:persist", Group: "redis", Where: "Redis", Title: "Ghi dữ liệu xuống đĩa", Link: link}
+	if (r.RDBStatus != "" && r.RDBStatus != "ok") || (r.AOFEnabled && r.AOFStatus != "" && r.AOFStatus != "ok") {
+		c.Level, c.Title = Crit, "Redis không ghi được dữ liệu xuống đĩa"
+		c.Value = "RDB: " + r.RDBStatus
+		if r.AOFEnabled {
+			c.Value += ", AOF: " + r.AOFStatus
+		}
+		c.Detail = "Thường do ổ đĩa đầy hoặc thiếu RAM để fork. Redis có thể từ chối lệnh ghi cho tới khi ghi được."
+		c.Hint = "Kiểm tra dung lượng ổ đĩa và RAM; xem Nhật ký Redis."
+	}
+	out = append(out, c)
+	return out
+}
+
+func securityChecks(s Security) []rpc.HealthCheck {
+	var out []rpc.HealthCheck
+	c := rpc.HealthCheck{Key: "sec:firewall", Group: "security", Where: "Firewall", Title: "Firewall đang bật", Link: "/security"}
+	if !s.FirewallUp {
+		c.Level, c.Title = Crit, "Firewall không hoạt động"
+		c.Detail = "Mọi port đang nghe trên VPS có thể bị truy cập từ Internet."
+		c.Hint = "Chạy: vpanel firewall apply, rồi vpanel doctor."
+	}
+	out = append(out, c)
+
+	c = rpc.HealthCheck{Key: "sec:panel", Group: "security", Where: "Đăng nhập panel", Title: "Không có dò mật khẩu", Link: "/security"}
+	if s.PanelFails > 0 {
+		c.Level = Info
+		c.Title = "Có đăng nhập sai"
+		c.Value = fmt.Sprintf("%d lần sai từ %d IP trong 10 phút", s.PanelFails, s.PanelFailIPs)
+		if s.PanelFails >= 10 {
+			c.Level, c.Title = Warn, "Panel đang bị dò mật khẩu"
+			c.Detail = "Có người biết đường dẫn bí mật của panel và đang thử mật khẩu. IP thử sai nhiều sẽ bị chặn tự động; 2FA vẫn bảo vệ tài khoản."
+			c.Hint = "Nếu không phải bạn: đổi đường dẫn bí mật (vpanel set-entrance) và cân nhắc chỉ cho phép IP của bạn."
+		}
+	}
+	out = append(out, c)
+
+	c = rpc.HealthCheck{Key: "sec:ssh", Group: "security", Where: "SSH", Title: "Không có dò mật khẩu", Link: "/security"}
+	if s.SSHFails > 0 {
+		c.Level = Info
+		c.Title = "Có đăng nhập SSH sai"
+		c.Value = fmt.Sprintf("%d kết nối thất bại từ %d IP trong 10 phút", s.SSHFails, s.SSHFailIPs)
+		c.Detail = "Bot trên Internet quét SSH liên tục; IP thử sai nhiều sẽ bị chặn khỏi port SSH."
+		if s.SSHPassword && s.SSHFails >= 20 {
+			c.Level, c.Title = Warn, "SSH đang bị dò mật khẩu"
+			c.Detail = "SSH đang cho phép đăng nhập bằng mật khẩu, nên dò mật khẩu có thể thành công nếu mật khẩu yếu."
+			c.Hint = "Dùng SSH key rồi tắt đăng nhập bằng mật khẩu (PasswordAuthentication no)."
+		}
+	}
+	out = append(out, c)
+
+	if s.NewBans1h >= 5 {
+		out = append(out, rpc.HealthCheck{Key: "sec:bans", Group: "security", Where: "Firewall", Level: Info,
+			Title: "Nhiều IP bị chặn", Value: fmt.Sprintf("%d IP bị chặn trong 1 giờ qua", s.NewBans1h), Link: "/security",
+			Detail: "Nhiều máy đang dò quét hoặc dò mật khẩu cùng lúc; firewall đã chặn chúng."})
+	}
+	return out
+}
+
+func maxLevel(a, b string) string {
+	if Worse(a, b) {
+		return a
+	}
+	return b
+}

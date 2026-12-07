@@ -52,6 +52,27 @@ func dbFail(err error) error {
 	return rpc.NewError(http.StatusBadRequest, "db_error", firstLineOf(err))
 }
 
+const keyMariaOverrides = "mariadb.overrides"
+
+// mariaOverrides are the administrator's configuration overrides.
+func (c *Core) mariaOverrides(ctx context.Context) map[string]string {
+	m := map[string]string{}
+	_, _ = c.db.SettingJSON(ctx, keyMariaOverrides, &m)
+	return m
+}
+
+// mariaOptions is the configuration the panel writes: automatic values for
+// this VPS with the administrator's overrides on top.
+func (c *Core) mariaOptions(ctx context.Context) mariadb.Options {
+	auto := mariadb.DefaultOptions(c.mariaTuning())
+	o, err := mariadb.ApplyOverrides(auto, c.mariaOverrides(ctx), c.memMB())
+	if err != nil {
+		c.log.Warn("stored MariaDB overrides are invalid, using automatic values", "err", err)
+		return auto
+	}
+	return o
+}
+
 func (c *Core) mariaTuning() tuner.MariaDB {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -118,17 +139,22 @@ func (c *Core) servicesList(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rp
 		md.Installed, md.Version, md.Series = true, v, mariadb.SeriesOf(v)
 		md.State, md.MemoryMB = c.unitInfo(ctx, mariadb.Unit)
 		md.Upgrades = c.maria.Upgrades(ctx, v)
+		md.Enabled = c.unitEnabled(ctx, mariadb.Unit)
 	} else if !c.dev {
 		md.Versions = c.maria.Available(ctx)
 	}
 	md.Job = c.jobs.Latest("install:mariadb")
+	md.LogSources, md.DataDir = logSources("mariadb"), "/var/lib/mysql"
 	rd := rpc.Service{Name: "redis", Title: "Redis", Listen: redisd.Addr, State: "absent",
 		Versions: []string{}, Upgrades: []string{}, Source: "packages.redis.io (kho chính thức của Redis)"}
 	if v, ok := c.redis.Installed(ctx); ok {
 		rd.Installed, rd.Version = true, v
 		rd.State, rd.MemoryMB = c.unitInfo(ctx, c.redis.Unit(ctx))
+		rd.Enabled = c.unitEnabled(ctx, c.redis.Unit(ctx))
+		rd.DataDir = c.redis.DataDir(ctx)
 	}
 	rd.Job = c.jobs.Latest("install:redis")
+	rd.LogSources = logSources("redis")
 	out.Services = []rpc.Service{md, rd}
 	return out, nil
 }
@@ -165,7 +191,7 @@ func (c *Core) serviceInstall(ctx context.Context, call *rpc.Call, req *rpc.Serv
 			return nil, rpc.Invalid("Phiên bản MariaDB không hợp lệ")
 		}
 		title = "Cài MariaDB " + series
-		t := c.mariaTuning()
+		t := c.mariaOptions(ctx)
 		fn = func(ctx context.Context, log jobs.Log) error { return c.maria.Install(ctx, log, series, t, c.hostname) }
 	case "redis":
 		if _, ok := c.redis.Installed(ctx); ok {
@@ -223,7 +249,7 @@ func (c *Core) serviceUpgrade(ctx context.Context, call *rpc.Call, req *rpc.Serv
 	if !allowed {
 		return nil, rpc.Invalid("Không nâng được từ " + mariadb.SeriesOf(v) + " lên " + req.Version)
 	}
-	t := c.mariaTuning()
+	t := c.mariaOptions(ctx)
 	from := mariadb.SeriesOf(v)
 	j, err := c.jobs.Start("upgrade", "install:mariadb", "Nâng MariaDB "+from+" lên "+req.Version,
 		func(ctx context.Context, log jobs.Log) error {
@@ -267,9 +293,9 @@ func (c *Core) serviceAction(ctx context.Context, call *rpc.Call, req *rpc.Servi
 		return nil, errNotInstalled
 	}
 	switch req.Action {
-	case "start", "stop", "restart":
+	case "start", "stop", "restart", "enable", "disable":
 	default:
-		return nil, rpc.Invalid("Hành động phải là start, stop hoặc restart")
+		return nil, rpc.Invalid("Hành động phải là start, stop, restart, enable hoặc disable")
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -295,7 +321,7 @@ func (c *Core) jobGet(_ context.Context, _ *rpc.Call, req *rpc.JobReq) (*rpc.Job
 // ---- MariaDB ----
 
 func (c *Core) mariaStatus(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.MariaDBStatus, error) {
-	st, err := c.maria.Status(ctx, c.mariaTuning())
+	st, err := c.maria.Status(ctx, c.mariaOptions(ctx).MariaDB)
 	return st, dbFail(err)
 }
 
@@ -373,7 +399,7 @@ func (c *Core) mariaTune(ctx context.Context, call *rpc.Call, _ *rpc.Empty) (*rp
 	if _, ok := c.maria.Installed(ctx); !ok {
 		return nil, errNotInstalled
 	}
-	t := c.mariaTuning()
+	t := c.mariaOptions(ctx)
 	err := c.maria.ApplyConfig(ctx, t)
 	c.record(ctx, call, "mariadb.tune", "", "buffer pool "+strconv.Itoa(t.BufferPoolMB)+" MB", err == nil)
 	if err != nil {

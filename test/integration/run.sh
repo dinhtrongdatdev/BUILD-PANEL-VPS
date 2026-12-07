@@ -298,8 +298,11 @@ expect "and is in the recycle bin"                 '"name":"new.html"' "$(papi G
 
 expect "stop accepted"                             '"state":"stopped"' "$(papi POST /api/projects/demo/action '{"action":"stop"}')"
 refute "stopped means stopped (no auto-restart)"   vps systemctl is-active --quiet "$APP"
+refute "and it stays stopped after a reboot"       vps systemctl is-enabled --quiet "$APP"
+expect "the health page does not call it a failure" '"key":"app:demo","group":"services","where":"Project demo","title":"Đang tắt","level":"info"' "$(papi GET /api/health)"
 papi POST /api/projects/demo/action '{"action":"start"}' >/dev/null; sleep 2
 check  "started again"                             vps systemctl is-active --quiet "$APP"
+check  "and starts at boot again"                  vps systemctl is-enabled --quiet "$APP"
 expect "settings change is applied"                '"port":8090' \
   "$(papi POST /api/projects/demo "{\"exec\":\"$D/server\",\"port\":8090,\"memory_max_mb\":96,\"env\":[{\"key\":\"GREETING\",\"value\":\"hello\"}]}")"
 sleep 2
@@ -412,7 +415,56 @@ expect "memory limit changed from the panel"       '"maxmemory_mb":128' \
   "$(papi POST /api/redis/settings '{"password_enabled":true,"maxmemory_mb":128,"policy":"allkeys-lru"}')"
 expect "and applied"                               "134217728" "$(vsh "REDISCLI_AUTH='$RPW' $CLI -h 127.0.0.1 CONFIG GET maxmemory 2>&1")"
 expect "the settings file is not world-readable"   "640" "$(vsh 'stat -c %a /etc/redis/vpanel.conf /etc/valkey/vpanel.conf 2>/dev/null | head -1')"
+
+# Managing the apps: logs, configuration, start at boot, uninstall.
+expect "MariaDB's journal can be read"             '"entries":[{' "$(papi GET '/api/services/mariadb/logs?lines=20')"
+expect "and its slow query log"                    '"cursor":' "$(papi GET '/api/services/mariadb/logs?source=slow')"
+expect "Redis's own log file too"                  '"entries":[{' "$(papi GET '/api/services/redis/logs?source=file')"
+expect "a made-up log source is refused"           '"code":"invalid"' "$(papi GET '/api/services/mariadb/logs?source=passwd')"
+expect "a forged log cursor is refused"            '"code":"invalid"' "$(papi GET '/api/services/redis/logs?source=file&after=..%2Fetc')"
+expect "the configuration form lists the settings" '"key":"max_connections"' "$(papi GET /api/services/mariadb/config)"
+papi elevate >/dev/null
+expect "a setting changed from the form"           '"value":"77"' \
+  "$(papi POST /api/services/mariadb/config '{"values":{"max_connections":"77"},"custom":"[mysqld]\nmax_user_connections = 33\n"}')"
+expect "is in effect"                              "77" "$(vps mariadb -N -e 'SELECT @@max_connections')"
+expect "the extra settings too"                    "33" "$(vps mariadb -N -e 'SELECT @@max_user_connections')"
+expect "the security settings still win"           "OFF" "$(vps mariadb -N -e "SHOW GLOBAL VARIABLES LIKE 'local_infile'")"
+expect "an !include is refused"                    '"code":"invalid"' "$(papi POST /api/services/mariadb/config '{"values":{},"custom":"!includedir /tmp\n"}')"
+expect "a value out of range is refused"           '"code":"invalid"' "$(papi POST /api/services/mariadb/config '{"values":{"max_connections":"999999"}}')"
+bad_cfg="$(papi POST /api/services/mariadb/config '{"values":{"max_connections":"77"},"custom":"[mysqld]\nno_such_option_xyz = 1\n"}')"
+absent "a setting MariaDB rejects is not accepted" '"key":"max_connections"' "$bad_cfg"
+check  "MariaDB is running on the old settings"    vps systemctl is-active --quiet mariadb
+expect "which are back in place"                   "33" "$(vps mariadb -N -e 'SELECT @@max_user_connections')"
+expect "back to automatic values"                  '"value":""' "$(papi POST /api/services/mariadb/config '{"values":{},"custom":""}')"
+expect "Redis persistence switched on from the form" "yes" \
+  "$(papi POST /api/services/redis/config '{"values":{"appendonly":"on"},"custom":""}' >/dev/null; vsh "REDISCLI_AUTH='$RPW' $CLI -h 127.0.0.1 CONFIG GET appendonly 2>&1")"
+expect "a Redis directive that could take over is refused" '"code":"invalid"' \
+  "$(papi POST /api/services/redis/config '{"values":{},"custom":"loadmodule /tmp/evil.so\n"}')"
+RUNIT="$(vsh 'systemctl list-unit-files redis-server.service valkey-server.service --no-legend | head -1 | cut -d" " -f1')"
+# Hardening of the two services.
+expect "MariaDB's unit is hardened"                "NoNewPrivileges=yes" "$(vps systemctl show mariadb -p NoNewPrivileges)"
+expect "and the kernel kills projects before it"   "OOMScoreAdjust=-300" "$(vps systemctl show mariadb -p OOMScoreAdjust)"
+expect "loopback is never locked out of MariaDB"   "1000000" "$(vps mariadb -N -e 'SELECT @@max_connect_errors')"
+expect "Redis's unit is hardened"                  "OOMScoreAdjust=-200" "$(vps systemctl show "$RUNIT" -p OOMScoreAdjust)"
+expect "Redis refuses to move its files (CONFIG SET dir)" "protected config" \
+  "$(vsh "REDISCLI_AUTH='$RPW' $CLI -h 127.0.0.1 CONFIG SET dir /root 2>&1")"
+expect "and refuses DEBUG"                         "DEBUG command not allowed" "$(vsh "REDISCLI_AUTH='$RPW' $CLI -h 127.0.0.1 DEBUG SLEEP 0 2>&1")"
+papi POST /api/services/redis/action '{"action":"disable"}' >/dev/null
+refute "Redis no longer starts at boot"            vps systemctl is-enabled --quiet "$RUNIT"
+expect "the panel shows it"                        '"enabled":false' "$(papi GET /api/services | grep -o '"name":"redis".*')"
+papi POST /api/services/redis/action '{"action":"enable"}' >/dev/null
+check  "and starts at boot again"                  vps systemctl is-enabled --quiet "$RUNIT"
+J="$(papi POST /api/services/redis/uninstall '{"keep_data":false}' | job_id)"
+expect "Redis uninstalled"                         "done" "$(job_wait "$J")"
+refute "its package is gone"                       vsh 'dpkg-query -W -f="\${Status}" redis-server 2>/dev/null | grep -q " installed"'
+refute "its data is gone"                          vps test -d /var/lib/redis
+refute "nothing listens on 6379"                   vsh 'ss -ltnH sport = :6379 | grep -q .'
+J="$(papi POST /api/services/redis/install | job_id)"
+expect "and installed again"                       "done" "$(job_wait "$J")"
+expect "with a new password"                       '"password_enabled":true' "$(papi GET /api/redis)"
 audit="$(api '/api/audit?q=.&limit=200')"
+expect "configuration changes are audited"         'mariadb.config' "$audit"
+expect "uninstalls are audited"                    'service.uninstall' "$audit"
 expect "database actions are in the audit log"     'mariadb.create' "$audit"
 expect "service installs are in the audit log"     'service.install' "$audit"
 
@@ -441,6 +493,25 @@ expect "the fifth failure triggers a ban notice" '"code":"banned"'     "$(cat "$
 refute "the guesser is cut off at the firewall"  att "nc -z -w 3 $IP $PORT"
 expect "the guesser is listed as banned"         "$AIP"                "$(api /api/firewall/status)"
 expect "failed logins are in the login history"  '"ok":false'          "$(api /api/logins)"
+# 3. SSH password guessing. The core reads sshd's log itself, so the ban
+# covers every port.
+check  "before guessing, the attacker reaches SSH" att "nc -z -w 3 $IP 22"
+# A few more than the threshold: the SSH rate limit may drop some.
+att "for i in \$(seq 1 14); do ssh -n -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+       -o ConnectTimeout=4 guess\$i@$IP true; done >/dev/null 2>&1; true"
+banned=""
+for _ in $(seq 1 20); do
+  if vps nft list set inet vpanel_ban ban4 2>/dev/null | grep -qF "$AIP"; then banned=1; break; fi
+  sleep 3
+done
+[[ -n "$banned" ]] && ok "the SSH guesser is in the all-ports ban set" || bad "the SSH guesser was not banned ($(vsh "journalctl -t sshd -t sshd-session -t sshd-auth -n 6 -o cat --no-pager" | tr '\n' ' ' | cut -c1-300))"
+refute "the SSH guesser is cut off from SSH"     att "nc -z -w 3 $IP 22"
+check  "other machines still reach SSH"          obs "nc -z -w 3 $IP 22"
+H="$(papi GET /api/health)"
+SF="$(grep -oE '"ssh_fails":[0-9]+' <<<"$H" | cut -d: -f2)"
+[[ "${SF:-0}" -ge 10 ]] && ok "the health page counts the SSH failures ($SF)" || bad "the health page counts ${SF:-no} SSH failures"
+expect "and names the attacker"                  "\"ip\":\"$AIP\"" "$H"
+expect "the reason is in the ban list"           'SSH' "$(api /api/firewall/status)"
 
 # ---------------------------------------------------------------------------
 step "Crash recovery"
@@ -493,7 +564,7 @@ check  "core active after reboot"     vps systemctl is-active --quiet vpanel-cor
 check  "web active after reboot"      vps systemctl is-active --quiet vpanel-web
 check  "firewall active after reboot" vps systemctl is-active --quiet vpanel-firewall
 expect "ruleset loaded at boot"       "policy drop" "$(vps nft list table inet vpanel 2>&1)"
-expect "ban restored after reboot"    "$AIP" "$(vps nft list set inet vpanel_ban pban4 2>&1)"
+expect "ban restored after reboot"    "$AIP" "$(vps nft list set inet vpanel_ban ban4 2>&1)"
 refute "the attacker is still locked out" att "nc -z -w 3 $IP $PORT"
 check  "everyone else can still connect"  obs "nc -z -w 3 $IP $PORT"
 ov="$(vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$NEWPASS" 2>&1)" && ok "sign-in works after the reboot" || bad "sign-in after reboot failed: $ov"
@@ -528,6 +599,7 @@ done
 # without opening the log (one line per message, %0A for line breaks).
 if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
   echo "::notice title=vpanel doctor on Ubuntu ${UBUNTU}::$(vps vpanel doctor 2>&1 | annot)"
+  echo "::notice title=MariaDB option files on Ubuntu ${UBUNTU}::$(vsh 'echo "my.cnf -> $(readlink -f /etc/mysql/my.cnf)"; grep -hvE "^[#;]|^$" /etc/mysql/my.cnf | head -8; ls -l /etc/mysql/mariadb.conf.d/ /etc/mysql/conf.d/ 2>&1 | grep -v "^total"; update-alternatives --query my.cnf 2>&1 | grep -E "^(Value|Best)"; echo "--- mariadbd --print-defaults:"; mariadbd --print-defaults 2>&1 | tr " " "\n" | grep -iE "buffer_pool|infile|secure|bind|connect_errors" | tr "\n" " "; echo; systemctl cat mariadb 2>/dev/null | grep -E "^(ExecStart|Environment|User)="' 2>&1 | annot)"
   if [[ $FAILED -gt 0 ]]; then
     echo "::error title=Integration on Ubuntu ${UBUNTU} - ${FAILED} check(s) failed::${FAILS}"
     echo "::warning title=service logs (Ubuntu ${UBUNTU})::$(vsh 'journalctl -u vpanel-core -u vpanel-web -u vpanel-firewall --no-pager -n 40 -o cat' 2>&1 | annot)"

@@ -259,3 +259,18 @@ func Codename() string {
 	}
 	return ""
 }
+
+// Remove uninstalls packages, keeping their configuration files.
+func (m *Manager) Remove(ctx context.Context, log Log, pkgs ...string) error {
+	var present []string
+	for _, p := range pkgs {
+		if _, ok := m.Installed(ctx, p); ok {
+			present = append(present, p)
+		}
+	}
+	if len(present) == 0 {
+		return nil
+	}
+	log.Printf("$ apt-get remove %s", strings.Join(present, " "))
+	return m.run.RunStream(ctx, execx.Stream{Stdout: log, Stderr: log}, "apt-get", append([]string{"remove", "-y", "-q"}, present...)...)
+}

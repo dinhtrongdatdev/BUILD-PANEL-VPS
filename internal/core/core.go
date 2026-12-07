@@ -71,6 +71,7 @@ type Core struct {
 	maria       *mariadb.Manager
 	redis       *redisd.Manager
 	fs          *files.Manager
+	mon         *monitor
 	projMu      sync.Mutex // serialises changes to projects
 	// decoy holds the cost parameters of the stored password hash; the
 	// unknown-user decoy check is made to cost exactly the same.
@@ -109,6 +110,7 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 		idle:    defaultIdle,
 		// At most a burst of 30 bans, then one every two seconds.
 		banCap: &rateCap{rate: 0.5, burst: 30},
+		mon:    newMonitor(),
 	}
 	fsm, err := files.New(paths.WWWBase(), !dev)
 	if err != nil {
@@ -264,6 +266,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	go c.sampler.Run(ctx)
 	go c.janitor(ctx)
 	go c.autoBackups(ctx)
+	go c.watchHealth(ctx)
 	// Projects from 0.2 move to the aaPanel-style layout.
 	c.migrateProjects(ctx)
 	// A firewall change that was never confirmed must not outlive its timer
@@ -336,6 +339,13 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MServiceInstall, rpc.LevelElevated, c.serviceInstall)
 	rpc.Register(s, rpc.MServiceAction, rpc.LevelSession, c.serviceAction)
 	rpc.Register(s, rpc.MServiceUpgrade, rpc.LevelElevated, c.serviceUpgrade)
+	rpc.Register(s, rpc.MServiceLogs, rpc.LevelSession, c.serviceLogs)
+	rpc.Register(s, rpc.MHealth, rpc.LevelSession, c.healthStatus)
+	rpc.Register(s, rpc.MHealthIncidents, rpc.LevelSession, c.healthIncidents)
+	rpc.Register(s, rpc.MHealthHistory, rpc.LevelSession, c.healthHistory)
+	rpc.Register(s, rpc.MServiceConfig, rpc.LevelSession, c.serviceConfig)
+	rpc.Register(s, rpc.MServiceConfigSet, rpc.LevelElevated, c.serviceConfigSet)
+	rpc.Register(s, rpc.MServiceUninstall, rpc.LevelElevated, c.serviceUninstall)
 	rpc.Register(s, rpc.MJobGet, rpc.LevelSession, c.jobGet)
 	rpc.Register(s, rpc.MMariaDB, rpc.LevelSession, c.mariaStatus)
 	rpc.Register(s, rpc.MMariaDBCreate, rpc.LevelSession, c.mariaCreate)
@@ -406,6 +416,9 @@ func (c *Core) prune(ctx context.Context) {
 		{"DELETE FROM security_events WHERE ts < ?", []any{now - 30*86400}},
 		// Expired bans are kept a week so repeat offenders get longer bans.
 		{"DELETE FROM bans WHERE until < ?", []any{now - 7*86400}},
+		{"DELETE FROM metrics WHERE t < ?", []any{now - int64(metricsKeep.Seconds())}},
+		{"DELETE FROM incidents WHERE ended > 0 AND ended < ?", []any{now - int64(incidentsKeep.Seconds())}},
+		{"DELETE FROM incidents WHERE id <= (SELECT MAX(id) FROM incidents) - ?", []any{20000}},
 		// Hard ceilings: these tables grow with attacker activity, so age
 		// alone must not be what bounds them.
 		{"DELETE FROM security_events WHERE id <= (SELECT MAX(id) FROM security_events) - ?", []any{maxEventRows}},
@@ -430,4 +443,7 @@ func (c *Core) record(ctx context.Context, call *rpc.Call, action, target, detai
 	if err := c.audit.Append(ctx, e); err != nil {
 		c.log.Error("audit append failed", "action", action, "err", err)
 	}
+	// Whatever the administrator just did may have changed what the
+	// health page should say.
+	c.mon.invalidate()
 }

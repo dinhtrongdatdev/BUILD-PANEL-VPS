@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -29,6 +27,11 @@ type Settings struct {
 	Password        string `json:"password"`
 	MaxMemoryMB     int    `json:"maxmemory_mb"`
 	Policy          string `json:"policy"`
+	// AppendOnly writes every change to disk (AOF): nothing is lost on a
+	// crash, at the cost of more disk writes.
+	AppendOnly bool `json:"appendonly"`
+	// NoSnapshots turns off periodic RDB snapshots (on by default).
+	NoSnapshots bool `json:"no_snapshots"`
 }
 
 var Policies = map[string]bool{
@@ -96,22 +99,6 @@ func (m *Manager) Installed(ctx context.Context) (string, bool) {
 	return v, ok
 }
 
-// Render produces the panel's include file. It is read after the main
-// file, so its directives win.
-func Render(s Settings) string {
-	var b strings.Builder
-	b.WriteString("# Managed by VPanel. Change it in the panel; this file is rewritten.\n")
-	b.WriteString("bind 127.0.0.1 -::1\n")
-	b.WriteString("protected-mode yes\n")
-	b.WriteString("port 6379\n")
-	fmt.Fprintf(&b, "maxmemory %dmb\n", s.MaxMemoryMB)
-	fmt.Fprintf(&b, "maxmemory-policy %s\n", s.Policy)
-	if s.PasswordEnabled {
-		fmt.Fprintf(&b, "requirepass %s\n", s.Password)
-	}
-	return b.String()
-}
-
 // Fingerprint of the Redis package signing key (packages.redis.io/gpg; the
 // same key is published on keyserver.ubuntu.com and keys.openpgp.org).
 const Fingerprint = "54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C"
@@ -151,54 +138,6 @@ func (m *Manager) Install(ctx context.Context, log pkgs.Log, s Settings) error {
 }
 
 var reCodename = regexp.MustCompile(`^[a-z]{3,20}$`)
-
-// Apply writes the include file and restarts the server.
-func (m *Manager) Apply(ctx context.Context, log pkgs.Log, s Settings) error {
-	f, _, ok := m.detect(ctx)
-	if !ok {
-		return errors.New("Redis chưa được cài")
-	}
-	main := filepath.Join(f.dir, f.main)
-	inc := filepath.Join(f.dir, "vpanel.conf")
-	// The file holds the password: readable by root and the server only.
-	if err := os.WriteFile(inc+".tmp", []byte(Render(s)), 0o640); err != nil {
-		return err
-	}
-	if err := os.Chmod(inc+".tmp", 0o640); err != nil {
-		return err
-	}
-	_, _ = m.run.Run(ctx, "chown", "root:"+f.user, inc+".tmp")
-	if err := os.Rename(inc+".tmp", inc); err != nil {
-		return err
-	}
-	cur, err := os.ReadFile(main)
-	if err != nil {
-		return err
-	}
-	line := "include " + inc
-	if !strings.Contains(string(cur), "\n"+line+"\n") {
-		add := "\n# Added by VPanel: its settings come last and win.\n" + line + "\n"
-		if err := os.WriteFile(main, append(cur, []byte(add)...), 0o640); err != nil {
-			return err
-		}
-	}
-	if log != nil {
-		log.Printf("Cấu hình: chỉ nghe 127.0.0.1, giới hạn %d MB, %s, mật khẩu %v", s.MaxMemoryMB, s.Policy, s.PasswordEnabled)
-	}
-	if _, err := m.run.Run(ctx, "systemctl", "enable", f.unit); err != nil {
-		return err
-	}
-	if _, err := m.run.Run(ctx, "systemctl", "restart", f.unit); err != nil {
-		return err
-	}
-	for i := 0; i < 20; i++ {
-		if _, err = m.info(s); err == nil {
-			return nil
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	return fmt.Errorf("Redis không trả lời sau khi khởi động lại: %w", err)
-}
 
 // info talks RESP to the server: AUTH (if needed) then INFO.
 func (m *Manager) info(s Settings) (map[string]string, error) {
@@ -306,3 +245,6 @@ func (m *Manager) Status(ctx context.Context, s Settings) *rpc.RedisStatus {
 	}
 	return st
 }
+
+// Info returns Redis's INFO fields (everything, as text).
+func (m *Manager) Info(s Settings) (map[string]string, error) { return m.info(s) }

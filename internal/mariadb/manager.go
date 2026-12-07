@@ -154,7 +154,7 @@ func (m *Manager) addRepo(ctx context.Context, log pkgs.Log, series string) erro
 }
 
 // Upgrade moves to a newer series. The caller backs everything up first.
-func (m *Manager) Upgrade(ctx context.Context, log pkgs.Log, series string, t tuner.MariaDB) error {
+func (m *Manager) Upgrade(ctx context.Context, log pkgs.Log, series string, t Options) error {
 	ver, ok := m.Installed(ctx)
 	if !ok {
 		return ErrNotInstalled
@@ -234,7 +234,7 @@ func (m *Manager) active(ctx context.Context) bool {
 
 // Install adds the official repository, installs the server, hardens it and
 // applies the tuned configuration.
-func (m *Manager) Install(ctx context.Context, log pkgs.Log, series string, t tuner.MariaDB, hostname string) error {
+func (m *Manager) Install(ctx context.Context, log pkgs.Log, series string, t Options, hostname string) error {
 	if !ValidSeries(series) {
 		return fmt.Errorf("phiên bản MariaDB không hợp lệ: %q", series)
 	}
@@ -272,30 +272,113 @@ func (m *Manager) Install(ctx context.Context, log pkgs.Log, series string, t tu
 	return nil
 }
 
-// ApplyConfig writes the tuned drop-in and restarts MariaDB. If it does not
-// come back, the previous file is restored and MariaDB restarted with it.
-func (m *Manager) ApplyConfig(ctx context.Context, t tuner.MariaDB) error {
-	old, oldErr := os.ReadFile(ConfPath)
-	if err := os.MkdirAll(filepath.Dir(ConfPath), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(ConfPath+".tmp", []byte(RenderConfig(t)), 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(ConfPath+".tmp", ConfPath); err != nil {
-		return err
-	}
-	if err := m.restartHealthy(ctx); err == nil {
-		return nil
+// fileState remembers a file's content (or absence) so it can be put back.
+type fileState struct {
+	path    string
+	data    []byte
+	existed bool
+}
+
+func snapshot(path string) fileState {
+	b, err := os.ReadFile(path)
+	return fileState{path: path, data: b, existed: err == nil}
+}
+
+func (f fileState) restore() {
+	if f.existed {
+		_ = os.WriteFile(f.path, f.data, 0o644)
 	} else {
-		if oldErr == nil {
-			_ = os.WriteFile(ConfPath, old, 0o644)
-		} else {
-			_ = os.Remove(ConfPath)
-		}
-		_ = m.restartHealthy(ctx)
-		return fmt.Errorf("MariaDB không khởi động được với cấu hình mới, đã khôi phục cấu hình cũ: %w", err)
+		_ = os.Remove(f.path)
 	}
+}
+
+func writeConf(path, content string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path+".tmp", []byte(content), 0o644); err != nil {
+		return err
+	}
+	if err := os.Chmod(path+".tmp", 0o644); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
+// ApplyConfig writes the panel's drop-in and restarts MariaDB. If it does
+// not come back, the previous file is restored and MariaDB restarted.
+func (m *Manager) ApplyConfig(ctx context.Context, o Options) error {
+	return m.applyFiles(ctx, map[string]string{ConfPath: RenderConfig(o), DropInPath: DropIn})
+}
+
+// ApplyAll writes the panel's drop-in and the administrator's extra file
+// together, with the same rollback.
+func (m *Manager) ApplyAll(ctx context.Context, o Options, custom string) error {
+	if err := ValidCustom(custom); err != nil {
+		return err
+	}
+	files := map[string]string{ConfPath: RenderConfig(o), DropInPath: DropIn}
+	if strings.TrimSpace(custom) == "" {
+		files[CustomPath] = ""
+	} else {
+		files[CustomPath] = customHeader + strings.TrimRight(custom, "\n") + "\n"
+	}
+	return m.applyFiles(ctx, files)
+}
+
+func (m *Manager) applyFiles(ctx context.Context, files map[string]string) error {
+	var saved []fileState
+	for path, content := range files {
+		saved = append(saved, snapshot(path))
+		var err error
+		if content == "" {
+			if err = os.Remove(path); os.IsNotExist(err) {
+				err = nil
+			}
+		} else {
+			err = writeConf(path, content)
+		}
+		if err != nil {
+			for _, f := range saved {
+				f.restore()
+			}
+			return err
+		}
+	}
+	_, unitChanged := files[DropInPath]
+	if unitChanged {
+		_, _ = m.run.Run(ctx, "systemctl", "daemon-reload")
+	}
+	err := m.restartHealthy(ctx)
+	if err == nil {
+		return nil
+	}
+	for _, f := range saved {
+		f.restore()
+	}
+	if unitChanged {
+		_, _ = m.run.Run(ctx, "systemctl", "daemon-reload")
+	}
+	_ = m.restartHealthy(ctx)
+	return fmt.Errorf("MariaDB không khởi động được với cấu hình mới, đã khôi phục cấu hình cũ: %w", err)
+}
+
+// Custom returns the administrator's extra configuration (without the
+// header line the panel adds).
+func Custom() string {
+	b, err := os.ReadFile(CustomPath)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(string(b), customHeader)
+}
+
+const customHeader = "# Extra settings maintained in VPanel.\n"
+
+// Effective returns the panel's drop-in as it is on disk.
+func Effective() string {
+	b, _ := os.ReadFile(ConfPath)
+	return string(b)
 }
 
 func (m *Manager) restartHealthy(ctx context.Context) error {
@@ -616,3 +699,56 @@ func (m *Manager) Exists(ctx context.Context, db string) (bool, error) {
 	}
 	return strings.TrimSpace(out) != "0", nil
 }
+
+// sqlCounters reads what the health page watches. Every value is an integer.
+const sqlCounters = `SELECT VARIABLE_NAME, VARIABLE_VALUE FROM information_schema.GLOBAL_STATUS
+ WHERE VARIABLE_NAME IN ('THREADS_CONNECTED','MAX_USED_CONNECTIONS','CONNECTION_ERRORS_MAX_CONNECTIONS',
+ 'ACCESS_DENIED_ERRORS','SLOW_QUERIES','UPTIME');
+SELECT 'MAX_CONNECTIONS', @@max_connections;
+SELECT 'APP_DATABASES', COUNT(*) FROM information_schema.SCHEMATA
+ WHERE SCHEMA_NAME NOT IN ('mysql','information_schema','performance_schema','sys');
+`
+
+// Counters returns MariaDB's status counters by upper-case name; nil when
+// it is not installed or not running.
+func (m *Manager) Counters(ctx context.Context) (map[string]int64, error) {
+	if err := m.ready(ctx); err != nil {
+		return nil, err
+	}
+	out, err := m.exec(ctx, sqlCounters)
+	if err != nil {
+		return nil, err
+	}
+	c := map[string]int64{}
+	for _, l := range strings.Split(out, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(l), "\t")
+		if !ok {
+			continue
+		}
+		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+			c[strings.ToUpper(k)] = n
+		}
+	}
+	return c, nil
+}
+
+// NewestBackup is the time of the most recent backup file (zero if none).
+func (m *Manager) NewestBackup() time.Time {
+	var t time.Time
+	entries, err := os.ReadDir(m.BackupDir)
+	if err != nil {
+		return t
+	}
+	for _, e := range entries {
+		if !reBackup.MatchString(e.Name()) {
+			continue
+		}
+		if info, err := e.Info(); err == nil && info.ModTime().After(t) {
+			t = info.ModTime()
+		}
+	}
+	return t
+}
+
+// Running reports whether the server is up.
+func (m *Manager) Running(ctx context.Context) bool { return m.active(ctx) }

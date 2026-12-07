@@ -263,4 +263,37 @@ CREATE TABLE projects (
   created_at INTEGER NOT NULL
 ) WITHOUT ROWID;
 `,
+	// 7: health. A ban's scope (0 = panel port, 1 = every port: decided from
+	// what the core saw itself, such as SSH password guessing). Incidents are
+	// periods during which a check was warn or crit. Metrics hold one row a
+	// minute for the history charts.
+	`
+ALTER TABLE bans ADD COLUMN scope INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE incidents (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  key     TEXT NOT NULL,
+  level   TEXT NOT NULL,
+  place   TEXT NOT NULL,
+  title   TEXT NOT NULL,
+  value   TEXT NOT NULL,
+  started INTEGER NOT NULL,
+  ended   INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX incidents_open ON incidents(ended, key);
+CREATE TABLE metrics (
+  t         INTEGER PRIMARY KEY,
+  cpu       REAL NOT NULL,
+  mem       REAL NOT NULL,
+  swap      REAL NOT NULL,
+  load      REAL NOT NULL,
+  disk      REAL NOT NULL,
+  rx        REAL NOT NULL,
+  tx        REAL NOT NULL,
+  dread     REAL NOT NULL,
+  dwrite    REAL NOT NULL,
+  db_conns  REAL NOT NULL,
+  redis_mem REAL NOT NULL,
+  fails     REAL NOT NULL
+);
+`,
 }

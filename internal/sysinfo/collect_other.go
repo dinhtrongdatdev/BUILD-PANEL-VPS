@@ -72,3 +72,9 @@ func (s *Sampler) topProcs(int) []Proc {
 		{PID: 590, Name: "vpanel", User: "root", CPUPct: 0.2, RSSMB: 21.5},
 	}
 }
+
+// OOMKills is not available outside Linux.
+func OOMKills() (uint64, bool) { return 0, false }
+
+// ClockSynced is unknown outside Linux.
+func ClockSynced() (synced, known bool) { return false, false }

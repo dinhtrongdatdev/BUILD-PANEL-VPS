@@ -77,11 +77,14 @@ const knownAdminWindow = 30 * 24 * time.Hour
 
 // knownAdminKey reports whether the administrator completed a full sign-in
 // (password and 2FA) from this key recently. A live session implies it.
+// A successful SSH sign-in (seen by the SSH guard) counts too.
 func (c *Core) knownAdminKey(ctx context.Context, key string) bool {
 	var one int
+	since := c.now().Unix() - int64(knownAdminWindow.Seconds())
 	err := c.db.QueryRowContext(ctx,
-		"SELECT 1 FROM login_attempts WHERE ipkey = ? AND ok = 1 AND ts > ? LIMIT 1",
-		key, c.now().Unix()-int64(knownAdminWindow.Seconds())).Scan(&one)
+		`SELECT 1 WHERE EXISTS (SELECT 1 FROM login_attempts WHERE ipkey = ?1 AND ok = 1 AND ts > ?2)
+		    OR EXISTS (SELECT 1 FROM security_events WHERE ipkey = ?1 AND kind = 'ssh_login' AND ts > ?2)`,
+		key, since).Scan(&one)
 	return err == nil
 }
 
@@ -103,6 +106,12 @@ const softNote = " (chỉ khóa đăng nhập: địa chỉ này là của quả
 //   - Bans are rate-capped, so a flood of fabricated reports cannot fill the
 //     firewall set or the database.
 func (c *Core) ban(ctx context.Context, ip, reason string) {
+	c.banScope(ctx, ip, reason, firewall.ScopePanel)
+}
+
+// banScope is ban with a scope. ScopeAll is only for evidence the core saw
+// itself (the SSH log); an administrator's key is then not banned at all.
+func (c *Core) banScope(ctx context.Context, ip, reason string, scope firewall.Scope) {
 	addr, err := validate.IP(ip)
 	if err != nil || addr.IsUnspecified() {
 		return
@@ -126,19 +135,25 @@ func (c *Core) ban(ctx context.Context, ip, reason string) {
 	now := c.now()
 	soft := 0
 	if c.knownAdminKey(ctx, key) {
+		if scope == firewall.ScopeAll {
+			c.recordEvent(ctx, addr.String(), "ssh_spared", "không chặn: địa chỉ của quản trị viên; "+reason, 1)
+			c.log.Warn("not banning an administrator's address", "ip", addr.String(), "reason", reason)
+			return
+		}
 		soft = 1
 		reason += softNote
 	}
 	if _, err := c.db.ExecContext(ctx,
-		`INSERT INTO bans(ip, reason, until, count, created_at, soft, addr) VALUES(?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO bans(ip, reason, until, count, created_at, soft, addr, scope) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(ip) DO UPDATE SET reason = excluded.reason, until = excluded.until,
-		   count = excluded.count, soft = excluded.soft, addr = excluded.addr`,
-		key, reason, now.Add(d).Unix(), count, now.Unix(), soft, addr.String()); err != nil {
+		   count = excluded.count, soft = excluded.soft, addr = excluded.addr,
+		   scope = MAX(bans.scope, excluded.scope)`,
+		key, reason, now.Add(d).Unix(), count, now.Unix(), soft, addr.String(), int(scope)); err != nil {
 		c.log.Error("ban insert failed", "err", err)
 		return
 	}
 	if soft == 0 {
-		if err := c.fw.Ban(ctx, addr, d, firewall.ScopePanel); err != nil {
+		if err := c.fw.Ban(ctx, addr, d, scope); err != nil {
 			c.log.Warn("firewall ban failed", "ip", addr.String(), "err", err)
 		}
 	}
@@ -157,7 +172,7 @@ func (c *Core) ban(ctx context.Context, ip, reason string) {
 // restoreBans re-installs unexpired firewall bans after a reboot.
 func (c *Core) restoreBans(ctx context.Context) {
 	rows, err := c.db.QueryContext(ctx,
-		"SELECT addr, until FROM bans WHERE until > ? AND soft = 0 AND addr <> ''", c.now().Unix())
+		"SELECT addr, until, scope FROM bans WHERE until > ? AND soft = 0 AND addr <> ''", c.now().Unix())
 	if err != nil {
 		c.log.Warn("restore bans failed", "err", err)
 		return
@@ -165,11 +180,12 @@ func (c *Core) restoreBans(ctx context.Context) {
 	type item struct {
 		addr  string
 		until int64
+		scope int
 	}
 	var items []item
 	for rows.Next() {
 		var it item
-		if rows.Scan(&it.addr, &it.until) == nil {
+		if rows.Scan(&it.addr, &it.until, &it.scope) == nil {
 			items = append(items, it)
 		}
 	}
@@ -179,7 +195,7 @@ func (c *Core) restoreBans(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		if err := c.fw.Ban(ctx, addr, time.Until(time.Unix(it.until, 0)), firewall.ScopePanel); err != nil {
+		if err := c.fw.Ban(ctx, addr, time.Until(time.Unix(it.until, 0)), firewall.Scope(it.scope)); err != nil {
 			c.log.Warn("restore ban failed", "ip", it.addr, "err", err)
 		}
 	}
