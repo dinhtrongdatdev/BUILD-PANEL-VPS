@@ -18,8 +18,15 @@ import type {
   FileWriteReq,
   FirewallStatus,
   History,
+  JobResp,
+  JobStartResp,
   ListParams,
   LoginAttempt,
+  MariaDBBackupsResp,
+  MariaDBCreateReq,
+  MariaDBCreateResp,
+  MariaDBPasswordResp,
+  MariaDBStatus,
   MeResp,
   Overview,
   Page,
@@ -30,6 +37,11 @@ import type {
   ProjectSettings,
   ProjectStatus,
   RecoveryCodesResp,
+  RedisSettingsReq,
+  RedisStatus,
+  ServiceAction,
+  ServiceInfo,
+  ServiceName,
   SessionInfo,
   SessionsResp,
   StageResp,
@@ -62,7 +74,9 @@ function project(p: Project): Project {
   return p
 }
 
-const projectUrl = (name: string, rest = ''): string => `/api/projects/${encodeURIComponent(name)}${rest}`
+const serviceUrl = (name: ServiceName, rest: string): string => `/api/services/${encodeURIComponent(name)}${rest}`
+
+const projectUrl =(name: string, rest = ''): string => `/api/projects/${encodeURIComponent(name)}${rest}`
 
 export const api = {
   // ---- auth ----
@@ -190,4 +204,59 @@ export const api = {
   trashRestore: (id: string) => post<unknown>('/api/files/trash/restore', { id }),
   /** An empty id empties the bin. */
   trashPurge: (id: string) => post<unknown>('/api/files/trash/purge', { id }),
+
+  // ---- services (MariaDB, Redis) and their background jobs ----
+  services: async (opts?: RequestOptions): Promise<ServiceInfo[]> =>
+    list((await get<{ services: ServiceInfo[] | null }>('/api/services', undefined, opts)).services).map((s) => ({
+      ...s,
+      versions: list(s.versions),
+      upgrades: list(s.upgrades),
+      series: s.series || '',
+      source: s.source || '',
+    })),
+  /** An empty version installs the default series. */
+  serviceInstall: async (name: ServiceName, version = '') =>
+    (await post<JobStartResp>(serviceUrl(name, '/install'), version ? { version } : {})).job,
+  /** Moves MariaDB to a newer release series (every database is backed up first). */
+  serviceUpgrade: async (name: ServiceName, version: string) =>
+    (await post<JobStartResp>(serviceUrl(name, '/upgrade'), { version })).job,
+  serviceAction: (name: ServiceName, action: ServiceAction) => post<unknown>(serviceUrl(name, '/action'), { action }),
+  /** New log lines from index `after` on; `next` is the `after` of the following call. */
+  job: async (id: string, after: number, opts?: RequestOptions): Promise<JobResp> => {
+    const r = await get<JobResp>(`/api/jobs/${encodeURIComponent(id)}`, { after }, opts)
+    return { job: r.job, lines: list(r.lines), next: Number.isFinite(r.next) ? r.next : after }
+  },
+
+  mariadb: async (opts?: RequestOptions): Promise<MariaDBStatus> => {
+    const s = await get<MariaDBStatus>('/api/mariadb', undefined, opts)
+    s.databases = list(s.databases).map((d) => ({ ...d, users: list(d.users) }))
+    s.users = list(s.users).map((u) => ({ ...u, databases: list(u.databases) }))
+    s.tuning ??= { buffer_pool_mb: 0, log_file_mb: 0, max_connections: 0, tmp_table_mb: 0 }
+    return s
+  },
+  mariadbCreate: (req: MariaDBCreateReq) => post<MariaDBCreateResp>('/api/mariadb/databases', req),
+  mariadbDrop: (database: string, dropUsers: boolean) =>
+    post<unknown>('/api/mariadb/databases/delete', { database, drop_users: dropUsers }),
+  /** An empty password: the server generates one. */
+  mariadbPassword: (user: string, password: string) =>
+    post<MariaDBPasswordResp>('/api/mariadb/users/password', { user, password }),
+  /** Re-applies the auto-tuned configuration and restarts MariaDB. */
+  mariadbTune: () => post<unknown>('/api/mariadb/tune'),
+  /** An empty database backs up every database, one file each. */
+  mariadbBackup: async (database: string) => (await post<JobStartResp>('/api/mariadb/backups', { database })).job,
+  mariadbBackups: async (opts?: RequestOptions): Promise<MariaDBBackupsResp> => {
+    const r = await get<MariaDBBackupsResp>('/api/mariadb/backups', undefined, opts)
+    return { backups: list(r.backups), keep_days: r.keep_days || 0 }
+  },
+  mariadbBackupDelete: (id: string) => post<unknown>('/api/mariadb/backups/delete', { id }),
+  mariadbRestore: async (id: string, database: string) =>
+    (await post<JobStartResp>('/api/mariadb/backups/restore', { id, database })).job,
+  /** For a plain link: the browser downloads the dump with the session cookie. */
+  mariadbBackupUrl: (id: string): string => `/api/mariadb/backups/download?${new URLSearchParams({ id })}`,
+  /** A .sql or .sql.gz file as the raw body, run into `database`. */
+  mariadbImport: async (database: string, file: Blob, opts?: UploadOptions) =>
+    (await upload<JobStartResp>('PUT', `/api/mariadb/import?${new URLSearchParams({ database })}`, file, opts)).job,
+
+  redis: (opts?: RequestOptions) => get<RedisStatus>('/api/redis', undefined, opts),
+  redisSettings: (req: RedisSettingsReq) => post<RedisStatus>('/api/redis/settings', req),
 }

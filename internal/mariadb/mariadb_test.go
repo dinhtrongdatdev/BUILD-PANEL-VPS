@@ -124,3 +124,26 @@ func TestStatusParsingHelpers(t *testing.T) {
 		}
 	}
 }
+
+func TestSeries(t *testing.T) {
+	for in, want := range map[string]string{
+		"1:12.3.4+maria~ubu2404":      "12.3",
+		"1:11.8.9+maria~ubu2604":      "11.8",
+		"1:10.11.19-0ubuntu0.24.04.1": "10.11",
+		"12.3":                        "12.3",
+		"":                            "",
+	} {
+		if got := SeriesOf(in); got != want {
+			t.Errorf("SeriesOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if !seriesLess("10.11", "11.4") || !seriesLess("11.4", "11.8") || !seriesLess("11.8", "12.3") || seriesLess("12.3", "11.8") || seriesLess("12.3", "12.3") {
+		t.Error("seriesLess")
+	}
+	if !ValidSeries("12.3") || ValidSeries("13.1") || ValidSeries("12.3; rm -rf /") || ValidSeries("") {
+		t.Error("ValidSeries")
+	}
+	if Series[0] != Version {
+		t.Error("the default must be the newest series")
+	}
+}

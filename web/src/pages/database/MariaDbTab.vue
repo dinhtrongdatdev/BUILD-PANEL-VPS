@@ -1,0 +1,636 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue'
+import { api } from '../../api'
+import { ApiError, errorMessage, isHandled } from '../../api/http'
+import type {
+  Job,
+  MariaDBBackup,
+  MariaDBBackupsResp,
+  MariaDBCreateResp,
+  MariaDBDatabase,
+  MariaDBPasswordResp,
+  MariaDBStatus,
+  ServiceInfo,
+} from '../../api/types'
+import AppIcon from '../../components/ui/AppIcon.vue'
+import BaseBadge from '../../components/ui/BaseBadge.vue'
+import BaseButton from '../../components/ui/BaseButton.vue'
+import BaseCard from '../../components/ui/BaseCard.vue'
+import EmptyState from '../../components/ui/EmptyState.vue'
+import SkeletonBlock from '../../components/ui/SkeletonBlock.vue'
+import SkeletonRows from '../../components/ui/SkeletonRows.vue'
+import { usePolling } from '../../composables/usePolling'
+import { confirmDialog } from '../../state/confirm'
+import { toast, toastError } from '../../state/toast'
+import { bytes, dateTime, fromMB, num } from '../../utils/format'
+import DbCreateDialog from './DbCreateDialog.vue'
+import DbCredentialsDialog from './DbCredentialsDialog.vue'
+import DbDropDialog from './DbDropDialog.vue'
+import DbImportDialog from './DbImportDialog.vue'
+import DbPasswordDialog from './DbPasswordDialog.vue'
+import DbRestoreDialog from './DbRestoreDialog.vue'
+import JobDialog from './JobDialog.vue'
+import ServiceControls from './ServiceControls.vue'
+import { compareSeries, isRunning, MARIADB_HOST, MARIADB_PORT, type Credentials } from './shared'
+
+// The MariaDB tab once MariaDB is installed: status and controls, the
+// databases with their users, and the backups.
+const props = defineProps<{ service: ServiceInfo | null }>()
+const emit = defineEmits<{ missing: []; changed: [] }>()
+
+const status = shallowRef<MariaDBStatus | null>(null)
+const backups = shallowRef<MariaDBBackupsResp | null>(null)
+const error = ref('')
+const stale = ref(false)
+
+function notInstalled(e: unknown): boolean {
+  return e instanceof ApiError && e.code === 'not_installed'
+}
+
+async function load(signal?: AbortSignal): Promise<void> {
+  const [s, b] = await Promise.allSettled([api.mariadb({ signal }), api.mariadbBackups({ signal })])
+  if (s.status === 'fulfilled') {
+    if (!s.value.installed) {
+      emit('missing')
+      return
+    }
+    status.value = s.value
+    error.value = ''
+    stale.value = false
+  } else {
+    const e = s.reason
+    if (notInstalled(e)) {
+      emit('missing')
+      return
+    }
+    if (!isHandled(e)) {
+      if (status.value) stale.value = true
+      else error.value = errorMessage(e)
+    }
+  }
+  if (b.status === 'fulfilled') backups.value = b.value
+}
+
+const poll = usePolling((signal) => load(signal), 10_000)
+const reload = (): Promise<void> => load()
+
+const port = computed(() => status.value?.port || MARIADB_PORT)
+const databases = computed(() => status.value?.databases ?? [])
+const dbNames = computed(() => databases.value.map((d) => d.name))
+
+// ---- tuning ----
+const tuning = ref(false)
+
+async function retune(): Promise<void> {
+  if (tuning.value) return
+  const ok = await confirmDialog({
+    title: 'Áp dụng lại cấu hình tự tối ưu?',
+    message:
+      'Panel tính lại cấu hình theo RAM và CPU hiện tại của VPS rồi khởi động lại MariaDB. Các kết nối đang mở sẽ bị ngắt trong vài giây.',
+    confirmText: 'Áp dụng lại',
+  })
+  if (!ok) return
+  tuning.value = true
+  try {
+    await api.mariadbTune()
+    toast.success('Đã áp dụng lại cấu hình và khởi động lại MariaDB')
+  } catch (e) {
+    toastError(e)
+  } finally {
+    tuning.value = false
+    void reload()
+  }
+}
+
+// ---- dialogs ----
+const creating = ref(false)
+const creds = ref<Credentials | null>(null)
+const passwordFor = ref<string | null>(null)
+const dropping = ref<MariaDBDatabase | null>(null)
+const importInto = ref<string | null>(null)
+const restoring = ref<MariaDBBackup | null>(null)
+const job = ref<Job | null>(null)
+
+function onCreated(r: MariaDBCreateResp): void {
+  creating.value = false
+  creds.value = {
+    title: `Đã tạo database ${r.database}`,
+    database: r.database,
+    user: r.user,
+    password: r.password,
+    port: port.value,
+  }
+  toast.success(`Đã tạo database ${r.database}`)
+  void reload()
+}
+
+function onPassword(r: MariaDBPasswordResp): void {
+  passwordFor.value = null
+  const dbs = status.value?.users.find((u) => u.name === r.user)?.databases ?? []
+  creds.value = {
+    title: `Mật khẩu mới của ${r.user}`,
+    database: dbs.length === 1 ? dbs[0] : '',
+    user: r.user,
+    password: r.password,
+    port: port.value,
+  }
+  toast.success(`Đã đổi mật khẩu user ${r.user}`)
+}
+
+function onDropped(name: string): void {
+  dropping.value = null
+  toast.success(`Đã xoá database ${name}`)
+  void reload()
+}
+
+function showJob(j: Job): void {
+  importInto.value = null
+  restoring.value = null
+  job.value = j
+}
+
+function onJobFinished(j: Job): void {
+  if (j.state === 'done') toast.success(`${j.title || 'Tác vụ'}: hoàn tất`)
+  if (j.kind === 'upgrade') emit('changed')
+  void reload()
+}
+
+// ---- upgrade to a newer release series ----
+/** newest first */
+const upgrades = computed(() => [...(props.service?.upgrades ?? [])].sort((a, b) => compareSeries(b, a)))
+const upgradeTo = ref('')
+watch(
+  upgrades,
+  (u) => {
+    if (!u.includes(upgradeTo.value)) upgradeTo.value = u[0] ?? ''
+  },
+  { immediate: true },
+)
+const upgrading = ref(false)
+
+// An upgrade already running (started before a reload): follow it.
+watch(
+  () => props.service?.job,
+  (j) => {
+    if (j && j.kind === 'upgrade' && isRunning(j) && !job.value) job.value = j
+  },
+  { immediate: true },
+)
+
+async function upgrade(): Promise<void> {
+  const to = upgradeTo.value
+  if (!to || upgrading.value) return
+  const from = props.service?.series ? ` ${props.service.series}` : ''
+  const ok = await confirmDialog({
+    title: `Nâng cấp MariaDB${from} lên ${to}?`,
+    message:
+      'Trước khi nâng cấp, panel sao lưu mọi database. Sau đó MariaDB được cài bản mới và khởi động lại: các ứng dụng mất kết nối trong chốc lát. ' +
+      'Không hỗ trợ quay về dòng phiên bản cũ sau khi đã nâng cấp; nếu cần, chỉ có thể khôi phục dữ liệu từ bản sao lưu.',
+    confirmText: `Nâng cấp lên ${to}`,
+  })
+  if (!ok) return
+  upgrading.value = true
+  try {
+    showJob(await api.serviceUpgrade('mariadb', to))
+  } catch (e) {
+    toastError(e)
+  } finally {
+    upgrading.value = false
+  }
+}
+
+function closeJob(): void {
+  job.value = null
+  void reload()
+}
+
+// ---- backups ----
+/** the database whose backup is being started ("" = all) */
+const backingUp = ref<string | null>(null)
+
+async function backup(database: string): Promise<void> {
+  if (backingUp.value !== null) return
+  backingUp.value = database
+  try {
+    showJob(await api.mariadbBackup(database))
+  } catch (e) {
+    toastError(e)
+  } finally {
+    backingUp.value = null
+  }
+}
+
+const deletingBackup = ref('')
+
+async function deleteBackup(b: MariaDBBackup): Promise<void> {
+  if (deletingBackup.value) return
+  const ok = await confirmDialog({
+    title: 'Xoá bản sao lưu?',
+    message: `Bản sao lưu ${b.id} (${b.database}, ${dateTime(b.time)}) sẽ bị xoá vĩnh viễn.`,
+    confirmText: 'Xoá',
+    danger: true,
+  })
+  if (!ok) return
+  deletingBackup.value = b.id
+  try {
+    await api.mariadbBackupDelete(b.id)
+    toast.success('Đã xoá bản sao lưu')
+    if (backups.value) backups.value = { ...backups.value, backups: backups.value.backups.filter((x) => x.id !== b.id) }
+  } catch (e) {
+    toastError(e)
+  } finally {
+    deletingBackup.value = ''
+    void reload()
+  }
+}
+</script>
+
+<template>
+  <div class="stack">
+    <div v-if="!status && error" class="card">
+      <EmptyState icon="alert" title="Không tải được trạng thái MariaDB">
+        {{ error }}
+        <template #actions>
+          <BaseButton @click="poll.refresh()">
+            <template #icon><AppIcon name="refresh" :size="14" /></template>
+            Thử lại
+          </BaseButton>
+        </template>
+      </EmptyState>
+    </div>
+
+    <template v-else-if="status">
+      <!-- status strip -->
+      <section class="card strip" aria-label="Trạng thái MariaDB">
+        <div class="strip-main">
+          <div class="strip-facts">
+            <BaseBadge :tone="status.running ? 'ok' : 'danger'">
+              <span class="state-dot" aria-hidden="true" />
+              {{ status.running ? 'Đang chạy' : 'Đã dừng' }}
+            </BaseBadge>
+            <span class="fact">
+              <span class="fact-k">Phiên bản</span>
+              {{ service?.series || status.version || '–' }}
+              <span v-if="service?.series && status.version" class="fact-k">({{ status.version }})</span>
+            </span>
+            <span class="fact"><span class="fact-k">Địa chỉ</span> <code>{{ MARIADB_HOST }}:{{ port }}</code></span>
+            <span v-if="status.socket" class="fact"><span class="fact-k">Socket</span> <code>{{ status.socket }}</code></span>
+            <span v-if="stale" class="stale" role="status">
+              <span class="stale-dot" aria-hidden="true" />
+              Mất kết nối, đang thử lại…
+            </span>
+          </div>
+          <ServiceControls name="mariadb" title="MariaDB" :running="status.running" @done="reload" />
+        </div>
+        <p v-if="service?.source" class="strip-source">Nguồn cài đặt: {{ service.source }}</p>
+        <div v-if="upgrades.length" class="strip-upgrade">
+          <p class="upgrade-text">
+            <AppIcon name="arrow-up" :size="14" />
+            Có dòng phiên bản mới hơn{{ upgrades.length > 1 ? ':' : ` (${upgrades[0]}).` }}
+          </p>
+          <div class="upgrade-acts">
+            <select
+              v-if="upgrades.length > 1"
+              v-model="upgradeTo"
+              class="input upgrade-select"
+              aria-label="Phiên bản nâng cấp"
+            >
+              <option v-for="(u, i) in upgrades" :key="u" :value="u">MariaDB {{ u }}{{ i === 0 ? ' (mới nhất)' : '' }}</option>
+            </select>
+            <BaseButton size="sm" variant="primary" :loading="upgrading" @click="upgrade">
+              Nâng cấp lên {{ upgradeTo }}
+            </BaseButton>
+          </div>
+        </div>
+        <div class="strip-tune">
+          <p class="tune-text">
+            <span class="fact-k">Cấu hình tự tối ưu:</span>
+            buffer pool <strong>{{ fromMB(status.tuning.buffer_pool_mb) }}</strong> · log file
+            <strong>{{ fromMB(status.tuning.log_file_mb) }}</strong> · tối đa
+            <strong>{{ num(status.tuning.max_connections) }}</strong> kết nối · bảng tạm
+            <strong>{{ fromMB(status.tuning.tmp_table_mb) }}</strong>
+          </p>
+          <BaseButton size="sm" variant="ghost" :loading="tuning" @click="retune">
+            <template #icon><AppIcon name="refresh" :size="14" /></template>
+            Áp dụng lại
+          </BaseButton>
+        </div>
+      </section>
+
+      <!-- databases -->
+      <BaseCard title="Database" :subtitle="`Chỉ nghe trên ${MARIADB_HOST}: ứng dụng trên VPS này kết nối được, bên ngoài thì không.`" flush>
+        <template #actions>
+          <BaseButton variant="primary" size="sm" @click="creating = true">
+            <template #icon><AppIcon name="plus" :size="14" /></template>
+            Tạo database
+          </BaseButton>
+        </template>
+
+        <EmptyState v-if="databases.length === 0" icon="database" title="Chưa có database nào">
+          Tạo database cho ứng dụng: panel tạo kèm một user chỉ có quyền trên database đó và cho bạn chuỗi kết nối.
+        </EmptyState>
+        <div v-else class="table-wrap">
+          <table class="table dbtable">
+            <thead>
+              <tr>
+                <th scope="col">Tên</th>
+                <th scope="col" class="is-num">Dung lượng</th>
+                <th scope="col" class="is-num">Bảng</th>
+                <th scope="col">User</th>
+                <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="d in databases" :key="d.name">
+                <td class="is-mono is-strong">{{ d.name }}</td>
+                <td class="is-num is-nowrap">{{ bytes(d.bytes) }}</td>
+                <td class="is-num">{{ num(d.tables) }}</td>
+                <td>
+                  <span v-if="d.users.length === 0" class="is-muted">–</span>
+                  <span v-for="u in d.users" :key="u" class="dbuser">
+                    <code>{{ u }}</code>
+                    <button
+                      type="button"
+                      class="icon-btn icon-btn-sm"
+                      :title="`Đổi mật khẩu user ${u}`"
+                      :aria-label="`Đổi mật khẩu user ${u}`"
+                      @click="passwordFor = u"
+                    >
+                      <AppIcon name="key" :size="14" />
+                    </button>
+                  </span>
+                </td>
+                <td class="is-action">
+                  <div class="row-acts">
+                    <BaseButton size="sm" :loading="backingUp === d.name" :disabled="backingUp !== null && backingUp !== d.name" @click="backup(d.name)">
+                      <template #icon><AppIcon name="archive" :size="14" /></template>
+                      Sao lưu
+                    </BaseButton>
+                    <button
+                      type="button"
+                      class="icon-btn icon-btn-sm"
+                      :title="`Nhập file .sql vào ${d.name}`"
+                      :aria-label="`Nhập file .sql vào ${d.name}`"
+                      @click="importInto = d.name"
+                    >
+                      <AppIcon name="upload" :size="15" />
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-btn icon-btn-sm is-danger"
+                      :title="`Xoá database ${d.name}`"
+                      :aria-label="`Xoá database ${d.name}`"
+                      @click="dropping = d"
+                    >
+                      <AppIcon name="trash" :size="15" />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </BaseCard>
+
+      <!-- backups -->
+      <BaseCard
+        title="Sao lưu"
+        :subtitle="
+          backups?.keep_days
+            ? `Tự động sao lưu mọi database hằng ngày lúc khoảng 03:00, giữ lại ${backups.keep_days} ngày gần nhất.`
+            : 'Tự động sao lưu mọi database hằng ngày lúc khoảng 03:00.'
+        "
+        flush
+      >
+        <template #actions>
+          <BaseButton
+            size="sm"
+            :loading="backingUp === ''"
+            :disabled="databases.length === 0 || (backingUp !== null && backingUp !== '')"
+            @click="backup('')"
+          >
+            <template #icon><AppIcon name="archive" :size="14" /></template>
+            Sao lưu tất cả
+          </BaseButton>
+        </template>
+
+        <div v-if="!backups" class="card-pad skeleton-stack" aria-hidden="true">
+          <SkeletonBlock v-for="i in 3" :key="i" :width="`${80 - i * 10}%`" />
+        </div>
+        <EmptyState v-else-if="backups.backups.length === 0" icon="archive" title="Chưa có bản sao lưu nào">
+          Bản sao lưu tự động đầu tiên sẽ có sau 03:00. Có thể bấm “Sao lưu” ở một database để sao lưu ngay.
+        </EmptyState>
+        <div v-else class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th scope="col">Database</th>
+                <th scope="col">Thời điểm</th>
+                <th scope="col" class="is-num">Dung lượng</th>
+                <th scope="col"><span class="sr-only">Loại</span></th>
+                <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="b in backups.backups" :key="b.id">
+                <td>
+                  <span class="is-mono is-strong">{{ b.database }}</span>
+                  <span class="cell-sub is-mono">{{ b.id }}</span>
+                </td>
+                <td class="is-nowrap">{{ dateTime(b.time) }}</td>
+                <td class="is-num is-nowrap">{{ bytes(b.bytes) }}</td>
+                <td>
+                  <BaseBadge v-if="b.auto">Tự động</BaseBadge>
+                </td>
+                <td class="is-action">
+                  <div class="row-acts">
+                    <a
+                      class="icon-btn icon-btn-sm"
+                      :href="api.mariadbBackupUrl(b.id)"
+                      download
+                      :title="`Tải xuống ${b.id}`"
+                      :aria-label="`Tải xuống ${b.id}`"
+                    >
+                      <AppIcon name="download" :size="15" />
+                    </a>
+                    <BaseButton size="sm" @click="restoring = b">
+                      <template #icon><AppIcon name="restore" :size="14" /></template>
+                      Khôi phục
+                    </BaseButton>
+                    <button
+                      type="button"
+                      class="icon-btn icon-btn-sm is-danger"
+                      :title="`Xoá bản sao lưu ${b.id}`"
+                      :aria-label="`Xoá bản sao lưu ${b.id}`"
+                      :disabled="deletingBackup === b.id"
+                      @click="deleteBackup(b)"
+                    >
+                      <AppIcon name="trash" :size="15" />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </BaseCard>
+    </template>
+
+    <!-- first load -->
+    <div v-else class="stack" aria-hidden="true">
+      <div class="card card-pad skeleton-stack">
+        <SkeletonBlock width="40%" />
+        <SkeletonBlock width="70%" />
+      </div>
+      <section class="card">
+        <div class="table-wrap">
+          <table class="table">
+            <tbody>
+              <SkeletonRows :cols="5" :rows="3" />
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <DbCreateDialog :open="creating" @close="creating = false" @created="onCreated" />
+    <DbCredentialsDialog :creds="creds" @close="creds = null" />
+    <DbPasswordDialog :user="passwordFor" @close="passwordFor = null" @changed="onPassword" />
+    <DbDropDialog :database="dropping" :users="status?.users ?? []" @close="dropping = null" @deleted="onDropped" />
+    <DbImportDialog :database="importInto" @close="importInto = null" @started="showJob" />
+    <DbRestoreDialog :backup="restoring" :databases="dbNames" @close="restoring = null" @started="showJob" />
+    <JobDialog :job="job" @close="closeJob" @finished="onJobFinished" />
+  </div>
+</template>
+
+<style scoped>
+.strip {
+  display: grid;
+  gap: 0;
+}
+.strip-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 14px 16px;
+}
+.strip-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  min-width: 0;
+}
+.fact {
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.fact-k {
+  color: var(--text-2);
+}
+.fact code,
+.dbuser code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+.state-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.strip-source {
+  margin-top: -8px;
+  padding: 0 16px 10px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+.strip-upgrade {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+}
+.upgrade-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--accent);
+  font-weight: 500;
+}
+.upgrade-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.upgrade-select {
+  width: auto;
+  min-height: 30px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  font-size: var(--fs-sm);
+}
+.strip-tune {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+.tune-text {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.tune-text strong {
+  font-weight: 600;
+  color: var(--text);
+}
+.stale {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--warn);
+}
+.stale-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--meter-warn);
+}
+
+.dbuser {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 10px;
+  white-space: nowrap;
+}
+.row-acts {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.icon-btn.is-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.is-mono {
+  font-family: var(--font-mono);
+}
+</style>

@@ -12,7 +12,10 @@ Hệ điều hành hỗ trợ: **Ubuntu 24.04 / 26.04 LTS**.
 - **Quản lý file** (kiểu aaPanel) trong `/www/wwwroot`: tải lên/xuống, sửa file online, tạo, đổi tên, chép, di chuyển, nén/giải nén `.zip` `.tar.gz`, phân quyền, đổi chủ sở hữu, tìm kiếm, thùng rác 30 ngày. Không thể thoát ra ngoài `/www/wwwroot`.
 - **Go project** (kiểu aaPanel): đưa file lên bằng trình quản lý file, rồi tạo project trỏ tới file chạy. Panel chạy nó bằng một user hệ thống riêng (không shell) sở hữu thư mục của nó, tự chạy khi boot, tự khởi động lại khi chết, có sandbox systemd và giới hạn RAM/CPU, xem log trực tiếp kèm sự kiện vòng đời. Cập nhật app: thay file rồi bấm Khởi động lại.
 
-Chưa có (theo thứ tự sẽ làm): gắn domain + nginx + SSL tự gia hạn, MariaDB + phpMyAdmin, trung tâm bảo mật, thống kê lịch sử + báo cáo.
+- **MariaDB** (chọn dòng LTS khi cài: 12.3, 11.8, 11.4, 10.11 tùy bản Ubuntu) từ kho chính thức, khóa ký được kiểm tra vân tay. Gia cố (chỉ nghe 127.0.0.1, không user ẩn danh, không database test, root chỉ qua socket), tự tối ưu theo RAM/CPU, tự cài bản vá trong cùng dòng, nâng lên dòng LTS mới hơn bằng một nút (tự sao lưu trước). Tạo database kèm user riêng, đổi mật khẩu, sao lưu/khôi phục/nhập `.sql`, sao lưu tự động hằng ngày giữ 7 ngày.
+- **Redis** bản ổn định mới nhất từ kho chính thức packages.redis.io: chỉ nghe 127.0.0.1, bật mật khẩu mặc định, giới hạn RAM theo VPS, tự cài bản vá.
+
+Chưa có (theo thứ tự sẽ làm): phpMyAdmin, gắn domain + nginx + SSL tự gia hạn, trung tâm bảo mật, thống kê lịch sử + báo cáo.
 
 Go app nghe ở `127.0.0.1:$PORT` (panel đặt biến `PORT`). Cho tới khi có phần gắn domain, app chưa truy cập được từ Internet.
 

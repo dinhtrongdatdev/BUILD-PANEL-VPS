@@ -407,6 +407,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/services", get(s, rpc.MServicesList))
 	mux.Handle("POST /api/services/{name}/install", named[rpc.ServiceReq](s, rpc.MServiceInstall, true))
 	mux.Handle("POST /api/services/{name}/action", named[rpc.ServiceActionReq](s, rpc.MServiceAction, true))
+	mux.Handle("POST /api/services/{name}/upgrade", named[rpc.ServiceReq](s, rpc.MServiceUpgrade, true))
 	mux.Handle("GET /api/jobs/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		after, _ := strconv.Atoi(r.URL.Query().Get("after"))
 		data, err := rpc.InvokeRaw(r.Context(), s.core, rpc.MJobGet, s.meta(r), &rpc.JobReq{ID: r.PathValue("id"), After: after})

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -22,6 +23,8 @@ type Log interface {
 	Printf(format string, a ...any)
 	Write(p []byte) (int, error)
 }
+
+var regexpHost = regexp.MustCompile(`^[a-z0-9.-]{1,253}$`)
 
 type Manager struct {
 	run *execx.Runner
@@ -211,6 +214,36 @@ func (m *Manager) AddRepo(ctx context.Context, log Log, r Repo) error {
 	}
 	log.Printf("Đã thêm kho %s (%s %s)", r.URI, r.Suite, r.Components)
 	return nil
+}
+
+// Available reports whether a repository publishes packages for suite
+// (its dists/<suite>/Release exists, following mirror redirects).
+func (m *Manager) Available(ctx context.Context, uri, suite string) bool {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, http.MethodHead, strings.TrimSuffix(uri, "/")+"/dists/"+suite+"/Release", nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("User-Agent", "vpanel")
+	res, err := m.hc.Do(req)
+	if err != nil {
+		return false
+	}
+	res.Body.Close()
+	return res.StatusCode == http.StatusOK
+}
+
+// AutoUpdate lets unattended-upgrades install updates from a third-party
+// repository too (by default it only takes Ubuntu's security updates). The
+// repository URI pins a release series, so this brings patch releases
+// within the series, never a jump to a new major version.
+func AutoUpdate(name, host string) error {
+	if !regexpHost.MatchString(host) {
+		return fmt.Errorf("pkgs: invalid host %q", host)
+	}
+	conf := fmt.Sprintf("// Added by VPanel: install updates from %s automatically.\nUnattended-Upgrade::Origins-Pattern { \"site=%s\"; };\n", host, host)
+	return os.WriteFile(filepath.Join("/etc/apt/apt.conf.d", "52vpanel-"+name), []byte(conf), 0o644)
 }
 
 // Codename returns the Ubuntu codename (noble, resolute...).

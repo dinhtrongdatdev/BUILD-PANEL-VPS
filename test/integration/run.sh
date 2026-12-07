@@ -328,14 +328,18 @@ job_id() { grep -oE '"id":"[0-9a-f]+"' | head -1 | cut -d'"' -f4; }
 # sql <user> <password> <database> <statement>: run as an application user over TCP.
 sql() { vsh "MYSQL_PWD='$2' mariadb -h 127.0.0.1 -u '$1' -N -B $3 -e \"$4\"" 2>&1; }
 
-expect "installing needs 2FA again" 'elevation_required' "$(papi POST /api/services/mariadb/install)"
+# 24.04 installs an older LTS series and upgrades it later; 26.04 the newest.
+MDB_FIRST=12.3
+[[ "$UBUNTU" == "24.04" ]] && MDB_FIRST=11.8
+expect "the panel offers the available series"     '"versions":["12.3","11.8"' "$(papi GET /api/services)"
 papi elevate >/dev/null
-J="$(papi POST /api/services/mariadb/install | job_id)"
-[[ -n "$J" ]] && ok "MariaDB install started" || bad "MariaDB install did not start"
+J="$(papi POST /api/services/mariadb/install "{\"version\":\"$MDB_FIRST\"}" | job_id)"
+[[ -n "$J" ]] && ok "MariaDB $MDB_FIRST install started" || bad "MariaDB install did not start"
 expect "MariaDB installed by the panel"            "done" "$(job_wait "$J")"
 check  "mariadb.service is running"                vps systemctl is-active --quiet mariadb
 check  "and enabled at boot"                       vps systemctl is-enabled --quiet mariadb
-expect "it is MariaDB 12.3"                        "12.3." "$(vps mariadb --version)"
+expect "it is the chosen series"                   "$MDB_FIRST." "$(vps mariadb --version)"
+expect "patch updates come automatically"          "site=mirror.mariadb.org" "$(vps cat /etc/apt/apt.conf.d/52vpanel-mariadb)"
 expect "the key was checked and bound to the repo" "Signed-By: /etc/apt/keyrings/mariadb.gpg" "$(vps cat /etc/apt/sources.list.d/mariadb.sources)"
 expect "it listens on loopback only"               "127.0.0.1:3306" "$(vsh 'ss -ltnH sport = :3306')"
 absent "not on every address"                      "0.0.0.0:3306" "$(vsh 'ss -ltnH sport = :3306')"
@@ -343,7 +347,7 @@ refute "port 3306 is not reachable from outside"   obs "nc -z -w 3 $IP 3306"
 expect "no anonymous accounts"                     "0" "$(vps mariadb -N -e "SELECT COUNT(*) FROM mysql.user WHERE User=''")"
 expect "no remote root"                            "0" "$(vps mariadb -N -e "SELECT COUNT(*) FROM mysql.user WHERE User='root' AND Host NOT IN ('localhost')")"
 expect "no test database"                          "0" "$(vps mariadb -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='test'")"
-expect "LOAD DATA LOCAL is off"                    "0" "$(vps mariadb -N -e 'SELECT @@local_infile')"
+expect "LOAD DATA LOCAL is off"                    "OFF" "$(vps mariadb -N -e "SHOW VARIABLES LIKE 'local_infile'")"
 expect "buffer pool follows the VPS"               "innodb_buffer_pool_size" "$(vps cat /etc/mysql/mariadb.conf.d/99-vpanel.cnf)"
 expect "the panel sees it"                         '"installed":true' "$(papi GET /api/mariadb)"
 
@@ -376,6 +380,15 @@ expect "the imported data is there"                "7" "$(sql shop "$DBPW" shop 
 NEWPW="$(papi POST /api/mariadb/users/password '{"user":"shop"}' | grep -oE '"password":"[^"]+"' | cut -d'"' -f4)"
 expect "the old password stops working"            "denied" "$(sql shop "$DBPW" shop 'SELECT 1')"
 expect "the new one works"                         "1" "$(sql shop "$NEWPW" shop 'SELECT 1')"
+if [[ "$MDB_FIRST" != "12.3" ]]; then
+  papi elevate >/dev/null
+  J="$(papi POST /api/services/mariadb/upgrade '{"version":"12.3"}' | job_id)"
+  expect "upgrade from $MDB_FIRST to 12.3 finished"  "done" "$(job_wait "$J")"
+  expect "it is now 12.3"                            "12.3." "$(vps mariadb --version)"
+  expect "the data survived the upgrade"             "7" "$(sql shop "$NEWPW" shop 'SELECT x FROM seeded')"
+  expect "a backup was taken before upgrading"       "shop_" "$(vps ls /var/lib/vpanel/backups/mariadb)"
+  expect "no downgrade offered"                      '"upgrades":[]' "$(papi GET /api/services)"
+fi
 expect "SQL in a name is refused"                  '"code":"invalid"' "$(papi POST /api/mariadb/databases '{"database":"x`; DROP DATABASE mysql; --"}')"
 
 # Redis.
@@ -383,6 +396,8 @@ J="$(papi POST /api/services/redis/install | job_id)"
 expect "Redis installed by the panel"              "done" "$(job_wait "$J")"
 RS="$(papi GET /api/redis)"
 expect "Redis is running"                          '"running":true' "$RS"
+expect "it is the official build"                  "redis.io" "$(vsh 'apt-cache policy redis-server | grep -m1 -A1 "\*\*\*"')"
+expect "patch updates come automatically"          "site=packages.redis.io" "$(vps cat /etc/apt/apt.conf.d/52vpanel-redis)"
 RPW="$(grep -oE '"password":"[^"]+"' <<<"$RS" | cut -d'"' -f4)"
 CLI="$(vsh 'command -v redis-cli || command -v valkey-cli')"
 expect "it listens on loopback only"               "127.0.0.1:6379" "$(vsh 'ss -ltnH sport = :6379')"

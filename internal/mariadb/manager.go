@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"vpanel/internal/execx"
@@ -22,9 +23,10 @@ import (
 )
 
 const (
-	Unit     = "mariadb.service"
-	Socket   = "/run/mysqld/mysqld.sock"
-	Port     = 3306
+	Unit   = "mariadb.service"
+	Socket = "/run/mysqld/mysqld.sock"
+	Port   = 3306
+	// Version is the default (newest LTS) series.
 	Version  = "12.3"
 	KeepDays = 7
 	// Fingerprint of the MariaDB release signing key used for the Debian
@@ -38,9 +40,160 @@ var ErrNotInstalled = errors.New("MariaDB chưa được cài")
 
 var reCodename = regexp.MustCompile(`^[a-z]{3,20}$`)
 
+// Series are the long-term-support release series offered, newest first.
+// Each is a separate repository, so updates stay within the chosen series.
+var Series = []string{"12.3", "11.8", "11.4", "10.11"}
+
+func repoURI(series string) string { return "https://mirror.mariadb.org/repo/" + series + "/ubuntu" }
+
+// ValidSeries reports whether s is one of the offered series.
+func ValidSeries(s string) bool {
+	for _, v := range Series {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// seriesLess compares "10.11" < "11.4" numerically.
+func seriesLess(a, b string) bool {
+	pa, pb := strings.SplitN(a, ".", 2), strings.SplitN(b, ".", 2)
+	if len(pa) != 2 || len(pb) != 2 {
+		return a < b
+	}
+	ma, _ := strconv.Atoi(pa[0])
+	mb, _ := strconv.Atoi(pb[0])
+	if ma != mb {
+		return ma < mb
+	}
+	na, _ := strconv.Atoi(pa[1])
+	nb, _ := strconv.Atoi(pb[1])
+	return na < nb
+}
+
+// SeriesOf extracts the series from a package version
+// ("1:12.3.4+maria~ubu2404" -> "12.3").
+func SeriesOf(pkgVersion string) string {
+	v := pkgVersion
+	if i := strings.IndexByte(v, ':'); i >= 0 {
+		v = v[i+1:]
+	}
+	parts := strings.SplitN(v, ".", 3)
+	if len(parts) < 2 {
+		return ""
+	}
+	minor := strings.TrimRightFunc(parts[1], func(r rune) bool { return r < '0' || r > '9' })
+	return parts[0] + "." + minor
+}
+
+// Available lists the offered series this Ubuntu release has packages for.
+func (m *Manager) Available(ctx context.Context) []string {
+	code := pkgs.Codename()
+	m.availMu.Lock()
+	defer m.availMu.Unlock()
+	if m.avail != nil && time.Since(m.availAt) < time.Hour {
+		return m.avail
+	}
+	out := []string{}
+	if reCodename.MatchString(code) {
+		for _, s := range Series {
+			if m.pk.Available(ctx, repoURI(s), code) {
+				out = append(out, s)
+			}
+		}
+	}
+	if len(out) > 0 {
+		m.avail, m.availAt = out, time.Now()
+	}
+	return out
+}
+
+// Upgrades lists available series newer than the installed one.
+func (m *Manager) Upgrades(ctx context.Context, installed string) []string {
+	out := []string{}
+	cur := SeriesOf(installed)
+	if cur == "" {
+		return out
+	}
+	for _, s := range m.Available(ctx) {
+		if seriesLess(cur, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (m *Manager) addRepo(ctx context.Context, log pkgs.Log, series string) error {
+	code := pkgs.Codename()
+	if !reCodename.MatchString(code) {
+		return fmt.Errorf("không xác định được phiên bản Ubuntu (VERSION_CODENAME=%q)", code)
+	}
+	if !m.pk.Available(ctx, repoURI(series), code) {
+		return fmt.Errorf("MariaDB %s chưa có bản cho Ubuntu %s", series, code)
+	}
+	if err := m.pk.AddRepo(ctx, log, pkgs.Repo{
+		Name: "mariadb",
+		KeyURLs: []string{
+			"https://mariadb.org/mariadb_release_signing_key.pgp",
+			"https://supplychain.mariadb.com/mariadb-keyring-2019.gpg",
+		},
+		Fingerprint: Fingerprint,
+		URI:         repoURI(series),
+		Suite:       code,
+		Components:  "main",
+	}); err != nil {
+		return err
+	}
+	if err := pkgs.AutoUpdate("mariadb", "mirror.mariadb.org"); err != nil {
+		log.Printf("Không bật được tự cập nhật bản vá: %v", err)
+	} else {
+		log.Printf("Bản vá bảo mật của MariaDB %s sẽ được tự động cài", series)
+	}
+	return nil
+}
+
+// Upgrade moves to a newer series. The caller backs everything up first.
+func (m *Manager) Upgrade(ctx context.Context, log pkgs.Log, series string, t tuner.MariaDB) error {
+	ver, ok := m.Installed(ctx)
+	if !ok {
+		return ErrNotInstalled
+	}
+	cur := SeriesOf(ver)
+	if !ValidSeries(series) || !seriesLess(cur, series) {
+		return fmt.Errorf("chỉ nâng được lên bản mới hơn %s", cur)
+	}
+	log.Printf("Nâng MariaDB từ %s lên %s", cur, series)
+	if err := m.addRepo(ctx, log, series); err != nil {
+		return err
+	}
+	if err := m.pk.Update(ctx, log); err != nil {
+		return err
+	}
+	if err := m.pk.Install(ctx, log, "mariadb-server", "mariadb-client"); err != nil {
+		return err
+	}
+	if v, ok := m.Installed(ctx); ok {
+		log.Printf("Đã cài mariadb-server %s", v)
+	}
+	if err := m.ApplyConfig(ctx, t); err != nil {
+		return err
+	}
+	log.Printf("$ mariadb-upgrade")
+	if err := m.run.RunStream(ctx, execx.Stream{Stdout: log, Stderr: log}, "mariadb-upgrade",
+		"--protocol=socket", "--socket="+Socket); err != nil {
+		return err
+	}
+	return m.restartHealthy(ctx)
+}
+
 type Manager struct {
 	run *execx.Runner
 	pk  *pkgs.Manager
+
+	availMu sync.Mutex
+	avail   []string
+	availAt time.Time
 	// BackupDir holds dumps (root only).
 	BackupDir string
 	now       func() time.Time
@@ -81,22 +234,12 @@ func (m *Manager) active(ctx context.Context) bool {
 
 // Install adds the official repository, installs the server, hardens it and
 // applies the tuned configuration.
-func (m *Manager) Install(ctx context.Context, log pkgs.Log, t tuner.MariaDB, hostname string) error {
-	code := pkgs.Codename()
-	if !reCodename.MatchString(code) {
-		return fmt.Errorf("không xác định được phiên bản Ubuntu (VERSION_CODENAME=%q)", code)
+func (m *Manager) Install(ctx context.Context, log pkgs.Log, series string, t tuner.MariaDB, hostname string) error {
+	if !ValidSeries(series) {
+		return fmt.Errorf("phiên bản MariaDB không hợp lệ: %q", series)
 	}
-	if err := m.pk.AddRepo(ctx, log, pkgs.Repo{
-		Name: "mariadb",
-		KeyURLs: []string{
-			"https://mariadb.org/mariadb_release_signing_key.pgp",
-			"https://supplychain.mariadb.com/mariadb-keyring-2019.gpg",
-		},
-		Fingerprint: Fingerprint,
-		URI:         "https://mirror.mariadb.org/repo/" + Version + "/ubuntu",
-		Suite:       code,
-		Components:  "main",
-	}); err != nil {
+	log.Printf("Cài MariaDB %s", series)
+	if err := m.addRepo(ctx, log, series); err != nil {
 		return err
 	}
 	if err := m.pk.Update(ctx, log); err != nil {

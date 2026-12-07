@@ -558,6 +558,7 @@ const (
 	MServicesList   = "Services.List"    // GET  /api/services
 	MServiceInstall = "Services.Install" // POST /api/services/{name}/install
 	MServiceAction  = "Services.Action"  // POST /api/services/{name}/action
+	MServiceUpgrade = "Services.Upgrade" // POST /api/services/{name}/upgrade
 	MJobGet         = "Jobs.Get"         // GET  /api/jobs/{id}?after=
 
 	MMariaDB         = "MariaDB.Status"         // GET  /api/mariadb
@@ -612,14 +613,28 @@ type Service struct {
 	Listen    string `json:"listen"`
 	MemoryMB  int    `json:"memory_mb"`
 	Job       *Job   `json:"job,omitempty"`
+	// Versions lists the release series that can be installed on this
+	// machine (MariaDB: LTS series available for this Ubuntu release,
+	// newest first; the first is the default). Empty for Redis, which
+	// always gets the newest stable release.
+	Versions []string `json:"versions"`
+	// Series is the installed release series ("12.3"); Upgrades lists newer
+	// series it can be upgraded to.
+	Series   string   `json:"series"`
+	Upgrades []string `json:"upgrades"`
+	// Source says where the packages come from.
+	Source string `json:"source"`
 }
 
 type ServicesResp struct {
 	Services []Service `json:"services"`
 }
 
+// ServiceReq names a service; Version picks the release series to install
+// or upgrade to (MariaDB only; empty = the default).
 type ServiceReq struct {
-	Name string `json:"name"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
 }
 
 func (r *ServiceReq) SetName(n string) { r.Name = n }

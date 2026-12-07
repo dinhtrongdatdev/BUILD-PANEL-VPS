@@ -443,3 +443,150 @@ export interface TrashItem {
   size: number
   deleted: number
 }
+
+// ---- services (MariaDB, Redis) ----
+// Installing a service, a backup, a restore or an import runs as a background
+// job; the page follows its log.
+
+export type JobState = 'running' | 'done' | 'failed'
+
+export interface Job {
+  id: string
+  /** install, backup, restore, import */
+  kind: string
+  /** Vietnamese, for display */
+  title: string
+  state: JobState | (string & {})
+  started: number
+  finished: number
+  error: string
+}
+
+export interface JobResp {
+  job: Job
+  /** log lines after the `after` that was asked for */
+  lines: string[]
+  /** pass back as `after` next time */
+  next: number
+}
+
+export interface JobStartResp {
+  job: Job
+}
+
+export type ServiceName = 'mariadb' | 'redis'
+
+/** `state`: active, inactive, failed or absent (not installed). */
+export interface ServiceInfo {
+  name: ServiceName | (string & {})
+  title: string
+  installed: boolean
+  version: string
+  state: string
+  listen: string
+  memory_mb: number
+  /** the running (or last) install or upgrade job */
+  job?: Job | null
+  /** MariaDB: release series installable here, newest first; the first is the default. Empty for Redis. */
+  versions: string[]
+  /** installed release series ("12.3") */
+  series: string
+  /** newer series the installed one can be upgraded to */
+  upgrades: string[]
+  /** where the packages come from */
+  source: string
+}
+
+export type ServiceAction = 'start' | 'stop' | 'restart'
+
+export interface MariaDBDatabase {
+  name: string
+  bytes: number
+  tables: number
+  users: string[]
+}
+
+/** An account, always @localhost. */
+export interface MariaDBUser {
+  name: string
+  databases: string[]
+}
+
+export interface MariaDBTuning {
+  buffer_pool_mb: number
+  log_file_mb: number
+  max_connections: number
+  tmp_table_mb: number
+}
+
+export interface MariaDBStatus {
+  installed: boolean
+  running: boolean
+  version: string
+  socket: string
+  port: number
+  tuning: MariaDBTuning
+  databases: MariaDBDatabase[]
+  users: MariaDBUser[]
+}
+
+/** An empty `user` creates no account; an empty `password` is generated. */
+export interface MariaDBCreateReq {
+  database: string
+  user: string
+  password: string
+}
+
+/** The password is returned once and stored nowhere. */
+export interface MariaDBCreateResp {
+  database: string
+  user: string
+  password: string
+}
+
+export interface MariaDBPasswordResp {
+  user: string
+  password: string
+}
+
+/** One compressed dump; `id` is its file name. */
+export interface MariaDBBackup {
+  id: string
+  database: string
+  bytes: number
+  time: number
+  auto: boolean
+}
+
+/** Newest first. Automatic backups run daily at about 03:00; the last `keep_days` days are kept. */
+export interface MariaDBBackupsResp {
+  backups: MariaDBBackup[]
+  keep_days: number
+}
+
+export type RedisPolicy = 'noeviction' | 'allkeys-lru' | 'volatile-lru' | 'allkeys-lfu' | 'volatile-lfu' | 'volatile-ttl'
+
+/** With `password_enabled` false Redis accepts any local client. */
+export interface RedisStatus {
+  installed: boolean
+  running: boolean
+  version: string
+  /** redis or valkey */
+  flavor: string
+  listen: string
+  password_enabled: boolean
+  password: string
+  /** 0 = no limit */
+  maxmemory_mb: number
+  policy: RedisPolicy | (string & {})
+  used_memory_mb: number
+  keys: number
+}
+
+export interface RedisSettingsReq {
+  password_enabled: boolean
+  /** generate a new password */
+  new_password: boolean
+  maxmemory_mb: number
+  policy: string
+}

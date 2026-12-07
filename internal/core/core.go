@@ -84,7 +84,7 @@ type Core struct {
 func NewRunner() *execx.Runner {
 	return execx.New("nft", "systemctl", "systemd-run", "sshd", "ss", "sysctl",
 		"useradd", "userdel", "usermod", "ufw", "swapon", "mkswap", "fallocate", "journalctl",
-		"apt-get", "apt-cache", "dpkg-query", "gpg", "chown", "mariadb", "mariadb-dump")
+		"apt-get", "apt-cache", "dpkg-query", "gpg", "chown", "mariadb", "mariadb-dump", "mariadb-upgrade")
 }
 
 // New builds a Core on an open database.
@@ -335,6 +335,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MServicesList, rpc.LevelSession, c.servicesList)
 	rpc.Register(s, rpc.MServiceInstall, rpc.LevelElevated, c.serviceInstall)
 	rpc.Register(s, rpc.MServiceAction, rpc.LevelSession, c.serviceAction)
+	rpc.Register(s, rpc.MServiceUpgrade, rpc.LevelElevated, c.serviceUpgrade)
 	rpc.Register(s, rpc.MJobGet, rpc.LevelSession, c.jobGet)
 	rpc.Register(s, rpc.MMariaDB, rpc.LevelSession, c.mariaStatus)
 	rpc.Register(s, rpc.MMariaDBCreate, rpc.LevelSession, c.mariaCreate)

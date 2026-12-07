@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -111,13 +112,18 @@ func (c *Core) unitInfo(ctx context.Context, unit string) (state string, memMB i
 
 func (c *Core) servicesList(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.ServicesResp, error) {
 	out := &rpc.ServicesResp{}
-	md := rpc.Service{Name: "mariadb", Title: "MariaDB", Listen: "127.0.0.1:3306", State: "absent"}
+	md := rpc.Service{Name: "mariadb", Title: "MariaDB", Listen: "127.0.0.1:3306", State: "absent",
+		Versions: []string{}, Upgrades: []string{}, Source: "mirror.mariadb.org (kho chính thức của MariaDB)"}
 	if v, ok := c.maria.Installed(ctx); ok {
-		md.Installed, md.Version = true, v
+		md.Installed, md.Version, md.Series = true, v, mariadb.SeriesOf(v)
 		md.State, md.MemoryMB = c.unitInfo(ctx, mariadb.Unit)
+		md.Upgrades = c.maria.Upgrades(ctx, v)
+	} else if !c.dev {
+		md.Versions = c.maria.Available(ctx)
 	}
 	md.Job = c.jobs.Latest("install:mariadb")
-	rd := rpc.Service{Name: "redis", Title: "Redis", Listen: redisd.Addr, State: "absent"}
+	rd := rpc.Service{Name: "redis", Title: "Redis", Listen: redisd.Addr, State: "absent",
+		Versions: []string{}, Upgrades: []string{}, Source: "packages.redis.io (kho chính thức của Redis)"}
 	if v, ok := c.redis.Installed(ctx); ok {
 		rd.Installed, rd.Version = true, v
 		rd.State, rd.MemoryMB = c.unitInfo(ctx, c.redis.Unit(ctx))
@@ -151,9 +157,16 @@ func (c *Core) serviceInstall(ctx context.Context, call *rpc.Call, req *rpc.Serv
 		if _, ok := c.maria.Installed(ctx); ok {
 			return nil, rpc.Invalid("MariaDB đã được cài")
 		}
-		title = "Cài MariaDB " + mariadb.Version
+		series := req.Version
+		if series == "" {
+			series = mariadb.Version
+		}
+		if !mariadb.ValidSeries(series) {
+			return nil, rpc.Invalid("Phiên bản MariaDB không hợp lệ")
+		}
+		title = "Cài MariaDB " + series
 		t := c.mariaTuning()
-		fn = func(ctx context.Context, log jobs.Log) error { return c.maria.Install(ctx, log, t, c.hostname) }
+		fn = func(ctx context.Context, log jobs.Log) error { return c.maria.Install(ctx, log, series, t, c.hostname) }
 	case "redis":
 		if _, ok := c.redis.Installed(ctx); ok {
 			return nil, rpc.Invalid("Redis đã được cài")
@@ -181,6 +194,57 @@ func (c *Core) serviceInstall(ctx context.Context, call *rpc.Call, req *rpc.Serv
 		}
 		c.record(context.Background(), &rpc.Call{Meta: rpc.Meta{ClientIP: ip}, Session: &rpc.Session{Username: actor}}, "service.install", req.Name, detail, ok)
 	})
+	if err != nil {
+		return nil, dbFail(err)
+	}
+	return &rpc.JobStartResp{Job: j}, nil
+}
+
+// serviceUpgrade moves MariaDB to a newer series, after backing up every
+// database.
+func (c *Core) serviceUpgrade(ctx context.Context, call *rpc.Call, req *rpc.ServiceReq) (*rpc.JobStartResp, error) {
+	if req.Name != "mariadb" {
+		return nil, rpc.Invalid("Chỉ MariaDB có nâng cấp phiên bản; Redis tự nhận bản mới")
+	}
+	if c.installRunning() {
+		return nil, errJobBusy
+	}
+	if !mariadb.ValidSeries(req.Version) {
+		return nil, rpc.Invalid("Phiên bản MariaDB không hợp lệ")
+	}
+	v, ok := c.maria.Installed(ctx)
+	if !ok {
+		return nil, errNotInstalled
+	}
+	allowed := false
+	for _, u := range c.maria.Upgrades(ctx, v) {
+		allowed = allowed || u == req.Version
+	}
+	if !allowed {
+		return nil, rpc.Invalid("Không nâng được từ " + mariadb.SeriesOf(v) + " lên " + req.Version)
+	}
+	t := c.mariaTuning()
+	from := mariadb.SeriesOf(v)
+	j, err := c.jobs.Start("upgrade", "install:mariadb", "Nâng MariaDB "+from+" lên "+req.Version,
+		func(ctx context.Context, log jobs.Log) error {
+			dbs, err := c.maria.AppDatabases(ctx)
+			if err != nil {
+				return err
+			}
+			log.Printf("Sao lưu %d database trước khi nâng cấp", len(dbs))
+			for _, db := range dbs {
+				if _, err := c.maria.Backup(ctx, log, db, false); err != nil {
+					return fmt.Errorf("sao lưu trước khi nâng cấp thất bại, không nâng cấp: %w", err)
+				}
+			}
+			return c.maria.Upgrade(ctx, log, req.Version, t)
+		}, func(err error) {
+			detail := from + " → " + req.Version
+			if err != nil {
+				detail += ": " + firstLineOf(err)
+			}
+			c.record(context.Background(), call, "service.upgrade", "mariadb", detail, err == nil)
+		})
 	if err != nil {
 		return nil, dbFail(err)
 	}

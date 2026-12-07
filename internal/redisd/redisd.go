@@ -112,21 +112,45 @@ func Render(s Settings) string {
 	return b.String()
 }
 
-// Install installs the server and applies settings.
+// Fingerprint of the Redis package signing key (packages.redis.io/gpg; the
+// same key is published on keyserver.ubuntu.com and keys.openpgp.org).
+const Fingerprint = "54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C"
+
+const repoURI = "https://packages.redis.io/deb"
+
+// Install installs the newest stable Redis from the official repository
+// and applies settings. Patch releases then come in automatically.
 func (m *Manager) Install(ctx context.Context, log pkgs.Log, s Settings) error {
+	code := pkgs.Codename()
+	if !reCodename.MatchString(code) || !m.pk.Available(ctx, repoURI, code) {
+		return fmt.Errorf("kho chính thức của Redis chưa có bản cho Ubuntu %q", code)
+	}
+	if err := m.pk.AddRepo(ctx, log, pkgs.Repo{
+		Name:        "redis",
+		KeyURLs:     []string{"https://packages.redis.io/gpg"},
+		Fingerprint: Fingerprint,
+		URI:         repoURI,
+		Suite:       code,
+		Components:  "main",
+	}); err != nil {
+		return err
+	}
+	if err := pkgs.AutoUpdate("redis", "packages.redis.io"); err != nil {
+		log.Printf("Không bật được tự cập nhật bản vá: %v", err)
+	}
 	if err := m.pk.Update(ctx, log); err != nil {
 		return err
 	}
-	pkg := "redis-server"
-	if !m.pk.Candidate(ctx, pkg) {
-		log.Printf("Kho của hệ điều hành không có redis-server, dùng valkey-server (bản tương thích Redis)")
-		pkg = "valkey-server"
-	}
-	if err := m.pk.Install(ctx, log, pkg); err != nil {
+	if err := m.pk.Install(ctx, log, "redis"); err != nil {
 		return err
+	}
+	if v, ok := m.pk.Installed(ctx, "redis-server"); ok {
+		log.Printf("Đã cài redis-server %s", v)
 	}
 	return m.Apply(ctx, log, s)
 }
+
+var reCodename = regexp.MustCompile(`^[a-z]{3,20}$`)
 
 // Apply writes the include file and restarts the server.
 func (m *Manager) Apply(ctx context.Context, log pkgs.Log, s Settings) error {
