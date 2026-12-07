@@ -3,6 +3,8 @@ import { computed, nextTick, ref, useId } from 'vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import FormField from '../../components/ui/FormField.vue'
+import FilePicker from '../files/FilePicker.vue'
+import { cleanPath, FILE_ROOT, isInRoot, parentDir } from '../files/paths'
 import { newEnvRow, SANDBOX_LEVELS, type ProjectForm, type ProjectFormErrors } from './form'
 
 // The fields of a project's settings, shared by the create dialog and the
@@ -16,6 +18,31 @@ const props = defineProps<{
   /** the name cannot change once the project exists */
   nameLocked?: boolean
 }>()
+
+// ---- program and working directory, picked with the file browser ----
+
+/** which field the file browser is open for */
+const picking = ref<'' | 'exec' | 'dir'>('')
+
+/** the directory the program is in, when the typed path is usable */
+const execDir = computed(() => {
+  const exec = cleanPath(props.form.exec)
+  return exec && isInRoot(exec) && exec !== FILE_ROOT ? parentDir(exec) : ''
+})
+
+const pickerStart = computed(() => (picking.value === 'dir' && cleanPath(props.form.dir)) || execDir.value)
+
+function onPick(path: string): void {
+  // a picked path is a valid one: an earlier complaint about the field no longer applies
+  if (picking.value === 'exec') {
+    props.form.exec = path
+    props.errors.exec = ''
+  } else if (picking.value === 'dir') {
+    props.form.dir = path
+    props.errors.dir = ''
+  }
+  picking.value = ''
+}
 
 const envLabelId = useId()
 const envHintId = useId()
@@ -46,6 +73,18 @@ async function removeEnv(index: number): Promise<void> {
 
 <template>
   <div class="pform">
+    <ul class="pform-note">
+      <li>
+        Đưa file của ứng dụng vào <code>{{ FILE_ROOT }}/&lt;tên&gt;</code> bằng trang
+        <RouterLink :to="{ name: 'files' }">File</RouterLink> trước, rồi chọn file chạy ở đây.
+      </li>
+      <li>
+        Panel chạy chương trình bằng user riêng <code>app-{{ form.name || '&lt;tên&gt;' }}</code>; user này sở hữu thư
+        mục chạy và được ghi vào mọi chỗ trong đó.
+      </li>
+      <li>Ứng dụng phải lắng nghe trên <code>127.0.0.1:$PORT</code>.</li>
+    </ul>
+
     <div class="pform-row">
       <FormField
         v-slot="f"
@@ -91,6 +130,54 @@ async function removeEnv(index: number): Promise<void> {
         />
       </FormField>
     </div>
+
+    <FormField
+      v-slot="f"
+      label="File chạy"
+      :error="errors.exec"
+      :hint="`Đường dẫn tuyệt đối của chương trình, trong ${FILE_ROOT}. Ví dụ ${FILE_ROOT}/myapp/server.`"
+    >
+      <div class="pick">
+        <input
+          :id="f.id"
+          v-model="form.exec"
+          class="input is-mono"
+          type="text"
+          :placeholder="`${FILE_ROOT}/myapp/server`"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          :aria-invalid="f.invalid || undefined"
+          :aria-describedby="f.describedby"
+          @input="errors.exec = ''"
+        />
+        <BaseButton aria-label="Chọn file chạy" @click="picking = 'exec'">Chọn…</BaseButton>
+      </div>
+    </FormField>
+
+    <FormField
+      v-slot="f"
+      label="Thư mục chạy"
+      :error="errors.dir"
+      hint="Không bắt buộc. Để trống thì dùng thư mục chứa file chạy. Đây là thư mục làm việc và là thư mục ứng dụng được ghi."
+    >
+      <div class="pick">
+        <input
+          :id="f.id"
+          v-model="form.dir"
+          class="input is-mono"
+          type="text"
+          :placeholder="execDir || 'thư mục chứa file chạy'"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          :aria-invalid="f.invalid || undefined"
+          :aria-describedby="f.describedby"
+          @input="errors.dir = ''"
+        />
+        <BaseButton aria-label="Chọn thư mục chạy" @click="picking = 'dir'">Chọn…</BaseButton>
+      </div>
+    </FormField>
 
     <FormField v-slot="f" label="Đối số dòng lệnh" hint="Mỗi dòng là một đối số, không cần dấu nháy. Để trống nếu không cần.">
       <textarea
@@ -156,50 +243,6 @@ async function removeEnv(index: number): Promise<void> {
       <p :id="envHintId" class="field-hint">PORT và GOMEMLIMIT do panel tự đặt, không khai báo ở đây.</p>
     </div>
 
-    <!-- what a deployed archive needs to know: where its executable is, and which directories stay writable -->
-    <fieldset class="pform-group">
-      <legend class="pform-legend">Gói triển khai và thư mục dữ liệu</legend>
-      <FormField
-        v-slot="f"
-        label="File thực thi trong gói"
-        :error="errors.exec"
-        hint="Chỉ cần điền khi gói có nhiều hơn một file thực thi. Áp dụng từ lần tải lên kế tiếp."
-      >
-        <input
-          :id="f.id"
-          v-model="form.exec"
-          class="input is-mono"
-          type="text"
-          placeholder="tự tìm"
-          maxlength="255"
-          autocomplete="off"
-          autocapitalize="none"
-          spellcheck="false"
-          :aria-invalid="f.invalid || undefined"
-          :aria-describedby="f.describedby"
-        />
-      </FormField>
-      <FormField
-        v-slot="f"
-        label="Thư mục ghi được"
-        :error="errors.writable"
-        hint="Tên thư mục cấp trên cùng mà ứng dụng ghi vào, ví dụ upload. Dữ liệu trong đó được giữ qua các lần deploy và không bị ghi đè bởi gói mới."
-      >
-        <textarea
-          :id="f.id"
-          v-model="form.writable"
-          class="input is-mono pform-lines"
-          rows="2"
-          placeholder="upload"
-          autocomplete="off"
-          autocapitalize="none"
-          spellcheck="false"
-          :aria-invalid="f.invalid || undefined"
-          :aria-describedby="f.describedby"
-        />
-      </FormField>
-    </fieldset>
-
     <FormField v-slot="f" label="Mức sandbox" :error="errors.sandbox" :hint="sandboxHint">
       <select
         :id="f.id"
@@ -248,6 +291,15 @@ async function removeEnv(index: number): Promise<void> {
         Chỉ bật khi binary có nhúng JIT: bỏ quy tắc “bộ nhớ không được vừa ghi vừa thực thi”.
       </p>
     </div>
+
+    <FilePicker
+      :open="picking !== ''"
+      :mode="picking === 'dir' ? 'dir' : 'file'"
+      :start="pickerStart"
+      :title="picking === 'dir' ? 'Chọn thư mục chạy' : 'Chọn file chạy'"
+      @close="picking = ''"
+      @pick="onPick"
+    />
   </div>
 </template>
 
@@ -278,20 +330,29 @@ async function removeEnv(index: number): Promise<void> {
 .pform-args {
   min-height: 72px;
 }
-.pform-group {
+.pform-note {
   display: grid;
-  gap: 14px;
-  min-width: 0;
+  gap: 3px;
   margin: 0;
-  padding: 10px 14px 14px;
+  padding: 10px 12px 10px 28px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-}
-.pform-legend {
-  margin-left: -6px;
-  padding: 0 6px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
   font-size: var(--fs-sm);
-  font-weight: 600;
+  color: var(--text-2);
+}
+.pform-note code {
+  font-size: var(--fs-xs);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.pick {
+  display: flex;
+  gap: 6px;
+}
+.pick .input {
+  flex: 1;
+  min-width: 0;
 }
 .env {
   display: grid;

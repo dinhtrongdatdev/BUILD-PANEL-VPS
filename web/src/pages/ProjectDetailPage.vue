@@ -3,7 +3,7 @@ import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { ApiError, errorMessage, isHandled } from '../api/http'
-import type { Project, ProjectStatus, ProjectUploadResp } from '../api/types'
+import type { Project, ProjectStatus } from '../api/types'
 import BarMeter from '../components/BarMeter.vue'
 import AlertBox from '../components/ui/AlertBox.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
@@ -13,12 +13,12 @@ import EmptyState from '../components/ui/EmptyState.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { useNow } from '../composables/useNow'
 import { usePolling } from '../composables/usePolling'
-import { toast } from '../state/toast'
+import { toast, toastError } from '../state/toast'
 import { dateTime, fromMB } from '../utils/format'
+import { parentDir } from './files/paths'
 import ProjectActions from './projects/ProjectActions.vue'
 import ProjectConfig from './projects/ProjectConfig.vue'
 import ProjectDanger from './projects/ProjectDanger.vue'
-import ProjectDeploy from './projects/ProjectDeploy.vue'
 import ProjectLogs from './projects/ProjectLogs.vue'
 import ProjectStateBadge from './projects/ProjectStateBadge.vue'
 import { cpuTime, ensureProjectDefaults, isUp, projectDefaults, uptime } from './projects/shared'
@@ -98,16 +98,26 @@ function applyStatus(status: ProjectStatus): void {
   if (project.value) apply({ ...project.value, status })
 }
 
-function onDeployed(r: ProjectUploadResp): void {
+// The directory the program runs in and owns: the configured one, else the program's own.
+const runDir = computed(() => {
   const p = project.value
-  if (!p) return
-  // Show the new release at once; the next poll brings the list as the server has it.
-  const others = p.releases.filter((x) => x.id !== r.release.id)
-  apply({
-    ...p,
-    status: r.status,
-    releases: [r.release, ...(r.release.current ? others.map((x) => ({ ...x, current: false })) : others)],
-  })
+  return p ? p.dir || parentDir(p.exec) : ''
+})
+
+const fixing = ref(false)
+
+async function fixPermissions(): Promise<void> {
+  const p = project.value
+  if (!p || fixing.value) return
+  fixing.value = true
+  try {
+    apply(await api.fixProjectPermissions(p.name))
+    toast.success(`Đã giao thư mục cho ${p.user || 'user của project'} và đặt quyền chạy cho file chạy`)
+  } catch (e) {
+    toastError(e)
+  } finally {
+    fixing.value = false
+  }
 }
 
 function onDeleted(): void {
@@ -178,9 +188,15 @@ const memoryPct = computed(() => {
           </span>
         </template>
 
-        <AlertBox v-if="status.state === 'no_binary'" tone="info">
-          Project chưa có bản nào để chạy. Tải binary Linux hoặc gói .zip / .tar.gz lên ở mục “Triển khai” bên dưới để
-          bắt đầu.
+        <AlertBox v-if="status.state === 'no_binary'" tone="danger">
+          <p class="problem-title">Chưa chạy được: file chạy không dùng được</p>
+          <p class="problem-text">
+            {{ status.exec_problem || 'File chạy không tồn tại, hoặc không phải chương trình Linux cho máy chủ này.' }}
+          </p>
+          <p class="problem-text">
+            Đưa đúng file vào chỗ bằng trang File, hoặc sửa “File chạy” trong Cấu hình bên dưới.
+            <RouterLink :to="{ name: 'files', query: { path: runDir } }">Mở thư mục</RouterLink>
+          </p>
         </AlertBox>
         <AlertBox v-else-if="status.state === 'running' && !status.listening" tone="warn">
           Ứng dụng đang chạy nhưng chưa nghe port {{ project.port }}. Nó phải lắng nghe trên
@@ -219,15 +235,35 @@ const memoryPct = computed(() => {
             <dt>User hệ thống</dt>
             <dd class="is-mono">{{ project.user || '–' }}</dd>
           </div>
-          <div class="is-wide">
-            <dt>Thư mục</dt>
-            <dd class="is-mono">{{ project.dir || '–' }}</dd>
-          </div>
           <div>
             <dt>Tạo lúc</dt>
             <dd>{{ dateTime(project.created_at) }}</dd>
           </div>
+          <div class="is-wide">
+            <dt>File chạy</dt>
+            <dd class="is-mono">{{ project.exec || '–' }}</dd>
+          </div>
+          <div class="is-wide">
+            <dt>Thư mục chạy</dt>
+            <dd class="is-mono">
+              {{ runDir || '–' }}
+              <RouterLink v-if="runDir" class="open-dir" :to="{ name: 'files', query: { path: runDir } }">
+                Mở trong File
+              </RouterLink>
+            </dd>
+          </div>
         </dl>
+
+        <div class="perms">
+          <BaseButton :loading="fixing" @click="fixPermissions">
+            <template #icon><AppIcon name="key" :size="14" /></template>
+            Sửa quyền thư mục
+          </BaseButton>
+          <p class="perms-text">
+            Giao lại thư mục chạy cho user <code>{{ project.user || 'của project' }}</code> và đặt quyền chạy cho file
+            chạy. Dùng sau khi bạn tải lên hoặc chép vào các tệp thuộc user khác.
+          </p>
+        </div>
 
         <p v-if="status.last_exit" class="last-exit">
           <AppIcon name="info" :size="14" />
@@ -236,8 +272,6 @@ const memoryPct = computed(() => {
           </span>
         </p>
       </BaseCard>
-
-      <ProjectDeploy :key="`deploy-${project.name}`" :name="project.name" :releases="project.releases" @deployed="onDeployed" @changed="apply" />
 
       <ProjectLogs :key="`logs-${project.name}`" :name="project.name" />
 
@@ -249,7 +283,7 @@ const memoryPct = computed(() => {
           :cores="projectDefaults?.cpu_cores ?? 0"
           @saved="apply"
         />
-        <ProjectDanger class="span-4" :name="project.name" :user="project.user" :dir="project.dir" @deleted="onDeleted" />
+        <ProjectDanger class="span-4" :name="project.name" :user="project.user" :dir="runDir" @deleted="onDeleted" />
       </div>
     </div>
 
@@ -373,6 +407,37 @@ const memoryPct = computed(() => {
 .fact-bar {
   max-width: 180px;
   margin-top: 6px;
+}
+
+.open-dir {
+  margin-left: 8px;
+  font-family: var(--font-sans);
+  white-space: nowrap;
+}
+.problem-title {
+  font-weight: 600;
+}
+.problem-text {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.perms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.perms-text {
+  flex: 1 1 280px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.perms-text code {
+  font-size: var(--fs-xs);
+  color: var(--text);
 }
 
 .last-exit {

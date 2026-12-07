@@ -9,9 +9,10 @@ Hệ điều hành hỗ trợ: **Ubuntu 24.04 / 26.04 LTS**.
 Đã có:
 
 - **Nền tảng**: đăng nhập + 2FA bắt buộc, đường dẫn bí mật, tách hai tiến trình, nhật ký thao tác móc xích hash, tường lửa nftables mặc định chặn, tự chặn IP dò mật khẩu, bảng tổng quan realtime, tự tính cấu hình theo phần cứng, lệnh cứu hộ.
-- **Go project**: tải binary Linux đã build lên, panel chạy nó bằng một user hệ thống riêng (không shell, không quyền), tự chạy khi boot, tự khởi động lại khi chết, sandbox systemd, giới hạn RAM/CPU theo VPS, nhiều bản phát hành + quay lại bản cũ, xem log trực tiếp kèm sự kiện vòng đời (thoát mã nào, bị kill, restart lần mấy).
+- **Quản lý file** (kiểu aaPanel) trong `/www/wwwroot`: tải lên/xuống, sửa file online, tạo, đổi tên, chép, di chuyển, nén/giải nén `.zip` `.tar.gz`, phân quyền, đổi chủ sở hữu, tìm kiếm, thùng rác 30 ngày. Không thể thoát ra ngoài `/www/wwwroot`.
+- **Go project** (kiểu aaPanel): đưa file lên bằng trình quản lý file, rồi tạo project trỏ tới file chạy. Panel chạy nó bằng một user hệ thống riêng (không shell) sở hữu thư mục của nó, tự chạy khi boot, tự khởi động lại khi chết, có sandbox systemd và giới hạn RAM/CPU, xem log trực tiếp kèm sự kiện vòng đời. Cập nhật app: thay file rồi bấm Khởi động lại.
 
-Chưa có (theo thứ tự sẽ làm): gắn domain + nginx + SSL tự gia hạn, MariaDB + phpMyAdmin, quản lý file, trung tâm bảo mật, thống kê lịch sử + báo cáo.
+Chưa có (theo thứ tự sẽ làm): gắn domain + nginx + SSL tự gia hạn, MariaDB + phpMyAdmin, trung tâm bảo mật, thống kê lịch sử + báo cáo.
 
 Go app nghe ở `127.0.0.1:$PORT` (panel đặt biến `PORT`). Cho tới khi có phần gắn domain, app chưa truy cập được từ Internet.
 

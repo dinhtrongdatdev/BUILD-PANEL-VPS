@@ -39,6 +39,7 @@ export const navItems: NavItem[] = [
       { name: 'project-detail', path: 'projects/:name', component: () => import('./pages/ProjectDetailPage.vue') },
     ],
   },
+  { name: 'files', path: 'files', label: 'File', icon: 'folder', component: () => import('./pages/FilesPage.vue') },
   { name: 'security', path: 'security', label: 'Bảo mật', icon: 'shield', component: () => import('./pages/SecurityPage.vue') },
   { name: 'logs', path: 'logs', label: 'Nhật ký', icon: 'logs', component: () => import('./pages/LogsPage.vue') },
   { name: 'settings', path: 'settings', label: 'Cài đặt', icon: 'settings', component: () => import('./pages/SettingsPage.vue') },

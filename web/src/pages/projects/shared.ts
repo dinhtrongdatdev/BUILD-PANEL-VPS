@@ -33,14 +33,6 @@ export function cpuTime(sec: number): string {
   return sec < 60 ? `${num(sec, 1)} giây` : duration(sec)
 }
 
-/** First 12 hex digits, enough to tell releases apart at a glance. */
-export function shortSha(sha256: string): string {
-  return sha256.slice(0, 12)
-}
-
-/** Upload limit enforced by the server (binary or archive). */
-export const MAX_UPLOAD_BYTES = 300 * 1024 * 1024
-
 // The values suggested for a new project (and the core count shown next to
 // the CPU quota) only come with the project list. The list page stores them
 // here on every poll; the detail page asks once when it was opened directly.

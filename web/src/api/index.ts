@@ -9,6 +9,13 @@ import type {
   ElevateResp,
   EnrollConfirmResp,
   EnrollStartResp,
+  FileEntry,
+  FileExtractResp,
+  FileListResp,
+  FileReadResp,
+  FileSearchResp,
+  FileSizeResp,
+  FileWriteReq,
   FirewallStatus,
   History,
   ListParams,
@@ -22,13 +29,18 @@ import type {
   ProjectLogsResp,
   ProjectSettings,
   ProjectStatus,
-  ProjectUploadResp,
   RecoveryCodesResp,
   SessionInfo,
   SessionsResp,
   StageResp,
+  TrashItem,
   TuningResp,
 } from './types'
+
+/** Reply of the file operations that produce one entry (and of an upload). */
+interface FileEntryResp {
+  entry: FileEntry
+}
 
 function list<T>(v: T[] | null | undefined): T[] {
   return Array.isArray(v) ? v : []
@@ -45,9 +57,8 @@ function listQuery(p: ListParams): Record<string, string | number | undefined> {
 function project(p: Project): Project {
   p.args = list(p.args)
   p.env = list(p.env)
-  p.writable = list(p.writable)
   p.exec = p.exec || ''
-  p.releases = list(p.releases)
+  p.dir = p.dir || ''
   return p
 }
 
@@ -111,7 +122,7 @@ export const api = {
   firewallUnban: (ip: string) => post<unknown>('/api/firewall/unban', { ip }),
 
   // ---- Go projects ----
-  /** In the list, `env` and `releases` are not filled (they arrive as []). */
+  /** In the list, `env` is not filled (it arrives as []). */
   projects: async (opts?: RequestOptions): Promise<ProjectListResp> => {
     const r = await get<ProjectListResp>('/api/projects', undefined, opts)
     r.projects = list(r.projects).map(project)
@@ -122,21 +133,61 @@ export const api = {
   updateProject: async (name: string, settings: ProjectSettings) => project(await post<Project>(projectUrl(name), settings)),
   deleteProject: (name: string) => post<unknown>(projectUrl(name, '/delete')),
   projectAction: (name: string, action: ProjectAction) => post<ProjectStatus>(projectUrl(name, '/action'), { action }),
-  rollbackProject: async (name: string, release: string) =>
-    project(await post<Project>(projectUrl(name, '/rollback'), { release })),
+  /** Gives the project's user ownership of its directory and makes the program executable. */
+  fixProjectPermissions: async (name: string) => project(await post<Project>(projectUrl(name, '/fix-permissions'))),
   /** Without `after`: the last `lines` lines. With it: only lines newer than that cursor. */
   projectLogs: async (name: string, p: { lines: number; after?: string }, opts?: RequestOptions): Promise<ProjectLogsResp> => {
     const r = await get<ProjectLogsResp>(projectUrl(name, '/logs'), { lines: p.lines, after: p.after }, opts)
     return { entries: list(r.entries), cursor: r.cursor || '' }
   },
-  /**
-   * Deploys a file: a Linux binary, a .zip or a .tar.gz (the server tells
-   * them apart by content). It is the raw request body; `opts.onProgress`
-   * reports the upload.
-   */
-  uploadBinary: async (name: string, file: Blob, opts?: UploadOptions): Promise<ProjectUploadResp> => {
-    const r = await upload<ProjectUploadResp>('PUT', projectUrl(name, '/binary'), file, opts)
-    r.notes = list(r.notes)
+
+  // ---- file manager ----
+  /** Empty `path` = the root (/www/wwwroot). */
+  files: async (path: string, opts?: RequestOptions): Promise<FileListResp> => {
+    const r = await get<FileListResp>('/api/files', { path }, opts)
+    r.entries = list(r.entries)
     return r
   },
+  fileRead: (path: string) => get<FileReadResp>('/api/files/read', { path }),
+  fileSearch: async (path: string, q: string, opts?: RequestOptions): Promise<FileSearchResp> => {
+    const r = await get<FileSearchResp>('/api/files/search', { path, q }, opts)
+    r.entries = list(r.entries)
+    return r
+  },
+  fileSize: (path: string) => get<FileSizeResp>('/api/files/size', { path }),
+  fileOwners: async (): Promise<string[]> => list((await get<{ owners: string[] | null }>('/api/files/owners')).owners),
+  fileWrite: async (req: FileWriteReq) => (await post<FileEntryResp>('/api/files/write', req)).entry,
+  fileMkdir: async (path: string) => (await post<FileEntryResp>('/api/files/mkdir', { path })).entry,
+  fileRename: async (path: string, name: string) => (await post<FileEntryResp>('/api/files/rename', { path, name })).entry,
+  /** Copies `sources` into the directory `dest`; without `overwrite` an existing name fails with code "exists". */
+  fileCopy: (sources: string[], dest: string, overwrite = false) =>
+    post<unknown>('/api/files/copy', { sources, dest, overwrite }),
+  fileMove: (sources: string[], dest: string, overwrite = false) =>
+    post<unknown>('/api/files/move', { sources, dest, overwrite }),
+  /** To the recycle bin, or for good with `permanent`. */
+  fileDelete: (paths: string[], permanent = false) => post<unknown>('/api/files/delete', { paths, permanent }),
+  fileChmod: (paths: string[], mode: string, recursive: boolean) =>
+    post<unknown>('/api/files/chmod', { paths, mode, recursive }),
+  fileChown: (paths: string[], owner: string, recursive: boolean) =>
+    post<unknown>('/api/files/chown', { paths, owner, recursive }),
+  fileExtract: async (path: string, dest: string, overwrite: boolean): Promise<FileExtractResp> => {
+    const r = await post<FileExtractResp>('/api/files/extract', { path, dest, overwrite })
+    r.skipped = list(r.skipped)
+    return r
+  },
+  /** `dest` is the new archive; its name ends in .zip or .tar.gz. */
+  fileCompress: async (paths: string[], dest: string) =>
+    (await post<FileEntryResp>('/api/files/compress', { paths, dest })).entry,
+  /** The file is the raw request body; `opts.onProgress` reports the upload. */
+  fileUpload: async (dir: string, name: string, file: Blob, overwrite: boolean, opts?: UploadOptions) => {
+    const qs = new URLSearchParams({ dir, name })
+    if (overwrite) qs.set('overwrite', '1')
+    return (await upload<FileEntryResp>('PUT', `/api/files/upload?${qs}`, file, opts)).entry
+  },
+  /** For a plain link: the browser downloads it with the session cookie (a directory comes as .zip). */
+  fileDownloadUrl: (path: string): string => `/api/files/download?${new URLSearchParams({ path })}`,
+  trash: async (): Promise<TrashItem[]> => list((await get<{ items: TrashItem[] | null }>('/api/files/trash')).items),
+  trashRestore: (id: string) => post<unknown>('/api/files/trash/restore', { id }),
+  /** An empty id empties the bin. */
+  trashPurge: (id: string) => post<unknown>('/api/files/trash/purge', { id }),
 }

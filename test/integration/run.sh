@@ -93,10 +93,10 @@ for v in v1 v2; do
       go build -trimpath -ldflags "-s -w -X main.version=$v" -o "$work/testapp-$v" ./test/integration/testapp ) \
     || die "test application build failed"
 done
-# The same application as a bundle: the binary under another name, a static
-# directory that belongs to the release, and a directory the app writes to.
+# The application as an administrator would upload it: a .tar.gz with the
+# program, a static folder and a data folder, to unpack with the file manager.
 rm -rf "$work/bundle" && mkdir -p "$work/bundle/web" "$work/bundle/upload"
-cp "$work/testapp-v2" "$work/bundle/server"
+cp "$work/testapp-v1" "$work/bundle/server"
 echo "static page of the bundle" > "$work/bundle/web/index.html"
 echo "seed" > "$work/bundle/upload/seed.txt"
 tar -czf "$work/testapp-bundle.tar.gz" -C "$work/bundle" . || die "bundle build failed"
@@ -205,52 +205,60 @@ expect "a stolen cookie replayed from another machine gets nothing" '404' \
   "$(obs "curl -sk -m 5 -b /tmp/stolen.jar -o /dev/null -w '%{http_code}' https://$IP:$PORT/api/system/overview")"
 
 # ---------------------------------------------------------------------------
-step "Go project: deploy, run, crash, roll back"
+step "File manager and Go project (aaPanel style)"
 papi() { vps bash /root/vpanel/papi.sh "$PORT" "$@"; }
 app()  { vsh "curl -s -m 5 'http://127.0.0.1:8090$1'"; }
 APP=vpanel-app-demo.service
+D=/www/wwwroot/demo
 
+# Put the files in place with the file manager: upload the bundle, unpack it.
+expect "folder created"                            "\"path\":\"$D\"" "$(papi POST /api/files/mkdir "{\"path\":\"$D\"}")"
+expect "bundle uploaded"                           '"name":"bundle.tar.gz"' \
+  "$(papi PUT "/api/files/upload?dir=$D&name=bundle.tar.gz" @/root/vpanel/testapp-bundle.tar.gz)"
+expect "bundle extracted"                          '"files":3' \
+  "$(papi POST /api/files/extract "{\"path\":\"$D/bundle.tar.gz\",\"dest\":\"$D\"}")"
+expect "files are listed"                          '"name":"server"' "$(papi GET "/api/files?path=$D")"
+expect "the program kept its execute bit"          "rwx" "$(vps stat -c %A "$D/server")"
+expect "nothing escapes /www/wwwroot"              '"code":"invalid"' "$(papi GET '/api/files/read?path=/etc/shadow')"
+expect "not even with .."                          '"code":"invalid"' "$(papi GET '/api/files/read?path=/www/wwwroot/../../etc/shadow')"
+
+# Point a project at the program.
 expect "creating a project needs 2FA again" 'elevation_required' \
-  "$(papi POST /api/projects '{"name":"demo","port":8090}')"
+  "$(papi POST /api/projects "{\"name\":\"demo\",\"exec\":\"$D/server\",\"port\":8090}")"
 expect "2FA re-check accepted" 'elevated_until' "$(papi elevate)"
-expect "project created, waiting for a binary" '"state":"no_binary"' \
-  "$(papi POST /api/projects '{"name":"demo","port":8090,"memory_max_mb":64,"env":[{"key":"GREETING","value":"xin chao"}]}')"
+expect "project created for the uploaded program"  '"user":"app-demo"' \
+  "$(papi POST /api/projects "{\"name\":\"demo\",\"exec\":\"$D/server\",\"port\":8090,\"memory_max_mb\":64,\"env\":[{\"key\":\"GREETING\",\"value\":\"xin chao\"}]}")"
 check  "a dedicated system user exists"            vps id app-demo
 expect "that user cannot log in"                   "nologin" "$(vsh 'getent passwd app-demo')"
 check  "the unit is enabled for boot"              vps systemctl is-enabled --quiet "$APP"
-refute "nothing runs before a binary is uploaded"  vps systemctl is-active --quiet "$APP"
-expect "a non-ELF upload is refused"               'project_error' "$(papi PUT /api/projects/demo/binary @/root/vpanel/install.sh)"
-
-up="$(papi PUT /api/projects/demo/binary @/root/vpanel/testapp-v1)"
-expect "binary uploaded and made current" '"current":true' "$up"
-REL1="$(grep -oE '"id":"[0-9-]+"' <<<"$up" | head -1 | cut -d'"' -f4)"
+expect "the user owns its folder"                  "app-demo" "$(vps stat -c %U "$D" "$D/web/index.html" | sort -u)"
 sleep 2
 if vps systemctl is-active --quiet "$APP"; then
-  ok "the service is running"
+  ok "the service started by itself"
 else
-  # Say why, so one cause does not hide behind dozens of follow-on failures.
-  why="$(vsh "systemctl show $APP -p Result,ExecMainStatus --value | tr '\n' ' '; ls -ld /srv/apps /srv/apps/demo /srv/apps/demo/releases/* 2>&1 | awk '{print \$1,\$3,\$NF}' | tr '\n' ';'; journalctl -u $APP -n 6 --no-pager -o cat 2>&1 | tr '\n' '|'" | cut -c1-900)"
-  bad "the service is running: ${why}"
+  why="$(vsh "systemctl show $APP -p Result,ExecMainStatus --value | tr '\n' ' '; ls -la $D 2>&1 | tr '\n' ';'; journalctl -u $APP -n 6 --no-pager -o cat 2>&1 | tr '\n' '|'" | cut -c1-900)"
+  bad "the service started by itself: ${why}"
 fi
 APID="$(mainpid "$APP")"
 expect "it runs as the project user, not root"     "app-demo" "$(vps ps -o user= -p "$APID")"
 home="$(app /)"
 expect "the app answers on its port"               "testapp v1" "$home"
 absent "the app does not run as uid 0"             "uid=0 " "$home"
-expect "its working directory is the data dir"     "wd=/srv/apps/demo/data" "$home"
+expect "its working directory is its folder"       "wd=$D" "$home"
 expect "environment variables are passed"          "GREETING=xin chao" "$home"
 expect "GOMEMLIMIT follows the memory limit"       "GOMEMLIMIT=48MiB" "$home"
 expect "the panel reports it running and listening" '"listening":true' "$(papi GET /api/projects/demo)"
 refute "the app port is not reachable from outside" obs "nc -z -w 3 $IP 8090"
 
 # Sandbox, probed from inside the application.
-expect "it can write in its data directory"        "ok"     "$(app /write)"
+expect "it can write in its folder"                "ok"     "$(app /write)"
+expect "it can write to ./upload"                  "ok"     "$(app '/write-at?path=upload/photo.jpg')"
+expect "it reads its static files"                 "ok"     "$(app '/read?path=web/index.html')"
+expect "it cannot write outside its folder"        "denied" "$(app '/write-at?path=/www/wwwroot/evil')"
 expect "it cannot write to /etc"                   "denied" "$(app '/write-at?path=/etc/vpanel-probe')"
-expect "it cannot replace its own binary"          "denied" "$(app '/write-at?path=/srv/apps/demo/current/app')"
 expect "it cannot read the panel database"         "denied" "$(app '/read?path=/var/lib/vpanel/panel.db')"
-expect "it cannot read its own environment file"   "denied" "$(app '/read?path=/srv/apps/demo/env')"
+expect "it cannot read its environment file"       "denied" "$(app '/read?path=/etc/vpanel/apps/demo.env')"
 expect "it cannot read /etc/shadow"                "denied" "$(app '/read?path=/etc/shadow')"
-refute "other users cannot enter the project directory" vps sudo -u nobody ls /srv/apps/demo
 st="$(vps cat "/proc/$APID/status")"
 expect "no capabilities"                           "CapEff:	0000000000000000" "$st"
 expect "no_new_privs is set"                       "NoNewPrivs:	1" "$st"
@@ -270,41 +278,35 @@ expect "the restart is counted"                    '"restarts":1' "$(papi GET /a
 app /crash >/dev/null 2>&1; sleep 4
 expect "an exit(3) also leads to a restart"        "testapp v1" "$(app /)"
 
-# New release, rollback, stop and start.
-expect "second release uploaded"                   '"current":true' "$(papi PUT /api/projects/demo/binary @/root/vpanel/testapp-v2)"
-sleep 2
-expect "the new binary is the one running"         "testapp v2" "$(app /)"
-expect "rollback accepted"                         '"releases"' "$(papi POST /api/projects/demo/rollback "{\"release\":\"$REL1\"}")"
-sleep 2
-expect "after rollback the first binary runs"      "testapp v1" "$(app /)"
+# Deploy a new version the aaPanel way: replace the file, restart.
+expect "new program uploaded over the old one"     '"name":"server"' \
+  "$(papi PUT "/api/files/upload?dir=$D&name=server&overwrite=1" @/root/vpanel/testapp-v2)"
+expect "the replaced file still belongs to the app" "app-demo" "$(vps stat -c %U "$D/server")"
+papi POST /api/projects/demo/action '{"action":"restart"}' >/dev/null; sleep 2
+expect "the new version runs after a restart"      "testapp v2" "$(app /)"
+check  "what the app wrote is untouched"           vps test -f "$D/upload/photo.jpg"
+papi PUT "/api/files/upload?dir=$D/web&name=new.html" @/root/vpanel/install.sh >/dev/null
+expect "new files take the folder's owner"         "app-demo" "$(vps stat -c %U "$D/web/new.html")"
+vps chown root:root "$D/web/new.html"
+expect "fix-permissions gives the folder back"     '"user":"app-demo"' "$(papi POST /api/projects/demo/fix-permissions)"
+expect "and it did"                                "app-demo" "$(vps stat -c %U "$D/web/new.html")"
 
-# A release that is a bundle (.tar.gz): binary + static directory + a
-# directory the application writes to.
-expect "writable directory declared"               '"writable":["upload"]' \
-  "$(papi POST /api/projects/demo '{"port":8090,"memory_max_mb":64,"writable":["upload"],"env":[{"key":"GREETING","value":"xin chao"}]}')"
-up="$(papi PUT /api/projects/demo/binary @/root/vpanel/testapp-bundle.tar.gz)"
-expect "bundle unpacked, executable found by itself" '"exec":"server"' "$up"
-expect "bundle file count reported"                '"files":3' "$up"
-sleep 2
-expect "the bundle's program is running"           "testapp v2" "$(app /)"
-expect "bundled static files are readable at ./web" "ok"     "$(app '/read?path=web/index.html')"
-expect "bundled files are read-only for the app"   "denied" "$(app '/write-at?path=web/hack.txt')"
-expect "the app can write to ./upload"             "ok"     "$(app '/write-at?path=upload/photo.jpg')"
-expect "./web is a link into the release"          "../current/web" "$(vps readlink /srv/apps/demo/data/web)"
-expect "./upload is a real directory owned by the app" "app-demo directory" "$(vps stat -c '%U %F' /srv/apps/demo/data/upload)"
-check  "the bundle's seed file was copied"         vps test -f /srv/apps/demo/data/upload/seed.txt
-papi POST /api/projects/demo/rollback "{\"release\":\"$REL1\"}" >/dev/null; sleep 2
-expect "rolling back to the bare binary works"     "testapp v1" "$(app /)"
-refute "the bundle's static directory went with it" vps test -e /srv/apps/demo/data/web
-check  "what the app wrote to ./upload is still there" vps test -f /srv/apps/demo/data/upload/photo.jpg
+# Recycle bin.
+papi POST /api/files/delete "{\"paths\":[\"$D/web/new.html\"]}" >/dev/null
+refute "deleted file is gone from the folder"      vps test -e "$D/web/new.html"
+expect "and is in the recycle bin"                 '"name":"new.html"' "$(papi GET /api/files/trash)"
+
 expect "stop accepted"                             '"state":"stopped"' "$(papi POST /api/projects/demo/action '{"action":"stop"}')"
 refute "stopped means stopped (no auto-restart)"   vps systemctl is-active --quiet "$APP"
 papi POST /api/projects/demo/action '{"action":"start"}' >/dev/null; sleep 2
 check  "started again"                             vps systemctl is-active --quiet "$APP"
-expect "settings change is applied"                '"port":8090' "$(papi POST /api/projects/demo '{"port":8090,"memory_max_mb":96,"env":[{"key":"GREETING","value":"hello"}]}')"
+expect "settings change is applied"                '"port":8090' \
+  "$(papi POST /api/projects/demo "{\"exec\":\"$D/server\",\"port\":8090,\"memory_max_mb\":96,\"env\":[{\"key\":\"GREETING\",\"value\":\"hello\"}]}")"
 sleep 2
 expect "the app restarted with the new environment" "GREETING=hello" "$(app /)"
-expect "project actions are in the audit log"      'project.upload' "$(api '/api/audit?q=project.')"
+audit="$(api '/api/audit?q=.&limit=200')"
+expect "project actions are in the audit log"      'project.create' "$audit"
+expect "file actions are in the audit log"         'file.upload' "$audit"
 
 # ---------------------------------------------------------------------------
 step "Attack from another machine"
@@ -390,14 +392,15 @@ ov="$(vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$NEWPASS" 2>&1)" && o
 expect "audit chain is still intact" '"ok":true' "$(api /api/audit/verify)"
 
 check  "the Go project is running again after the reboot" vps systemctl is-active --quiet vpanel-app-demo.service
-expect "and answers"                                "testapp v1" "$(vsh "curl -s -m 5 http://127.0.0.1:8090/")"
+expect "and answers"                                "testapp v2" "$(vsh "curl -s -m 5 http://127.0.0.1:8090/")"
 papi() { vps bash /root/vpanel/papi.sh "$PORT" "$@"; }
 papi elevate >/dev/null
 expect "project deleted"                            '{}' "$(papi POST /api/projects/demo/delete)"
 refute "its service is gone"                        vps systemctl is-active --quiet vpanel-app-demo.service
 refute "its unit file is gone"                      vps test -e /etc/systemd/system/vpanel-app-demo.service
-refute "its files are gone"                         vps test -e /srv/apps/demo
 refute "its system user is gone"                    vps id app-demo
+check  "its files are kept"                         vps test -f /www/wwwroot/demo/server
+expect "and handed to root"                         "root" "$(vps stat -c %U /www/wwwroot/demo)"
 
 # ---------------------------------------------------------------------------
 step "Footprint"

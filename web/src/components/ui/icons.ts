@@ -44,6 +44,16 @@ export const icons = {
   upload: 'M12 16V5 M7 9l5-5l5 5 M5 20h14',
   trash: 'M4 7h16 M9 7V4h6v3 M6.5 7l1 13h9l1-13 M10 11v5 M14 11v5',
   'arrow-left': 'M19 12H5 M11 6l-6 6l6 6',
+  'chevron-right': 'M9 6l6 6l-6 6',
+  folder: 'M3 6h6l2 2h10v11H3z',
+  file: 'M6 3h9l4 4v14H6z M15 3v4h4',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  archive: 'M4 4h16v5H4z M6 9v11h12V9 M10 13h4',
+  terminal: 'M4 5h16v14H4z M7.5 9.5l3 2.5l-3 2.5 M12.5 15h4',
+  more: 'M11 5a1 1 0 1 0 2 0a1 1 0 1 0-2 0 M11 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0 M11 19a1 1 0 1 0 2 0a1 1 0 1 0-2 0',
+  edit: 'M4 20h4L19 9l-4-4L4 16z M13.5 6.5l4 4',
+  cut: 'M4 6a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0 M4 18a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0 M8.5 7.5L20 18 M8.5 16.5L20 6',
+  paste: 'M8 5H5v16h14V5h-3 M8 3h8v4H8z',
 } as const
 
 export type IconName = keyof typeof icons

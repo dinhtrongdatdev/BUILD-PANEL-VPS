@@ -7,12 +7,15 @@ const props = withDefaults(
   defineProps<{
     open: boolean
     title: string
-    size?: 'sm' | 'md'
+    /** `full` fills the window (an editor); its body is a flex column */
+    size?: 'sm' | 'md' | 'lg' | 'full'
     /** false while an action is running: Esc, backdrop and the close button are ignored */
     dismissible?: boolean
     closeOnBackdrop?: boolean
+    /** false where Esc belongs to the content (an editor closing its own search box) */
+    closeOnEsc?: boolean
   }>(),
-  { size: 'sm', dismissible: true, closeOnBackdrop: true },
+  { size: 'sm', dismissible: true, closeOnBackdrop: true, closeOnEsc: true },
 )
 const emit = defineEmits<{ close: [] }>()
 
@@ -41,6 +44,7 @@ function requestClose(): void {
 function onKeydown(e: KeyboardEvent): void {
   if (!isTopModal(key)) return
   if (e.key === 'Escape') {
+    if (!props.closeOnEsc) return
     e.preventDefault()
     requestClose()
     return

@@ -3,6 +3,7 @@
 // are explained next to the field instead of coming back as one API error.
 
 import type { Project, ProjectDefaults, ProjectSettings } from '../../api/types'
+import { cleanPath, FILE_ROOT } from '../files/paths'
 
 export interface EnvRow {
   /** stable v-for key */
@@ -14,6 +15,10 @@ export interface EnvRow {
 /** Numbers are kept as typed text so that "abc" or "80.5" can be reported. */
 export interface ProjectForm {
   name: string
+  /** absolute path of the program */
+  exec: string
+  /** working directory; empty = the directory of the program */
+  dir: string
   port: string
   /** one argument per line */
   args: string
@@ -22,20 +27,16 @@ export interface ProjectForm {
   memory: string
   cpu: string
   allowJit: boolean
-  /** executable inside an uploaded archive; empty = let the panel find it */
-  exec: string
-  /** one writable top-level directory per line */
-  writable: string
 }
 
 export interface ProjectFormErrors {
   name: string
+  exec: string
+  dir: string
   port: string
   sandbox: string
   memory: string
   cpu: string
-  exec: string
-  writable: string
   /** by EnvRow.id */
   env: Record<number, string>
 }
@@ -62,13 +63,6 @@ export const SANDBOX_LEVELS: { value: string; label: string; hint: string }[] = 
 const RESERVED_ENV = new Set(['PORT', 'GOMEMLIMIT'])
 const ENV_KEY = /^[A-Z_][A-Z0-9_]*$/
 const UINT = /^\d{1,9}$/
-/** one path segment; also a whole directory name */
-const SEGMENT = /^[A-Za-z0-9._-]+$/
-const MAX_EXEC_CHARS = 255
-const MAX_DIR_CHARS = 64
-const MAX_WRITABLE = 16
-/** names the panel keeps for itself inside a project's directory */
-const PANEL_PREFIX = '.vpanel'
 
 let rowSeq = 0
 
@@ -77,12 +71,14 @@ export function newEnvRow(key = '', value = ''): EnvRow {
 }
 
 export function emptyErrors(): ProjectFormErrors {
-  return { name: '', port: '', sandbox: '', memory: '', cpu: '', exec: '', writable: '', env: {} }
+  return { name: '', exec: '', dir: '', port: '', sandbox: '', memory: '', cpu: '', env: {} }
 }
 
-export function formForNew(defaults: ProjectDefaults): ProjectForm {
+export function formForNew(defaults: ProjectDefaults, exec = ''): ProjectForm {
   return {
     name: '',
+    exec,
+    dir: '',
     port: defaults.next_port > 0 ? String(defaults.next_port) : '',
     args: '',
     env: [],
@@ -90,14 +86,14 @@ export function formForNew(defaults: ProjectDefaults): ProjectForm {
     memory: String(Math.max(0, defaults.memory_max_mb)),
     cpu: '0',
     allowJit: false,
-    exec: '',
-    writable: '',
   }
 }
 
 export function formFromProject(p: Project): ProjectForm {
   return {
     name: p.name,
+    exec: p.exec,
+    dir: p.dir,
     port: String(p.port),
     args: p.args.join('\n'),
     env: p.env.map((e) => newEnvRow(e.key, e.value)),
@@ -105,21 +101,19 @@ export function formFromProject(p: Project): ProjectForm {
     memory: String(p.memory_max_mb),
     cpu: String(p.cpu_quota_pct),
     allowJit: p.allow_jit,
-    exec: p.exec,
-    writable: p.writable.join('\n'),
   }
 }
 
 /** Everything the server stores for a project, as one comparable string. */
 export function settingsKey(s: ProjectSettings): string {
   const env = s.env.map((e) => [e.key, e.value])
-  return JSON.stringify([s.port, s.args, env, s.sandbox, s.memory_max_mb, s.cpu_quota_pct, s.allow_jit, s.exec, s.writable])
+  return JSON.stringify([s.exec, s.dir, s.port, s.args, env, s.sandbox, s.memory_max_mb, s.cpu_quota_pct, s.allow_jit])
 }
 
 /** The form as typed, as one comparable string (to tell whether it was edited). */
 export function formKey(f: ProjectForm): string {
   const env = f.env.map((r) => [r.key, r.value])
-  return JSON.stringify([f.port, f.args, env, f.sandbox, f.memory, f.cpu, f.allowJit, f.exec, f.writable])
+  return JSON.stringify([f.exec, f.dir, f.port, f.args, env, f.sandbox, f.memory, f.cpu, f.allowJit])
 }
 
 function nameError(name: string): string {
@@ -152,45 +146,30 @@ function lines(text: string): string[] {
     .filter(Boolean)
 }
 
-/** A path inside the archive: segments joined by "/", relative, never climbing out. */
-function execError(path: string): string {
-  if (!path) return ''
-  if (path.length > MAX_EXEC_CHARS) return `Đường dẫn dài tối đa ${MAX_EXEC_CHARS} ký tự.`
-  if (path.startsWith('/')) return 'Dùng đường dẫn tương đối tính từ gốc của gói, không bắt đầu bằng “/”.'
-  const segments = path.split('/')
-  if (segments.includes('..')) return 'Đường dẫn không được chứa “..”.'
-  if (!segments.every((s) => SEGMENT.test(s))) {
-    return 'Đường dẫn gồm các đoạn chữ, số, dấu chấm, gạch dưới, gạch ngang, nối bằng “/” (ví dụ bin/api).'
-  }
-  return ''
-}
-
-/** The first problem among the writable directory names, as one message. */
-function writableError(dirs: string[]): string {
-  if (dirs.length > MAX_WRITABLE) return `Tối đa ${MAX_WRITABLE} thư mục ghi được (đang có ${dirs.length}).`
-  const seen = new Set<string>()
-  for (const dir of dirs) {
-    if (dir === '.' || dir === '..') return `“${dir}” không phải là tên thư mục.`
-    if (/[/\\]/.test(dir)) return `“${dir}”: chỉ điền tên thư mục cấp trên cùng, không kèm đường dẫn.`
-    if (!SEGMENT.test(dir)) return `“${dir}”: tên thư mục chỉ gồm chữ, số, dấu chấm, gạch dưới và gạch ngang.`
-    if (dir.length > MAX_DIR_CHARS) return `“${dir.slice(0, 24)}…”: tên thư mục dài tối đa ${MAX_DIR_CHARS} ký tự.`
-    if (dir.startsWith(PANEL_PREFIX)) return `“${dir}”: tên bắt đầu bằng “${PANEL_PREFIX}” dành riêng cho panel.`
-    if (seen.has(dir)) return `Thư mục “${dir}” bị khai báo hai lần.`
-    seen.add(dir)
-  }
+/** An absolute path strictly inside the root, without "." or ".." segments. */
+function pathError(path: string, root: string, what: string): string {
+  if (!path.startsWith('/')) return `${what} phải là đường dẫn tuyệt đối, ví dụ ${root}/myapp.`
+  if (path === root || !path.startsWith(`${root}/`)) return `${what} phải nằm trong ${root}.`
+  if (path.split('/').some((s) => s === '.' || s === '..')) return 'Đường dẫn không được chứa “.” hay “..”.'
   return ''
 }
 
 /**
  * Checks the form. Returns the settings to send, or null with `errors` filled.
- * Blank lines (arguments, writable directories) and env rows left completely
- * empty are dropped.
+ * Blank argument lines and env rows left completely empty are dropped.
+ * `root` is the only directory projects may live in.
  */
-export function validateForm(f: ProjectForm, errors: ProjectFormErrors): ProjectSettings | null {
+export function validateForm(f: ProjectForm, errors: ProjectFormErrors, root = FILE_ROOT): ProjectSettings | null {
   Object.assign(errors, emptyErrors())
 
   const name = f.name.trim()
   errors.name = nameError(name)
+
+  const exec = cleanPath(f.exec)
+  errors.exec = exec ? pathError(exec, root, 'File chạy') : 'Chọn file chạy của ứng dụng.'
+
+  const dir = cleanPath(f.dir)
+  if (dir) errors.dir = pathError(dir, root, 'Thư mục chạy')
 
   const port = uint(f.port)
   if (port === null || port < 1024 || port > 65535) errors.port = 'Port là số nguyên từ 1024 đến 65535.'
@@ -202,12 +181,6 @@ export function validateForm(f: ProjectForm, errors: ProjectFormErrors): Project
   if (cpu === null) errors.cpu = 'Nhập số phần trăm nguyên, không âm (0 = không giới hạn).'
 
   if (!SANDBOX_LEVELS.some((l) => l.value === f.sandbox)) errors.sandbox = 'Chọn một mức sandbox.'
-
-  const exec = f.exec.trim()
-  errors.exec = execError(exec)
-
-  const writable = lines(f.writable)
-  errors.writable = writableError(writable)
 
   const env: ProjectSettings['env'] = []
   const seen = new Set<string>()
@@ -222,17 +195,19 @@ export function validateForm(f: ProjectForm, errors: ProjectFormErrors): Project
 
   const invalid =
     errors.name ||
+    errors.exec ||
+    errors.dir ||
     errors.port ||
     errors.memory ||
     errors.cpu ||
     errors.sandbox ||
-    errors.exec ||
-    errors.writable ||
     Object.keys(errors.env).length > 0
   if (invalid || port === null || memory === null || cpu === null) return null
 
   return {
     name,
+    exec,
+    dir,
     port,
     args: lines(f.args),
     env,
@@ -240,7 +215,5 @@ export function validateForm(f: ProjectForm, errors: ProjectFormErrors): Project
     memory_max_mb: memory,
     cpu_quota_pct: cpu,
     allow_jit: f.allowJit,
-    exec,
-    writable,
   }
 }

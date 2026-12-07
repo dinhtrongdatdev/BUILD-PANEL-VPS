@@ -65,6 +65,14 @@
   --chart-2: #f47230;
   --chart-grid: #e7e9ed;
 
+  /* syntax colours of the file editor */
+  --code-keyword: #8250df;
+  --code-string: #0a6b3d;
+  --code-number: #9a5b00;
+  --code-comment: #6b7480;
+  --code-name: #0550ae;
+  --code-type: #953800;
+
   --shadow-pop: 0 8px 24px rgba(16, 24, 40, 0.14), 0 1px 2px rgba(16, 24, 40, 0.08);
   --scrim: rgba(17, 20, 24, 0.5);
   /* --scrim composited over the page: paints the scrollbar gutter while a modal is open */
@@ -115,6 +123,13 @@
   --chart-1: #338ced;
   --chart-2: #e76624;
   --chart-grid: #2a2f36;
+
+  --code-keyword: #d2a8ff;
+  --code-string: #7ee787;
+  --code-number: #f2cc60;
+  --code-comment: #8b949e;
+  --code-name: #79c0ff;
+  --code-type: #ffa657;
 
   --shadow-pop: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.05);
   --scrim: rgba(0, 0, 0, 0.62);

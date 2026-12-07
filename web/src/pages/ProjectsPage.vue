@@ -69,7 +69,7 @@ function onCreated(p: Project): void {
   <div class="page">
     <PageHeader
       title="Go Project"
-      description="Chạy ứng dụng Go như một dịch vụ: mỗi project có user hệ thống, port và giới hạn tài nguyên riêng."
+      description="Chạy ứng dụng Go như một dịch vụ: mỗi project trỏ tới một chương trình trong /www/wwwroot, có user hệ thống, port và giới hạn tài nguyên riêng."
     >
       <span v-if="stale" class="stale" role="status">
         <span class="stale-dot" aria-hidden="true" />
@@ -101,21 +101,21 @@ function onCreated(p: Project): void {
       <ol class="steps">
         <li>
           <span class="step-num" aria-hidden="true">1</span>
-          <span><strong>Tạo project</strong> — đặt tên, chọn port và giới hạn tài nguyên.</span>
+          <span>
+            <strong>Đưa file lên máy chủ</strong> — mở trang <RouterLink :to="{ name: 'files' }">File</RouterLink>, tạo
+            thư mục <code>/www/wwwroot/&lt;tên&gt;</code> rồi tải lên chương trình (build bằng
+            <code>GOOS=linux go build</code>) cùng các tệp đi kèm.
+          </span>
         </li>
         <li>
           <span class="step-num" aria-hidden="true">2</span>
-          <span>
-            <strong>Tải binary hoặc gói .zip / .tar.gz lên</strong> — build trên máy bạn bằng
-            <code>GOOS=linux go build</code>; nếu ứng dụng cần thêm thư mục (web, templates…) thì nén chung với binary
-            thành một gói, rồi kéo thả vào trang project.
-          </span>
+          <span><strong>Tạo project và chọn file chạy</strong> — đặt tên, chọn chương trình vừa tải lên và port.</span>
         </li>
         <li>
           <span class="step-num" aria-hidden="true">3</span>
           <span>
-            <strong>Panel lo phần còn lại</strong> — ứng dụng chạy bằng user hệ thống riêng và tự khởi động lại khi gặp
-            lỗi hoặc khi VPS khởi động lại.
+            <strong>Panel lo phần còn lại</strong> — chương trình chạy bằng user hệ thống riêng và tự khởi động lại khi
+            gặp lỗi hoặc khi VPS khởi động lại.
           </span>
         </li>
       </ol>

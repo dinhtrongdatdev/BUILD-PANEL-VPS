@@ -292,11 +292,15 @@ export type SandboxLevel = 'strict' | 'standard' | 'compat'
 /**
  * Body of create and update (on update the name comes from the URL).
  *
- * A project is deployed by uploading a single Linux binary, or an archive
- * (.zip / .tar.gz) holding the binary together with the directories it needs.
+ * The files of a project are put in place with the file manager; the
+ * project points at them.
  */
 export interface ProjectSettings {
   name: string
+  /** absolute path of the program to run, under the root ("/www/wwwroot/myapp/server") */
+  exec: string
+  /** working directory, owned by the project's user; "" = the directory `exec` is in */
+  dir: string
   port: number
   args: string[]
   env: EnvVar[]
@@ -306,12 +310,9 @@ export interface ProjectSettings {
   /** 100 = one core, 0 = no limit */
   cpu_quota_pct: number
   allow_jit: boolean
-  /** executable inside an uploaded archive, relative to its root ("bin/api"); "" = find it */
-  exec: string
-  /** top-level directories the application writes to; they persist across deployments */
-  writable: string[]
 }
 
+/** no_binary: the file `exec` names does not exist, or is not a Linux program for this machine. */
 export type ProjectState = 'running' | 'starting' | 'stopped' | 'failed' | 'no_binary'
 
 export interface ProjectStatus {
@@ -323,35 +324,23 @@ export interface ProjectStatus {
   cpu_sec: number
   last_exit: string
   listening: boolean
+  /** why the state is no_binary */
+  exec_problem: string
 }
 
-/** One upload: a bare binary or an unpacked archive. `size` and `sha256` are those of the uploaded file. */
-export interface Release {
-  /** sorts by upload time */
-  id: string
-  time: number
-  size: number
-  sha256: string
-  current: boolean
-  /** the executable inside the release */
-  exec: string
-  /** files in the release; 1 for a bare binary */
-  files: number
-}
-
-/** `env` and `releases` are only filled by GET /api/projects/{name}. */
+/** `env` is only filled by GET /api/projects/{name}. */
 export interface Project extends ProjectSettings {
   user: string
-  dir: string
   created_at: number
   status: ProjectStatus
-  releases: Release[]
 }
 
 export interface ProjectDefaults {
   memory_max_mb: number
   cpu_cores: number
   next_port: number
+  /** the only directory projects (and the file manager) live in */
+  root: string
 }
 
 export interface ProjectListResp {
@@ -377,9 +366,80 @@ export interface ProjectLogsResp {
   cursor: string
 }
 
-export interface ProjectUploadResp {
-  release: Release
-  status: ProjectStatus
-  /** things the administrator should know, e.g. an archive entry that was skipped */
-  notes: string[]
+// ---- file manager ----
+// Works inside /www/wwwroot only; every path is absolute.
+
+export type FileType = 'file' | 'dir' | 'link'
+
+export interface FileEntry {
+  name: string
+  path: string
+  type: FileType | (string & {})
+  size: number
+  /** octal permission, "0755" */
+  mode: string
+  /** ls-style, "rwxr-xr-x" */
+  perm: string
+  owner: string
+  group: string
+  mtime: number
+  link_target?: string
+  /** a regular file with an execute bit */
+  executable: boolean
+}
+
+export interface FileListResp {
+  path: string
+  /** "" at the top */
+  parent: string
+  /** directories first, then by name */
+  entries: FileEntry[]
+  /** the directory holds more entries than one reply carries */
+  truncated: boolean
+}
+
+/** A text file for the editor (at most 2 MB, valid UTF-8). */
+export interface FileReadResp {
+  path: string
+  content: string
+  size: number
+  mtime_ms: number
+}
+
+export interface FileWriteReq {
+  path: string
+  content: string
+  /** the file must not exist yet */
+  create: boolean
+  /** non-zero: fail with code "conflict" if the file changed since it was read */
+  expect_mtime_ms: number
+}
+
+export interface FileExtractResp {
+  files: number
+  /** existing files that were kept (no overwrite) */
+  skipped: string[]
+}
+
+export interface FileSearchResp {
+  entries: FileEntry[]
+  truncated: boolean
+}
+
+export interface FileSizeResp {
+  bytes: number
+  files: number
+  dirs: number
+  /** counting stopped early (very large tree) */
+  partial: boolean
+}
+
+/** Items older than 30 days are removed automatically. */
+export interface TrashItem {
+  id: string
+  name: string
+  orig_dir: string
+  type: FileType | (string & {})
+  size: number
+  deleted: number
 }

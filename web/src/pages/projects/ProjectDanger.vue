@@ -8,7 +8,7 @@ import BaseCard from '../../components/ui/BaseCard.vue'
 import BaseModal from '../../components/ui/BaseModal.vue'
 import FormField from '../../components/ui/FormField.vue'
 
-// "Vùng nguy hiểm": deleting the project, confirmed by typing its name.
+// "Vùng nguy hiểm": deleting the project (its service and user, not its files), confirmed by typing its name.
 const props = defineProps<{ name: string; user: string; dir: string }>()
 const emit = defineEmits<{ deleted: [] }>()
 
@@ -59,8 +59,7 @@ async function remove(): Promise<void> {
       <div class="danger-text">
         <p class="danger-title">Xoá project này</p>
         <p class="danger-desc">
-          Dừng dịch vụ, xoá toàn bộ tệp của project (mọi bản đã tải lên và dữ liệu ứng dụng đã ghi) và xoá user hệ thống
-          của nó. Không thể hoàn tác.
+          Dừng dịch vụ và xoá user hệ thống của project. Các tệp trong thư mục của nó không bị xoá.
         </p>
       </div>
       <BaseButton variant="danger" @click="show">
@@ -78,17 +77,18 @@ async function remove(): Promise<void> {
       @close="close"
     >
       <form novalidate @submit.prevent="remove">
-        <p class="modal-text">Thao tác này không thể hoàn tác. Panel sẽ:</p>
+        <p class="modal-text">Panel sẽ:</p>
         <ul class="will">
           <li>dừng dịch vụ của project ngay lập tức;</li>
-          <li>
-            xoá thư mục <code>{{ dir || name }}</code> cùng mọi bản đã tải lên và dữ liệu trong các thư mục ghi được;
-          </li>
           <li>
             xoá user hệ thống <code>{{ user || name }}</code
             >.
           </li>
         </ul>
+        <p class="modal-text">
+          Các tệp trong <code class="keep">{{ dir }}</code> <strong>không bị xoá</strong>: muốn dọn, hãy xoá chúng ở
+          trang File.
+        </p>
         <FormField v-slot="f" :label="`Gõ “${name}” để xác nhận`" :error="error">
           <input
             :id="f.id"
@@ -154,8 +154,12 @@ async function remove(): Promise<void> {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
 }
-.will code {
+.will code,
+.keep {
   color: var(--text);
   overflow-wrap: anywhere;
+}
+.keep {
+  font-size: var(--fs-sm);
 }
 </style>

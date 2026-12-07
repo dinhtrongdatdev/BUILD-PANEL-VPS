@@ -205,14 +205,6 @@ function elevate(): Promise<boolean> {
   return elevation
 }
 
-/**
- * Opens the 2FA prompt ahead of a request that is known to need elevation and
- * is expensive to send twice (a large upload). Resolves true once elevated.
- */
-export function ensureElevation(): Promise<boolean> {
-  return elevate()
-}
-
 // The rules every API call follows, whichever transport `attempt` uses.
 async function guarded<T>(attempt: () => Promise<T>, opts: RequestOptions): Promise<T> {
   let retried = false
