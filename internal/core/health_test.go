@@ -48,10 +48,17 @@ func TestHealthStatusAndIncidents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(inc.Incidents) != 1 {
+	// Only the test's own incident: the host's real disks may add others.
+	var mine []rpc.Incident
+	for _, x := range inc.Incidents {
+		if x.Key == "disk:/" && x.Where == "Ổ đĩa /" && x.Title == "Ổ đĩa" {
+			mine = append(mine, x)
+		}
+	}
+	if len(mine) != 1 {
 		t.Fatalf("incidents: %+v", inc.Incidents)
 	}
-	got := inc.Incidents[0]
+	got := mine[0]
 	if got.Level != "crit" || got.Started != t0.Unix() || got.Ended != t0.Add(5*time.Minute).Unix() || got.Where != "Ổ đĩa /" {
 		t.Fatalf("incident: %+v", got)
 	}

@@ -31,6 +31,7 @@ func Problem(level string) bool { return rank[level] >= rank[Warn] }
 type Disk struct {
 	Mount         string
 	UsedPct       float64
+	TotalGB       float64
 	FreeGB        float64
 	InodesUsedPct float64
 	// HoursToFull is the projection from the recent growth; 0 = not filling.
@@ -65,6 +66,10 @@ type MariaDB struct {
 	WindowMin     int     // minutes the deltas cover
 	LastBackupAge float64 // hours; -1 = never
 	HasDatabases  bool
+	// ConfigApplied: the panel's option file is in effect (its
+	// secure_file_priv is). LocalInfile: LOAD DATA LOCAL is allowed.
+	ConfigApplied bool
+	LocalInfile   bool
 }
 
 // Redis facts; nil when not installed.
@@ -197,10 +202,13 @@ func gb(v float64) string {
 func diskCheck(d Disk) rpc.HealthCheck {
 	c := rpc.HealthCheck{Key: "disk:" + d.Mount, Group: "system", Where: "Ổ đĩa " + d.Mount, Title: "Dung lượng ổ đĩa", Link: "/files",
 		Value: fmt.Sprintf("%.0f%% đã dùng, còn %s", d.UsedPct, gb(d.FreeGB))}
+	// Free space in GB only matters on a disk big enough to hold data; a
+	// 1 GB /boot is never "almost full" because 800 MB are left.
+	big := d.TotalGB >= 10
 	switch {
-	case d.UsedPct >= 95 || d.FreeGB < 0.5:
+	case d.UsedPct >= 95 || (big && d.FreeGB < 0.5):
 		c.Level, c.Title = Crit, "Ổ đĩa gần đầy"
-	case d.UsedPct >= 85 || d.FreeGB < 2:
+	case d.UsedPct >= 85 || (big && d.FreeGB < 2):
 		c.Level, c.Title = Warn, "Ổ đĩa sắp đầy"
 	case d.HoursToFull > 0 && d.HoursToFull < 24:
 		c.Level, c.Title = Warn, "Ổ đĩa đang đầy lên nhanh"
@@ -348,7 +356,18 @@ func mariaChecks(m MariaDB) []rpc.HealthCheck {
 	if !m.Running {
 		return nil // the unit check reports it
 	}
-	c := rpc.HealthCheck{Key: "mdb:conns", Group: "mariadb", Where: "MariaDB", Title: "Số kết nối", Link: link}
+	c := rpc.HealthCheck{Key: "mdb:config", Group: "mariadb", Where: "MariaDB", Title: "Cấu hình của panel đang có hiệu lực", Link: link}
+	if !m.ConfigApplied || m.LocalInfile {
+		c.Level, c.Title = Warn, "Cấu hình bảo mật của panel chưa có hiệu lực"
+		c.Detail = "MariaDB đang chạy mà không dùng file cấu hình của panel: phần tối ưu theo VPS và các thiết lập bảo mật (chặn LOAD DATA LOCAL, giới hạn thư mục đọc/ghi file) không được áp dụng."
+		c.Hint = "Bấm Khởi động lại MariaDB. Nếu vẫn vậy, mở Cấu hình để xem file đang có hiệu lực và kiểm tra /etc/mysql/my.cnf có đọc thư mục mariadb.conf.d."
+		if m.LocalInfile {
+			c.Value = "LOAD DATA LOCAL đang bật"
+		}
+	}
+	out = append(out, c)
+
+	c = rpc.HealthCheck{Key: "mdb:conns", Group: "mariadb", Where: "MariaDB", Title: "Số kết nối", Link: link}
 	if m.MaxConns > 0 {
 		pct := 100 * float64(m.Conns) / float64(m.MaxConns)
 		c.Value = fmt.Sprintf("%d / %d kết nối (cao nhất từ khi chạy: %d)", m.Conns, m.MaxConns, m.MaxUsed)

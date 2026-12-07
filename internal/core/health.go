@@ -254,7 +254,7 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 		hist := append(m.disks[d.Mount], tick{now, int64(d.UsedGB * 1024)})
 		hist = keep(hist, tickAt, now.Add(-6*time.Hour))
 		m.disks[d.Mount] = hist
-		hd := health.Disk{Mount: d.Mount, UsedPct: d.UsedPct, FreeGB: d.FreeGB, InodesUsedPct: d.InodesUsedPct}
+		hd := health.Disk{Mount: d.Mount, UsedPct: d.UsedPct, TotalGB: d.TotalGB, FreeGB: d.FreeGB, InodesUsedPct: d.InodesUsedPct}
 		if first := hist[0]; now.Sub(first.t) >= 30*time.Minute {
 			grewGB := float64(hist[len(hist)-1].n-first.n) / 1024
 			if h := now.Sub(first.t).Hours(); grewGB > 0.05 && h > 0 {
@@ -334,6 +334,8 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 				md.DeniedLogins = counterGrowth(m.maria, "ACCESS_DENIED_ERRORS")
 				md.SlowQueries = counterGrowth(m.maria, "SLOW_QUERIES")
 				md.HasDatabases = v["APP_DATABASES"] > 0
+				md.ConfigApplied = v["PANEL_CONFIG"] == 1
+				md.LocalInfile = v["LOCAL_INFILE"] == 1
 				dbConns = float64(md.Conns)
 			}
 		} else {

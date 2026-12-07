@@ -705,6 +705,8 @@ const sqlCounters = `SELECT VARIABLE_NAME, VARIABLE_VALUE FROM information_schem
  WHERE VARIABLE_NAME IN ('THREADS_CONNECTED','MAX_USED_CONNECTIONS','CONNECTION_ERRORS_MAX_CONNECTIONS',
  'ACCESS_DENIED_ERRORS','SLOW_QUERIES','UPTIME');
 SELECT 'MAX_CONNECTIONS', @@max_connections;
+SELECT 'LOCAL_INFILE', @@local_infile;
+SELECT 'PANEL_CONFIG', IFNULL(@@secure_file_priv, '') = '/var/lib/mysql-files/';
 SELECT 'APP_DATABASES', COUNT(*) FROM information_schema.SCHEMATA
  WHERE SCHEMA_NAME NOT IN ('mysql','information_schema','performance_schema','sys');
 `
