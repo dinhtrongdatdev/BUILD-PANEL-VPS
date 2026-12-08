@@ -2,8 +2,6 @@ package core
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -12,7 +10,6 @@ import (
 	"vpanel/internal/firewall"
 	"vpanel/internal/rpc"
 	"vpanel/internal/store"
-	"vpanel/internal/validate"
 )
 
 // Editing the firewall from the Security page. A change is applied at once
@@ -199,45 +196,4 @@ func (c *Core) firewallRollback(ctx context.Context, call *rpc.Call, _ *rpc.Empt
 	_, _ = c.db.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", keyFirewallPending)
 	c.record(ctx, call, "firewall.rollback", "", "hoàn tác từ trang Bảo mật", true)
 	return c.rulesView(ctx, call)
-}
-
-// firewallBan bans an address on every port for a chosen time.
-func (c *Core) firewallBan(ctx context.Context, call *rpc.Call, req *rpc.BanReq) (*rpc.Empty, error) {
-	addr, err := validate.IP(strings.TrimSpace(req.IP))
-	if err != nil {
-		return nil, rpc.Invalid("Địa chỉ IP không hợp lệ")
-	}
-	if req.Hours < 1 || req.Hours > 8760 {
-		return nil, rpc.Invalid("Thời gian chặn phải từ 1 đến 8760 giờ")
-	}
-	if addr.IsLoopback() || addr.IsUnspecified() {
-		return nil, rpc.Invalid("Không chặn được địa chỉ này")
-	}
-	if mine, err := netip.ParseAddr(call.ClientIP); err == nil && validate.AddrKey(mine.Unmap()) == validate.AddrKey(addr) {
-		return nil, rpc.Invalid("Đây là IP hiện tại của bạn: chặn nó sẽ tự khóa bạn ngoài panel")
-	}
-	reason := validate.Clip(strings.TrimSpace(req.Reason), 120)
-	if reason == "" {
-		reason = "chặn thủ công"
-	}
-	key := validate.AddrKey(addr)
-	d := time.Duration(req.Hours) * time.Hour
-	now := c.now()
-	var count int
-	if err := c.db.QueryRowContext(ctx, "SELECT count FROM bans WHERE ip = ?", key).Scan(&count); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	if _, err := c.db.ExecContext(ctx,
-		`INSERT INTO bans(ip, reason, until, count, created_at, soft, addr, scope) VALUES(?, ?, ?, ?, ?, 0, ?, 1)
-		 ON CONFLICT(ip) DO UPDATE SET reason = excluded.reason, until = excluded.until, count = excluded.count,
-		   soft = 0, addr = excluded.addr, scope = 1`,
-		key, reason, now.Add(d).Unix(), count+1, now.Unix(), addr.String()); err != nil {
-		return nil, err
-	}
-	if err := c.fw.Ban(ctx, addr, d, firewall.ScopeAll); err != nil {
-		return nil, dbFail(err)
-	}
-	c.recordEvent(ctx, addr.String(), "ban", fmt.Sprintf("%s; chặn %d giờ (thủ công)", reason, req.Hours), 1)
-	c.record(ctx, call, "firewall.ban", addr.String(), fmt.Sprintf("%d giờ: %s", req.Hours, reason), true)
-	return &rpc.Empty{}, nil
 }

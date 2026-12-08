@@ -432,6 +432,96 @@ export interface FirewallBanReq {
   reason: string
 }
 
+/** Bans up to 200 addresses on every port for `hours` (1-8760); needs 2FA. */
+export interface FirewallBanManyReq {
+  ips: string[]
+  hours: number
+  reason: string
+}
+
+/** What happened to one address of a ban-many / unban-many; `error` explains a refusal. */
+export interface FirewallBulkResult {
+  ip: string
+  ok: boolean
+  error: string
+}
+
+export interface FirewallBulkResp {
+  /** how many addresses were banned (unbanned) */
+  done: number
+  results: FirewallBulkResult[]
+}
+
+// ---- attacking addresses (Security page) ----
+
+/** The window of GET /api/security/attackers, in hours. */
+export type AttackerHours = 1 | 24 | 168 | 720
+
+export interface AttackersParams {
+  hours: AttackerHours
+  /** part of an address */
+  q?: string
+  /** 1-200 */
+  limit: number
+  offset: number
+}
+
+/** One address that failed to sign in or probed the server in the window. */
+export interface AttackerRow {
+  ip: string
+  /** failed panel sign-ins */
+  panel: number
+  /** failed SSH connections */
+  ssh: number
+  /** requests for the panel without the secret path */
+  probes: number
+  /** requests refused for coming too fast */
+  rate_limited: number
+  total: number
+  first_seen: number
+  last_seen: number
+  /** a ban is in force until `ban_until` */
+  banned: boolean
+  ban_until: number
+  ban_reason: string
+  /** sign-in refused but not firewalled (an administrator's address) */
+  ban_soft: boolean
+  /** the administrator signed in from here in the last 30 days: the server refuses to ban it */
+  admin: boolean
+  /** user names tried (at most 8) */
+  users: string[]
+  /** paths probed (at most 8) */
+  paths: string[]
+}
+
+/** Most attacks first, then the most recent. `total` counts every matching address. */
+export interface AttackersResp {
+  total: number
+  items: AttackerRow[]
+}
+
+export type AttackerEventKind =
+  | 'panel_fail'
+  | 'ssh_fail'
+  | 'entrance_probe'
+  | 'rate_limited'
+  | 'ban'
+  | 'ssh_login'
+  | 'ssh_spared'
+
+export interface AttackerEvent {
+  time: number
+  kind: AttackerEventKind | (string & {})
+  detail: string
+  count: number
+}
+
+/** The address's summary and its last 200 events, newest first. */
+export interface AttackerDetail {
+  row: AttackerRow
+  events: AttackerEvent[]
+}
+
 // ---- system journal and the panel's request log (Logs page) ----
 
 /** all: the whole journal; auth: SSH, sudo, su, logins; unit: one service (`unit`). */

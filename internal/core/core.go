@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"vpanel/internal/acme"
 	"vpanel/internal/audit"
 	"vpanel/internal/auth"
 	"vpanel/internal/config"
@@ -28,11 +29,13 @@ import (
 	"vpanel/internal/goapp"
 	"vpanel/internal/jobs"
 	"vpanel/internal/mariadb"
+	"vpanel/internal/nginx"
 	"vpanel/internal/redisd"
 	"vpanel/internal/rpc"
 	"vpanel/internal/store"
 	"vpanel/internal/sysinfo"
 	"vpanel/internal/tuner"
+	"vpanel/internal/version"
 )
 
 // Session lifetimes.
@@ -72,6 +75,8 @@ type Core struct {
 	redis       *redisd.Manager
 	fs          *files.Manager
 	mon         *monitor
+	web         *nginx.Manager
+	acme        *acme.Manager
 	upd         *updater
 	projMu      sync.Mutex // serialises changes to projects
 	// decoy holds the cost parameters of the stored password hash; the
@@ -87,7 +92,7 @@ func NewRunner() *execx.Runner {
 	return execx.New("nft", "systemctl", "systemd-run", "sshd", "ss", "sysctl",
 		"useradd", "userdel", "usermod", "ufw", "swapon", "mkswap", "fallocate", "journalctl",
 		"apt-get", "apt-cache", "dpkg-query", "gpg", "chown", "mariadb", "mariadb-dump", "mariadb-upgrade",
-		"passwd", "chpasswd")
+		"passwd", "chpasswd", "nginx")
 }
 
 // New builds a Core on an open database.
@@ -126,6 +131,8 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 	c.jobs = jobs.New(ctx, log)
 	c.maria = mariadb.NewManager(run, filepath.Join(paths.DataDir, "backups", "mariadb"))
 	c.redis = redisd.NewManager(run)
+	c.web = nginx.NewManager(run, dev)
+	c.acme = acme.New(filepath.Join(paths.ConfDir, "acme"), nginx.ACMERoot, "vpanel/"+version.Version)
 	if err := c.reload(ctx); err != nil {
 		return nil, err
 	}
@@ -271,6 +278,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	go c.autoBackups(ctx)
 	go c.watchHealth(ctx)
 	go c.watchUpdates(ctx)
+	go c.watchCerts(ctx)
 	// Projects from 0.2 move to the aaPanel-style layout.
 	c.migrateProjects(ctx)
 	// A firewall change that was never confirmed must not outlive its timer
@@ -356,6 +364,18 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MFirewallConfirm, rpc.LevelSession, c.firewallConfirm)
 	rpc.Register(s, rpc.MFirewallRollback, rpc.LevelSession, c.firewallRollback)
 	rpc.Register(s, rpc.MFirewallBan, rpc.LevelElevated, c.firewallBan)
+	rpc.Register(s, rpc.MFirewallBanMany, rpc.LevelElevated, c.firewallBanMany)
+	rpc.Register(s, rpc.MFirewallUnbanMany, rpc.LevelSession, c.firewallUnbanMany)
+	rpc.Register(s, rpc.MAttackers, rpc.LevelSession, c.attackers)
+	rpc.Register(s, rpc.MSitesList, rpc.LevelSession, c.sitesList)
+	rpc.Register(s, rpc.MSitesGet, rpc.LevelSession, c.sitesGet)
+	rpc.Register(s, rpc.MSitesCreate, rpc.LevelSession, c.sitesCreate)
+	rpc.Register(s, rpc.MSitesUpdate, rpc.LevelSession, c.sitesUpdate)
+	rpc.Register(s, rpc.MSitesDelete, rpc.LevelElevated, c.sitesDelete)
+	rpc.Register(s, rpc.MSitesSSL, rpc.LevelSession, c.sitesSSL)
+	rpc.Register(s, rpc.MSitesLogs, rpc.LevelSession, c.sitesLogs)
+	rpc.Register(s, rpc.MSitesCheck, rpc.LevelSession, c.sitesCheck)
+	rpc.Register(s, rpc.MAttackerDetail, rpc.LevelSession, c.attackerDetail)
 	rpc.Register(s, rpc.MUpdateApply, rpc.LevelElevated, c.updateApply)
 	rpc.Register(s, rpc.MUpdateSettings, rpc.LevelElevated, c.updateSettingsSet)
 	rpc.Register(s, rpc.MHealthIncidents, rpc.LevelSession, c.healthIncidents)

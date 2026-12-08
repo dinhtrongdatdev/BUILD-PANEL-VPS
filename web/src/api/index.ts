@@ -3,6 +3,10 @@
 
 import { get, post, upload, type RequestOptions, type UploadOptions } from './http'
 import type {
+  AttackerDetail,
+  AttackerRow,
+  AttackersParams,
+  AttackersResp,
   AuditEntry,
   AuditVerifyResp,
   ChangePasswordReq,
@@ -16,7 +20,9 @@ import type {
   FileSearchResp,
   FileSizeResp,
   FileWriteReq,
+  FirewallBanManyReq,
   FirewallBanReq,
+  FirewallBulkResp,
   FirewallRules,
   FirewallRulesSet,
   FirewallStatus,
@@ -152,6 +158,33 @@ function firewallRules(r: FirewallRules): FirewallRules {
     your_ip: r.your_ip || '',
     pending: !!r.pending,
     pending_until: r.pending_until || 0,
+  }
+}
+
+function attackerRow(r: AttackerRow): AttackerRow {
+  return {
+    ip: r.ip || '',
+    panel: r.panel || 0,
+    ssh: r.ssh || 0,
+    probes: r.probes || 0,
+    rate_limited: r.rate_limited || 0,
+    total: r.total || 0,
+    first_seen: r.first_seen || 0,
+    last_seen: r.last_seen || 0,
+    banned: !!r.banned,
+    ban_until: r.ban_until || 0,
+    ban_reason: r.ban_reason || '',
+    ban_soft: !!r.ban_soft,
+    admin: !!r.admin,
+    users: list(r.users),
+    paths: list(r.paths),
+  }
+}
+
+function bulkResp(r: FirewallBulkResp): FirewallBulkResp {
+  return {
+    done: r.done || 0,
+    results: list(r.results).map((x) => ({ ip: x.ip || '', ok: !!x.ok, error: x.error || '' })),
   }
 }
 
@@ -338,6 +371,34 @@ export const api = {
   firewallUnban: (ip: string) => post<unknown>('/api/firewall/unban', { ip }),
   /** Bans one address on every port for a while (needs 2FA). */
   firewallBan: (req: FirewallBanReq) => post<unknown>('/api/firewall/ban', req),
+  /** Bans up to 200 addresses (needs 2FA); refusals (own address, an administrator's…) come back in `results`. */
+  firewallBanMany: async (req: FirewallBanManyReq) =>
+    bulkResp(await post<FirewallBulkResp>('/api/firewall/ban-many', req)),
+  firewallUnbanMany: async (ips: string[]) =>
+    bulkResp(await post<FirewallBulkResp>('/api/firewall/unban-many', { ips })),
+
+  // ---- attacking addresses ----
+  securityAttackers: async (p: AttackersParams, opts?: RequestOptions): Promise<AttackersResp> => {
+    const r = await get<AttackersResp>(
+      '/api/security/attackers',
+      { hours: p.hours, q: p.q?.trim() || undefined, limit: p.limit, offset: p.offset || undefined },
+      opts,
+    )
+    return { total: r.total || 0, items: list(r.items).map(attackerRow) }
+  },
+  /** The address's counts over the last `hours` and its last 200 events, newest first. */
+  securityAttacker: async (ip: string, hours: number, opts?: RequestOptions): Promise<AttackerDetail> => {
+    const r = await get<AttackerDetail>('/api/security/attackers/detail', { ip, hours }, opts)
+    return {
+      row: attackerRow(r.row ?? ({ ip } as AttackerRow)),
+      events: list(r.events).map((e) => ({
+        time: e.time || 0,
+        kind: e.kind || '',
+        detail: e.detail || '',
+        count: e.count || 0,
+      })),
+    }
+  },
   firewallRules: async (opts?: RequestOptions) =>
     firewallRules(await get<FirewallRules>('/api/firewall/rules', undefined, opts)),
   /** Live at once (needs 2FA), but rolls back by itself at `pending_until` unless confirmed. */

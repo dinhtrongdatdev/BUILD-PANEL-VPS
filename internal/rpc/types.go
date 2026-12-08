@@ -1189,3 +1189,237 @@ type BanReq struct {
 	Hours  int    `json:"hours"`
 	Reason string `json:"reason"`
 }
+
+// ---- attacking addresses ----
+
+const (
+	MAttackers         = "Security.Attackers"      // GET  /api/security/attackers?hours=&q=&limit=&offset=
+	MAttackerDetail    = "Security.AttackerDetail" // GET  /api/security/attackers/detail?ip=&hours=
+	MFirewallBanMany   = "Firewall.BanMany"        // POST /api/firewall/ban-many
+	MFirewallUnbanMany = "Firewall.UnbanMany"      // POST /api/firewall/unban-many
+)
+
+// AttackersReq. Hours: 1, 24 (default), 168 or 720. Query: part of an
+// address. Limit 1-200 (default 50).
+type AttackersReq struct {
+	Hours  int    `json:"hours"`
+	Query  string `json:"q"`
+	Limit  int    `json:"limit"`
+	Offset int    `json:"offset"`
+}
+
+// AttackerRow is one address that failed sign-ins or probed the server in
+// the window. Panel: failed panel sign-ins; SSH: failed SSH connections;
+// Probes: requests for the panel without the secret path; RateLimited:
+// requests refused for coming too fast. Banned/BanUntil/BanReason describe
+// a ban in force (BanSoft: sign-in refused but not firewalled). Admin: the
+// administrator signed in from this address in the last 30 days (it is
+// never banned automatically; banning it by hand is refused). Users: user
+// names tried (panel and SSH); Paths: paths requested without the secret
+// path. Both at most 8.
+type AttackerRow struct {
+	IP          string   `json:"ip"`
+	Panel       int      `json:"panel"`
+	SSH         int      `json:"ssh"`
+	Probes      int      `json:"probes"`
+	RateLimited int      `json:"rate_limited"`
+	Total       int      `json:"total"`
+	FirstSeen   int64    `json:"first_seen"`
+	LastSeen    int64    `json:"last_seen"`
+	Banned      bool     `json:"banned"`
+	BanUntil    int64    `json:"ban_until"`
+	BanReason   string   `json:"ban_reason"`
+	BanSoft     bool     `json:"ban_soft"`
+	Admin       bool     `json:"admin"`
+	Users       []string `json:"users"`
+	Paths       []string `json:"paths"`
+}
+
+// AttackersResp. Total is the number of addresses matching (for paging).
+type AttackersResp struct {
+	Total int           `json:"total"`
+	Items []AttackerRow `json:"items"`
+}
+
+type AttackerDetailReq struct {
+	IP    string `json:"ip"`
+	Hours int    `json:"hours"`
+}
+
+// AttackerEvent. Kind: panel_fail (Detail: user name and reason),
+// ssh_fail, entrance_probe, rate_limited, ban, ssh_login, ssh_spared.
+type AttackerEvent struct {
+	Time   int64  `json:"time"` // unix s
+	Kind   string `json:"kind"`
+	Detail string `json:"detail"`
+	Count  int    `json:"count"`
+}
+
+// AttackerDetail: the address's summary and its last 200 events, newest
+// first.
+type AttackerDetail struct {
+	Row    AttackerRow     `json:"row"`
+	Events []AttackerEvent `json:"events"`
+}
+
+// BanManyReq bans up to 200 addresses on every port for Hours (1-8760).
+type BanManyReq struct {
+	IPs    []string `json:"ips"`
+	Hours  int      `json:"hours"`
+	Reason string   `json:"reason"`
+}
+
+type UnbanManyReq struct {
+	IPs []string `json:"ips"`
+}
+
+// BanResult says what happened to one address; Error explains a refusal
+// (the caller's own address, an administrator's, invalid…).
+type BanResult struct {
+	IP    string `json:"ip"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error"`
+}
+
+type BanManyResp struct {
+	Done    int         `json:"done"`
+	Results []BanResult `json:"results"`
+}
+
+// ---- websites (nginx) and their certificates ----
+
+const (
+	MSitesList   = "Sites.List"   // GET  /api/sites
+	MSitesGet    = "Sites.Get"    // GET  /api/sites/{name}
+	MSitesCreate = "Sites.Create" // POST /api/sites
+	MSitesUpdate = "Sites.Update" // POST /api/sites/{name}
+	MSitesDelete = "Sites.Delete" // POST /api/sites/{name}/delete
+	MSitesSSL    = "Sites.SSL"    // POST /api/sites/{name}/ssl
+	MSitesLogs   = "Sites.Logs"   // GET  /api/sites/{name}/logs?source=access|error&lines=&after=
+	MSitesCheck  = "Sites.Check"  // GET  /api/sites/check?domain=
+)
+
+// SiteSettings is what the administrator sets. Kind: "static" (files from
+// Root, inside /www/wwwroot; default /www/wwwroot/<first domain>), "proxy"
+// (to Upstream, http(s)://host[:port][/path]) or "project" (to the Go
+// project named Project, on 127.0.0.1 and its port). Name: lower case,
+// digits, dashes (default: from the first domain). The first domain is the
+// main one. ForceHTTPS and HSTS only apply once the site has a
+// certificate. MaxBodyMB 0 = 64 MB; TimeoutSec 0 = 60 s (proxied
+// requests); Streaming turns proxy buffering off (server-sent events, long
+// polling).
+type SiteSettings struct {
+	Name       string   `json:"name"`
+	Domains    []string `json:"domains"`
+	Kind       string   `json:"kind"`
+	Root       string   `json:"root"`
+	Upstream   string   `json:"upstream"`
+	Project    string   `json:"project"`
+	ForceHTTPS bool     `json:"force_https"`
+	HSTS       bool     `json:"hsts"`
+	MaxBodyMB  int      `json:"max_body_mb"`
+	TimeoutSec int      `json:"timeout_sec"`
+	Streaming  bool     `json:"streaming"`
+}
+
+func (s *SiteSettings) SetName(n string) { s.Name = n }
+
+// SiteCert is a site's certificate. Mode: "" (none), "letsencrypt",
+// "custom" (uploaded). Issuer is the issuing CA's name (for Let's Encrypt
+// RSA keys: YR1 or YR2). RenewAt is when the panel plans to renew
+// (letsencrypt); LastError/LastTry the last failed attempt. Test: issued
+// by a CA other than Let's Encrypt's production one.
+type SiteCert struct {
+	Mode      string   `json:"mode"`
+	Issuer    string   `json:"issuer"`
+	IssuerOrg string   `json:"issuer_org"`
+	Domains   []string `json:"domains"`
+	NotBefore int64    `json:"not_before"`
+	NotAfter  int64    `json:"not_after"`
+	KeyType   string   `json:"key_type"`
+	RenewAt   int64    `json:"renew_at"`
+	LastError string   `json:"last_error"`
+	LastTry   int64    `json:"last_try"`
+	Email     string   `json:"email"`
+	Test      bool     `json:"test"`
+}
+
+// Site. Target is what requests go to (the folder, or the upstream URL;
+// for a project its 127.0.0.1 address). Job is the latest certificate job.
+type Site struct {
+	SiteSettings
+	Target    string   `json:"target"`
+	CreatedAt int64    `json:"created_at"`
+	Cert      SiteCert `json:"cert"`
+	Job       *Job     `json:"job"`
+}
+
+// WebServer is nginx's state for the Websites page. ServerIPs are this
+// VPS's public addresses (for pointing DNS).
+type WebServer struct {
+	Installed bool     `json:"installed"`
+	Running   bool     `json:"running"`
+	Version   string   `json:"version"`
+	ServerIPs []string `json:"server_ips"`
+}
+
+type SitesResp struct {
+	Sites  []Site    `json:"sites"`
+	Server WebServer `json:"server"`
+}
+
+type SiteNameReq struct {
+	Name string `json:"name"`
+}
+
+func (r *SiteNameReq) SetName(n string) { r.Name = n }
+
+// SiteDeleteReq. DeleteFiles also moves a static site's folder to the
+// recycle bin; certificates are always removed.
+type SiteDeleteReq struct {
+	Name        string `json:"name"`
+	DeleteFiles bool   `json:"delete_files"`
+}
+
+func (r *SiteDeleteReq) SetName(n string) { r.Name = n }
+
+// SiteSSLReq. Mode "letsencrypt" starts a job (needs AgreeTOS: the
+// administrator accepts Let's Encrypt's subscriber agreement; Email is
+// optional); "custom" installs Cert (PEM chain) and Key (PEM); "none"
+// removes the certificate (the site goes back to HTTP only).
+type SiteSSLReq struct {
+	Name     string `json:"name"`
+	Mode     string `json:"mode"`
+	Email    string `json:"email"`
+	AgreeTOS bool   `json:"agree_tos"`
+	Cert     string `json:"cert"`
+	Key      string `json:"key"`
+}
+
+func (r *SiteSSLReq) SetName(n string) { r.Name = n }
+
+// SiteSSLResp: Job is set for letsencrypt, Site otherwise.
+type SiteSSLResp struct {
+	Job  *Job  `json:"job"`
+	Site *Site `json:"site"`
+}
+
+type SiteLogsReq struct {
+	Name   string `json:"name"`
+	Source string `json:"source"` // access (default) or error
+	Lines  int    `json:"lines"`
+	After  string `json:"after"`
+}
+
+// DomainCheck: where a name points, and whether that is this VPS.
+type DomainCheck struct {
+	Domain     string   `json:"domain"`
+	Addresses  []string `json:"addresses"`
+	PointsHere bool     `json:"points_here"`
+	ServerIPs  []string `json:"server_ips"`
+	Error      string   `json:"error"`
+}
+
+type DomainCheckReq struct {
+	Domain string `json:"domain"`
+}

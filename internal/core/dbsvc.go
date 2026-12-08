@@ -18,6 +18,7 @@ import (
 	"vpanel/internal/auth"
 	"vpanel/internal/jobs"
 	"vpanel/internal/mariadb"
+	"vpanel/internal/nginx"
 	"vpanel/internal/redisd"
 	"vpanel/internal/rpc"
 	"vpanel/internal/tuner"
@@ -155,12 +156,12 @@ func (c *Core) servicesList(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rp
 	}
 	rd.Job = c.jobs.Latest("install:redis")
 	rd.LogSources = logSources("redis")
-	out.Services = []rpc.Service{md, rd}
+	out.Services = []rpc.Service{md, rd, c.nginxService(ctx)}
 	return out, nil
 }
 
 func (c *Core) installRunning() bool {
-	for _, k := range []string{"install:mariadb", "install:redis"} {
+	for _, k := range []string{"install:mariadb", "install:redis", "install:nginx"} {
 		if j := c.jobs.Latest(k); j != nil && j.State == "running" {
 			return true
 		}
@@ -208,6 +209,12 @@ func (c *Core) serviceInstall(ctx context.Context, call *rpc.Call, req *rpc.Serv
 			}
 			return c.db.SetSettingJSON(ctx, keyRedis, s)
 		}
+	case "nginx":
+		if _, ok := c.web.Installed(ctx); ok {
+			return nil, rpc.Invalid("Nginx đã được cài")
+		}
+		title = "Cài Nginx"
+		fn = c.installNginx
 	default:
 		return nil, rpc.ErrNotFound
 	}
@@ -286,6 +293,10 @@ func (c *Core) serviceAction(ctx context.Context, call *rpc.Call, req *rpc.Servi
 		}
 	case "redis":
 		unit = c.redis.Unit(ctx)
+	case "nginx":
+		if _, ok := c.web.Installed(ctx); ok {
+			unit = nginx.Unit
+		}
 	default:
 		return nil, rpc.ErrNotFound
 	}

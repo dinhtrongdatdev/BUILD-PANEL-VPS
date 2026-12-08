@@ -391,6 +391,24 @@ func (s *Server) routes() http.Handler {
 	}))
 	mux.Handle("POST /api/update/apply", post[rpc.UpdateApplyReq](s, rpc.MUpdateApply))
 	mux.Handle("POST /api/update/settings", post[rpc.UpdateSettings](s, rpc.MUpdateSettings))
+	mux.Handle("GET /api/sites", get(s, rpc.MSitesList))
+	mux.Handle("POST /api/sites", post[rpc.SiteSettings](s, rpc.MSitesCreate))
+	mux.Handle("GET /api/sites/check", query(s, rpc.MSitesCheck, func(q url.Values, r *rpc.DomainCheckReq) { r.Domain = q.Get("domain") }))
+	mux.Handle("GET /api/sites/{name}", named[rpc.SiteNameReq](s, rpc.MSitesGet, false))
+	mux.Handle("POST /api/sites/{name}", named[rpc.SiteSettings](s, rpc.MSitesUpdate, true))
+	mux.Handle("POST /api/sites/{name}/delete", named[rpc.SiteDeleteReq](s, rpc.MSitesDelete, true))
+	mux.Handle("POST /api/sites/{name}/ssl", named[rpc.SiteSSLReq](s, rpc.MSitesSSL, true))
+	mux.Handle("GET /api/sites/{name}/logs", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		req := &rpc.SiteLogsReq{Name: r.PathValue("name"), Source: q.Get("source"), After: q.Get("after")}
+		req.Lines, _ = strconv.Atoi(q.Get("lines"))
+		data, err := rpc.InvokeRaw(r.Context(), s.core, rpc.MSitesLogs, s.meta(r), req)
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+		writeRaw(w, r, data)
+	}))
 	mux.Handle("GET /api/health", get(s, rpc.MHealth))
 	mux.Handle("GET /api/health/incidents", query(s, rpc.MHealthIncidents, func(q url.Values, r *rpc.IncidentsReq) {
 		r.Before, _ = strconv.ParseInt(q.Get("before"), 10, 64)
@@ -410,6 +428,18 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/firewall/confirm", post[rpc.Empty](s, rpc.MFirewallConfirm))
 	mux.Handle("POST /api/firewall/rollback", post[rpc.Empty](s, rpc.MFirewallRollback))
 	mux.Handle("POST /api/firewall/ban", post[rpc.BanReq](s, rpc.MFirewallBan))
+	mux.Handle("POST /api/firewall/ban-many", post[rpc.BanManyReq](s, rpc.MFirewallBanMany))
+	mux.Handle("POST /api/firewall/unban-many", post[rpc.UnbanManyReq](s, rpc.MFirewallUnbanMany))
+	mux.Handle("GET /api/security/attackers", query(s, rpc.MAttackers, func(q url.Values, r *rpc.AttackersReq) {
+		r.Hours, _ = strconv.Atoi(q.Get("hours"))
+		r.Query = q.Get("q")
+		r.Limit, _ = strconv.Atoi(q.Get("limit"))
+		r.Offset, _ = strconv.Atoi(q.Get("offset"))
+	}))
+	mux.Handle("GET /api/security/attackers/detail", query(s, rpc.MAttackerDetail, func(q url.Values, r *rpc.AttackerDetailReq) {
+		r.IP = q.Get("ip")
+		r.Hours, _ = strconv.Atoi(q.Get("hours"))
+	}))
 	mux.Handle("GET /api/system/root", get(s, rpc.MRootInfo))
 	mux.Handle("POST /api/system/root/password", post[rpc.RootPasswordReq](s, rpc.MRootPassword))
 	mux.Handle("GET /api/logs/units", get(s, rpc.MLogsUnits))

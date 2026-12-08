@@ -296,4 +296,13 @@ CREATE TABLE metrics (
   fails     REAL NOT NULL
 );
 `,
+	// 8: websites. settings is rpc.SiteSettings, cert is rpc.SiteCert.
+	`
+CREATE TABLE sites (
+  name       TEXT PRIMARY KEY,
+  settings   TEXT NOT NULL,
+  cert       TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL
+) WITHOUT ROWID;
+`,
 }

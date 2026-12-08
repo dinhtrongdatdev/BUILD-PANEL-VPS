@@ -228,6 +228,9 @@ func (c *Core) projectsUpdate(ctx context.Context, call *rpc.Call, req *rpc.Proj
 		return nil, err
 	}
 	c.record(ctx, call, "project.update", req.Name, describe(*req), true)
+	if prev.Port != req.Port {
+		c.reapplyProjectSites(ctx, req.Name)
+	}
 	p := c.view(ctx, *req, created, true)
 	return &p, nil
 }
@@ -252,6 +255,9 @@ func (c *Core) projectsDelete(ctx context.Context, call *rpc.Call, req *rpc.Proj
 	s, _, err := c.loadProject(ctx, req.Name)
 	if err != nil {
 		return nil, err
+	}
+	if used := c.sitesForProject(ctx, req.Name); len(used) > 0 {
+		return nil, rpc.Invalid("Project đang được website " + strings.Join(used, ", ") + " dùng: xóa hoặc đổi website đó trước")
 	}
 	if err := c.apps.Delete(ctx, s); err != nil {
 		c.record(ctx, call, "project.delete", req.Name, firstLineOf(err), false)

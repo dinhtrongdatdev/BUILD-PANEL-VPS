@@ -11,6 +11,7 @@ import (
 	"vpanel/internal/goapp"
 	"vpanel/internal/jobs"
 	"vpanel/internal/mariadb"
+	"vpanel/internal/nginx"
 	"vpanel/internal/pkgs"
 	"vpanel/internal/redisd"
 	"vpanel/internal/rpc"
@@ -29,6 +30,10 @@ func (c *Core) unitOf(ctx context.Context, name string) string {
 		}
 	case "redis":
 		return c.redis.Unit(ctx)
+	case "nginx":
+		if _, ok := c.web.Installed(ctx); ok {
+			return nginx.Unit
+		}
 	}
 	return ""
 }
@@ -39,18 +44,23 @@ func (c *Core) unitEnabled(ctx context.Context, unit string) bool {
 }
 
 func logSources(name string) []string {
-	if name == "mariadb" {
+	switch name {
+	case "mariadb":
 		return []string{"journal", "slow"}
+	case "nginx":
+		return []string{"journal", "error"}
 	}
 	return []string{"journal", "file"}
 }
+
+func knownService(name string) bool { return name == "mariadb" || name == "redis" || name == "nginx" }
 
 // ---- logs ----
 
 func (c *Core) serviceLogs(ctx context.Context, _ *rpc.Call, req *rpc.ServiceLogsReq) (*rpc.ServiceLogsResp, error) {
 	unit := c.unitOf(ctx, req.Name)
 	if unit == "" {
-		if req.Name != "mariadb" && req.Name != "redis" {
+		if !knownService(req.Name) {
 			return nil, rpc.ErrNotFound
 		}
 		return nil, errNotInstalled
@@ -79,8 +89,11 @@ func (c *Core) serviceLogs(ctx context.Context, _ *rpc.Call, req *rpc.ServiceLog
 			cursor = req.After
 		}
 		return &rpc.ServiceLogsResp{Entries: entries, Cursor: cursor}, nil
-	case "slow", "file":
+	case "slow", "file", "error":
 		path := ""
+		if req.Source == "error" && req.Name == "nginx" {
+			path = nginxErrorLog()
+		}
 		if req.Source == "slow" && req.Name == "mariadb" {
 			path = mariadb.SlowLog
 		}
@@ -134,6 +147,11 @@ func (c *Core) serviceConfig(ctx context.Context, _ *rpc.Call, req *rpc.ServiceR
 			Effective:     mariadb.Effective(),
 			EffectivePath: mariadb.ConfPath,
 		}, nil
+	case "nginx":
+		if _, ok := c.web.Installed(ctx); !ok {
+			return nil, errNotInstalled
+		}
+		return c.nginxConfig(ctx), nil
 	case "redis":
 		if _, ok := c.redis.Installed(ctx); !ok {
 			return nil, errNotInstalled
@@ -170,6 +188,13 @@ func (c *Core) serviceConfigSet(ctx context.Context, call *rpc.Call, req *rpc.Se
 		}
 	}
 	switch req.Name {
+	case "nginx":
+		if _, ok := c.web.Installed(ctx); !ok {
+			return nil, errNotInstalled
+		}
+		if err := c.nginxConfigSet(ctx, call, vals, req.Custom); err != nil {
+			return nil, err
+		}
 	case "mariadb":
 		if _, ok := c.maria.Installed(ctx); !ok {
 			return nil, errNotInstalled
@@ -236,7 +261,7 @@ func (c *Core) serviceUninstall(ctx context.Context, call *rpc.Call, req *rpc.Se
 	}
 	unit := c.unitOf(ctx, req.Name)
 	if unit == "" {
-		if req.Name != "mariadb" && req.Name != "redis" {
+		if !knownService(req.Name) {
 			return nil, rpc.ErrNotFound
 		}
 		return nil, errNotInstalled
@@ -244,6 +269,10 @@ func (c *Core) serviceUninstall(ctx context.Context, call *rpc.Call, req *rpc.Se
 	keep := req.KeepData
 	var fn func(context.Context, jobs.Log) error
 	switch req.Name {
+	case "nginx":
+		// Sites and certificates stay in the panel; reinstalling brings
+		// them back.
+		fn = func(ctx context.Context, log jobs.Log) error { return c.web.Uninstall(ctx, log) }
 	case "mariadb":
 		fn = func(ctx context.Context, log jobs.Log) error {
 			if !keep {

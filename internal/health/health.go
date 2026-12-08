@@ -114,6 +114,8 @@ type Snapshot struct {
 	MariaDB     *MariaDB
 	Redis       *Redis
 	Security    Security
+	// Certs are the websites' certificates.
+	Certs []Cert
 	// PanelUpdate is a newer release's tag; PanelUpdateFailed what went
 	// wrong with an update in the last day.
 	PanelUpdate       string
@@ -121,6 +123,42 @@ type Snapshot struct {
 	// TimeSynced is nil when unknown.
 	TimeSynced     *bool
 	RebootRequired bool
+}
+
+// Cert is one website's certificate.
+type Cert struct {
+	Site      string
+	Domain    string
+	Auto      bool // renewed by the panel (Let's Encrypt)
+	DaysLeft  float64
+	LastError string
+}
+
+func certCheck(c Cert) rpc.HealthCheck {
+	ch := rpc.HealthCheck{Key: "ssl:" + c.Site, Group: "web", Where: "SSL " + c.Domain, Title: "Chứng chỉ SSL còn hạn",
+		Link: "/websites/" + c.Site, Value: fmt.Sprintf("còn %.0f ngày", c.DaysLeft)}
+	switch {
+	case c.DaysLeft <= 0:
+		ch.Level, ch.Title, ch.Value = Crit, "Chứng chỉ SSL đã hết hạn", "hết hạn"
+	case c.DaysLeft < 3:
+		ch.Level, ch.Title = Crit, "Chứng chỉ SSL sắp hết hạn"
+	case c.DaysLeft < 14 || (c.LastError != "" && c.DaysLeft < 21):
+		ch.Level, ch.Title = Warn, "Chứng chỉ SSL sắp hết hạn"
+	case c.LastError != "":
+		ch.Level, ch.Title = Info, "Gia hạn SSL lỗi, sẽ thử lại"
+	}
+	if ch.Level != OK && ch.Level != "" {
+		if c.LastError != "" {
+			ch.Value += "; lần gia hạn gần nhất lỗi: " + c.LastError
+		}
+		ch.Detail = "Khi chứng chỉ hết hạn, trình duyệt chặn truy cập website bằng cảnh báo bảo mật."
+		if c.Auto {
+			ch.Hint = "Panel tự gia hạn; nếu lỗi lặp lại, kiểm tra tên miền còn trỏ về VPS và port 80 còn mở, rồi bấm Xin lại chứng chỉ."
+		} else {
+			ch.Hint = "Chứng chỉ tải lên tay không tự gia hạn: tải chứng chỉ mới lên, hoặc chuyển sang Let's Encrypt."
+		}
+	}
+	return ch
 }
 
 // Evaluate returns every check, worst first.
@@ -169,6 +207,11 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 		add(rpc.HealthCheck{Key: "sys:panel-update", Group: "system", Where: "VPanel", Level: Info, Link: "/settings#cap-nhat",
 			Title: "Có bản VPanel mới", Value: s.PanelUpdate,
 			Hint: "Cập nhật trong Cài đặt → Cập nhật panel."})
+	}
+
+	// ---- websites ----
+	for _, c := range s.Certs {
+		add(certCheck(c))
 	}
 
 	// ---- services ----

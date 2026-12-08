@@ -105,6 +105,17 @@ echo "static page of the bundle" > "$work/bundle/web/index.html"
 echo "seed" > "$work/bundle/upload/seed.txt"
 tar -czf "$work/testapp-bundle.tar.gz" -C "$work/bundle" . || die "bundle build failed"
 ( cd "$work" && sha256sum vpanel-linux-amd64 install.sh > SHA256SUMS )
+# Pebble, Let's Encrypt's test CA, and its DNS server, for the certificates.
+PEBBLE=https://github.com/letsencrypt/pebble
+mkdir -p "$work/pebble"
+for b in pebble pebble-challtestsrv; do
+  curl -fsSL --retry 3 "$PEBBLE/releases/download/v2.10.3/$b-linux-amd64.tar.gz" \
+    | tar -xz -C "$work/pebble" --strip-components=3 "$b-linux-amd64/linux/amd64/$b" || die "cannot download $b"
+done
+for f in pebble.minica.pem localhost/cert.pem localhost/key.pem; do
+  curl -fsSL --retry 3 -o "$work/pebble/$(basename "$f")" "https://raw.githubusercontent.com/letsencrypt/pebble/v2.10.3/test/certs/$f" \
+    || die "cannot download pebble's $f"
+done
 ok "binary: $(du -h "$work/vpanel-linux-amd64" | cut -f1)"
 
 # ---------------------------------------------------------------------------
@@ -473,6 +484,70 @@ expect "database actions are in the audit log"     'mariadb.create' "$audit"
 expect "service installs are in the audit log"     'service.install' "$audit"
 
 # ---------------------------------------------------------------------------
+step "Websites and SSL"
+papi elevate >/dev/null
+J="$(papi POST /api/services/nginx/install | job_id)"
+expect "nginx installed by the panel"              "done" "$(job_wait "$J")"
+check  "nginx is running"                          vps systemctl is-active --quiet nginx
+check  "the panel's configuration passes nginx -t" vps nginx -t -q
+expect "an unknown name gets nothing on port 80"   "000" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: unknown.example' http://127.0.0.1/")"
+refute "and no TLS handshake on 443"               vsh "curl -sk -m 5 -o /dev/null --resolve unknown.example:443:127.0.0.1 https://unknown.example/"
+check  "port 80 is reachable from outside"         obs "nc -z -w 3 $IP 80"
+S="$(papi POST /api/sites '{"domains":["site.vpanel.test","www.site.vpanel.test"],"kind":"static"}')"
+expect "a static website is created"               '"name":"site-vpanel-test"' "$S"
+expect "it serves its placeholder page"            "site.vpanel.test" "$(vsh "curl -s -m 5 -H 'Host: site.vpanel.test' http://127.0.0.1/")"
+vsh 'echo hello-from-vpanel > /www/wwwroot/site.vpanel.test/index.html; echo SECRET=1 > /www/wwwroot/site.vpanel.test/.env'
+expect "and what is put in its folder"             "hello-from-vpanel" "$(vsh "curl -s -m 5 -H 'Host: www.site.vpanel.test' http://127.0.0.1/")"
+expect "hidden files are not served"               "403" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: site.vpanel.test' http://127.0.0.1/.env")"
+P="$(papi POST /api/sites '{"name":"app","domains":["app.vpanel.test"],"kind":"project","project":"demo","streaming":true}')"
+expect "a Go project gets a domain"                '"target":"http://127.0.0.1:8090"' "$P"
+expect "requests reach the project"                "testapp v2" "$(vsh "curl -s -m 5 -H 'Host: app.vpanel.test' http://127.0.0.1/")"
+expect "a broken upstream is refused"              '"code":"invalid"' "$(papi POST /api/sites '{"domains":["x.vpanel.test"],"kind":"proxy","upstream":"http://a.com;evil"}')"
+expect "a domain can belong to one site only"      '"code":"invalid"' "$(papi POST /api/sites '{"domains":["app.vpanel.test"],"kind":"static"}')"
+
+# Certificates from Pebble, Let's Encrypt's test CA, validated over HTTP-01
+# through nginx: its DNS answers 127.0.0.1 for every name.
+vsh 'set -e; P=/root/vpanel/pebble; chmod 755 $P/pebble $P/pebble-challtestsrv
+     cat > $P/config.json <<EOF
+{"pebble": {"listenAddress": "127.0.0.1:14000", "managementListenAddress": "127.0.0.1:15000",
+ "certificate": "$P/cert.pem", "privateKey": "$P/key.pem", "httpPort": 80, "tlsPort": 5001,
+ "ocspResponderURL": "", "externalAccountBindingRequired": false, "retryAfter": {"authz": 1, "order": 1},
+ "keyAlgorithm": "ecdsa", "profiles": {"default": {"description": "default", "validityPeriod": 7776000}}}}
+EOF
+     systemd-run --quiet --unit pebble-dns $P/pebble-challtestsrv -defaultIPv4 127.0.0.1 -defaultIPv6 "" \
+       -http01 "" -https01 "" -tlsalpn01 "" -doh "" -dnsserver 127.0.0.1:8053 -management 127.0.0.1:8055
+     systemd-run --quiet --unit pebble -E PEBBLE_VA_NOSLEEP=1 -E PEBBLE_WFE_NONCEREJECT=0 \
+       $P/pebble -config $P/config.json -dnsserver 127.0.0.1:8053
+     for i in $(seq 1 30); do curl -sk -m 2 -o /dev/null https://127.0.0.1:14000/dir && break; sleep 1; done
+     mkdir -p /etc/systemd/system/vpanel-core.service.d
+     printf "[Service]\nEnvironment=VPANEL_ACME_DIR=https://127.0.0.1:14000/dir\nEnvironment=VPANEL_ACME_CA=$P/pebble.minica.pem\n" \
+       > /etc/systemd/system/vpanel-core.service.d/90-test-acme.conf
+     systemctl daemon-reload; systemctl restart vpanel-core'
+for _ in $(seq 1 30); do papi GET /api/sites 2>/dev/null | grep -q '"sites"' && break; sleep 1; done
+expect "the test CA is up"                         '"newOrder"' "$(vsh 'curl -sk -m 5 https://127.0.0.1:14000/dir')"
+J="$(papi POST /api/sites/site-vpanel-test/ssl '{"mode":"letsencrypt","agree_tos":true}' | job_id)"
+expect "a certificate is issued over HTTP-01"      "done" "$(job_wait "$J")"
+SITE="$(papi GET /api/sites/site-vpanel-test)"
+expect "the website has it"                        '"mode":"letsencrypt"' "$SITE"
+expect "issued by the test CA"                     'Pebble' "$SITE"
+expect "for both names, with an RSA-2048 key"      '"key_type":"2048"' "$SITE"
+grep -qE '"renew_at":[1-9]' <<<"$SITE" && ok "its renewal is planned" || bad "no renewal planned ($SITE)"
+expect "HTTPS serves the site"                     "hello-from-vpanel" "$(vsh "curl -sk -m 5 --resolve site.vpanel.test:443:127.0.0.1 https://site.vpanel.test/")"
+expect "over HTTP/2"                               "HTTP/2" "$(vsh "curl -skI -m 5 --http2 --resolve www.site.vpanel.test:443:127.0.0.1 https://www.site.vpanel.test/ | head -1")"
+expect "the private key is root-only"              "600" "$(vps stat -c %a /etc/vpanel/certs/site-vpanel-test/privkey.pem)"
+papi POST /api/sites/site-vpanel-test '{"domains":["site.vpanel.test","www.site.vpanel.test"],"kind":"static","force_https":true,"hsts":true}' >/dev/null
+expect "HTTP now redirects to HTTPS"               "301" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: site.vpanel.test' http://127.0.0.1/")"
+expect "except ACME challenges"                    "404" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: site.vpanel.test' http://127.0.0.1/.well-known/acme-challenge/none")"
+expect "with HSTS"                                 "strict-transport-security" "$(vsh "curl -skI -m 5 --resolve site.vpanel.test:443:127.0.0.1 https://site.vpanel.test/" | tr 'A-Z' 'a-z')"
+expect "the site's access log is in the panel"     'GET /' "$(papi GET '/api/sites/site-vpanel-test/logs?lines=50')"
+expect "the certificate is watched"                '"key":"ssl:site-vpanel-test"' "$(papi GET /api/health)"
+expect "nginx is an app of the panel"              '"name":"nginx","title":"Nginx","installed":true' "$(papi GET /api/services)"
+expect "its configuration form works"              '"key":"worker_connections"' "$(papi GET /api/services/nginx/config)"
+audit="$(api '/api/audit?q=site')"
+expect "website changes are audited"               'site.create' "$audit"
+expect "certificates are audited"                  'site.ssl' "$audit"
+
+# ---------------------------------------------------------------------------
 step "Attack from another machine"
 # 1. Scanning for the panel without knowing the entrance.
 att "for i in \$(seq 1 45); do curl -sk -m 3 -o /dev/null https://$IP:$PORT/admin\$i; done; true"
@@ -580,7 +655,13 @@ check  "Redis is running again after the reboot"    vsh 'systemctl is-active --q
 check  "the Go project is running again after the reboot" vps systemctl is-active --quiet vpanel-app-demo.service
 expect "and answers"                                "testapp v2" "$(vsh "curl -s -m 5 http://127.0.0.1:8090/")"
 papi() { vps bash /root/vpanel/papi.sh "$PORT" "$@"; }
+check  "nginx is running again after the reboot"    vps systemctl is-active --quiet nginx
+expect "HTTPS still works after the reboot"         "hello-from-vpanel" "$(vsh "curl -sk -m 5 --resolve site.vpanel.test:443:127.0.0.1 https://site.vpanel.test/")"
+expect "and the project's domain"                   "testapp v2" "$(vsh "curl -s -m 5 -H 'Host: app.vpanel.test' http://127.0.0.1/")"
 papi elevate >/dev/null
+expect "a project a website uses cannot be deleted" '"code":"invalid"' "$(papi POST /api/projects/demo/delete)"
+expect "the website is deleted"                     '{}' "$(papi POST /api/sites/app/delete '{}')"
+absent "its nginx file is gone"                     "app.vpanel.test" "$(vsh 'cat /etc/nginx/vpanel/*.conf')"
 expect "project deleted"                            '{}' "$(papi POST /api/projects/demo/delete)"
 refute "its service is gone"                        vps systemctl is-active --quiet vpanel-app-demo.service
 refute "its unit file is gone"                      vps test -e /etc/systemd/system/vpanel-app-demo.service
@@ -631,6 +712,18 @@ papi POST /api/firewall/unban "{\"ip\":\"$OIP\"}" >/dev/null
 check  "and let in again after unban"              obs "nc -z -w 3 $IP 22"
 papi POST /api/firewall/rules '{"web_ports":[80,443],"ssh_rate_limit":true,"panel_allow":[],"deny":[],"extra":[]}' >/dev/null
 papi POST /api/firewall/confirm >/dev/null
+AT="$(papi GET '/api/security/attackers?hours=24')"
+expect "the attacker list has the SSH guesser"     "\"ip\":\"$AIP\"" "$AT"
+expect "with what it tried"                        'guess' "$AT"
+expect "and its ban"                               '"banned":true' "$AT"
+expect "its history can be opened"                 '"kind":"ssh_fail"' "$(papi GET "/api/security/attackers/detail?ip=$AIP&hours=24")"
+papi elevate >/dev/null
+BM="$(papi POST /api/firewall/ban-many "{\"ips\":[\"$OIP\",\"127.0.0.1\",\"bad\"],\"hours\":1,\"reason\":\"thử chặn hàng loạt\"}")"
+expect "several addresses can be banned at once"   '"done":1' "$BM"
+expect "with a reason for each refusal"            '"ok":false' "$BM"
+refute "the bulk-banned address is cut off"        obs "nc -z -w 3 $IP 22"
+expect "and unbanned at once"                      '"done":1' "$(papi POST /api/firewall/unban-many "{\"ips\":[\"$OIP\"]}")"
+check  "it can connect again"                      obs "nc -z -w 3 $IP 22"
 
 # ---------------------------------------------------------------------------
 step "Updating the panel from the panel"

@@ -105,7 +105,7 @@ const updated = computed(() => {
 
         <ProblemList :checks="problems" :now="now" />
         <CheckGroups :checks="health.checks" />
-        <AttacksCard :attacks="health.attacks" :now="now" />
+        <AttacksCard :attacks="health.attacks" :now="now" @changed="refresh" />
       </template>
 
       <template v-else-if="!error">

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { errorMessage, isHandled } from '../api/http'
 import type { Ban, FirewallRules as FirewallRulesData, FirewallStatus } from '../api/types'
@@ -15,9 +16,13 @@ import { useNow } from '../composables/useNow'
 import { confirmDialog } from '../state/confirm'
 import { toast, toastError } from '../state/toast'
 import { dateTime, timeLeft } from '../utils/format'
+import AttackersCard from './security/AttackersCard.vue'
 import BanDialog from './security/BanDialog.vue'
 import FirewallRules from './security/FirewallRules.vue'
+import { canonicalAddr } from './security/net'
 
+const route = useRoute()
+const router = useRouter()
 const status = shallowRef<FirewallStatus | null>(null)
 const loading = ref(false)
 const error = ref('')
@@ -26,23 +31,88 @@ const now = useNow()
 /** the caller's address, from the firewall rules: never offered for a ban */
 const yourIp = ref('')
 const banOpen = ref(false)
+/** bumped when bans changed outside the attackers card (or on "Làm mới"): it reads its list again */
+const attackersKey = ref(0)
+/** a load was asked for while one was running: run it again afterwards */
+let again = false
 
 async function load(): Promise<void> {
-  if (loading.value) return
+  if (loading.value) {
+    again = true
+    return
+  }
   loading.value = true
   try {
     status.value = await api.firewallStatus()
     error.value = ''
+    void keepCardInView()
   } catch (e) {
     if (isHandled(e)) return
     if (status.value) toastError(e)
     else error.value = errorMessage(e)
   } finally {
     loading.value = false
+    if (again) {
+      again = false
+      void load()
+    }
   }
 }
 
+function refreshAll(): void {
+  void load()
+  attackersKey.value++
+}
+
 onMounted(load)
+
+// ---- /security?ip=…#tan-cong (from "Giám sát"): that address's detail ----
+
+const detailIp = ref('')
+
+watch(
+  () => route.query.ip,
+  (q) => {
+    const ip = typeof q === 'string' ? q.trim() : ''
+    if (ip) detailIp.value = canonicalAddr(ip) ?? ip
+  },
+  { immediate: true },
+)
+
+// Closed: the address leaves the address bar, so a reload does not reopen it.
+watch(detailIp, (ip) => {
+  if (ip || route.query.ip === undefined) return
+  const query = { ...route.query }
+  delete query.ip
+  void router.replace({ query, hash: '#tan-cong' })
+})
+
+// ---- /security#tan-cong ----
+// The router scrolled to the card before the cards above it had loaded; it
+// is put back in view as they grow, until the user scrolls or acts himself.
+
+const STOP_FOLLOWING = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
+let following = route.hash === '#tan-cong'
+let followTimer: number | undefined
+
+function stopFollowing(): void {
+  following = false
+  window.clearTimeout(followTimer)
+  for (const ev of STOP_FOLLOWING) window.removeEventListener(ev, stopFollowing, true)
+}
+
+async function keepCardInView(): Promise<void> {
+  if (!following) return
+  await nextTick()
+  if (following) document.getElementById('tan-cong')?.scrollIntoView({ block: 'start' })
+}
+
+onMounted(() => {
+  if (!following) return
+  for (const ev of STOP_FOLLOWING) window.addEventListener(ev, stopFollowing, { capture: true, passive: true })
+  followTimer = window.setTimeout(stopFollowing, 10_000)
+})
+onBeforeUnmount(stopFollowing)
 
 const ports = computed(() => {
   const s = status.value
@@ -56,10 +126,12 @@ const ports = computed(() => {
 
 function onRules(r: FirewallRulesData): void {
   yourIp.value = r.your_ip
+  void keepCardInView()
 }
 
 async function onBanned(): Promise<void> {
   banOpen.value = false
+  attackersKey.value++
   await load()
 }
 
@@ -74,6 +146,7 @@ async function unban(ban: Ban): Promise<void> {
   try {
     await api.firewallUnban(ban.ip)
     toast.success(`Đã gỡ chặn ${ban.ip}`)
+    attackersKey.value++
     await load()
   } catch (e) {
     toastError(e)
@@ -85,8 +158,8 @@ async function unban(ban: Ban): Promise<void> {
 
 <template>
   <div class="page">
-    <PageHeader title="Bảo mật" description="Tường lửa của máy chủ: port mở, ai được vào, và các địa chỉ IP đang bị chặn.">
-      <BaseButton :loading="loading && !!status" @click="load">
+    <PageHeader title="Bảo mật" description="Tường lửa của máy chủ: port mở, ai được vào, ai đang tấn công và các địa chỉ IP đang bị chặn.">
+      <BaseButton :loading="loading && !!status" @click="refreshAll">
         <template #icon><AppIcon name="refresh" :size="14" /></template>
         Làm mới
       </BaseButton>
@@ -134,6 +207,8 @@ async function unban(ban: Ban): Promise<void> {
       </BaseCard>
 
       <FirewallRules @changed="load" @loaded="onRules" />
+
+      <AttackersCard v-model:detail="detailIp" :your-ip="yourIp" :refresh-key="attackersKey" @changed="load" />
 
       <BaseCard title="IP đang bị chặn" :subtitle="status ? `${status.bans.length} địa chỉ` : undefined" flush>
         <template #actions>

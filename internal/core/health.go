@@ -14,6 +14,7 @@ import (
 	"vpanel/internal/goapp"
 	"vpanel/internal/health"
 	"vpanel/internal/mariadb"
+	"vpanel/internal/nginx"
 	"vpanel/internal/rpc"
 	"vpanel/internal/sysinfo"
 	"vpanel/internal/validate"
@@ -182,6 +183,9 @@ func (c *Core) watchedUnits(ctx context.Context) []watchedUnit {
 	if u := c.redis.Unit(ctx); u != "" {
 		us = append(us, watchedUnit{"svc:redis", u, "Redis", "/apps/redis", false})
 	}
+	if _, ok := c.web.Installed(ctx); ok {
+		us = append(us, watchedUnit{"svc:nginx", nginx.Unit + ".service", "Nginx (website)", "/apps/nginx", false})
+	}
 	if all, err := c.allProjects(ctx); err == nil {
 		for _, p := range all {
 			us = append(us, watchedUnit{"app:" + p.s.Name, goapp.UnitName(p.s.Name), "Project " + p.s.Name, "/projects/" + p.s.Name, false})
@@ -246,6 +250,15 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 		s.RebootRequired = true
 	}
 	s.PanelUpdate, s.PanelUpdateFailed = c.panelUpdateHealth()
+	if sites, err := c.allSites(ctx); err == nil {
+		for _, r := range sites {
+			if r.cert.Mode == "" || r.cert.NotAfter == 0 {
+				continue
+			}
+			s.Certs = append(s.Certs, health.Cert{Site: r.s.Name, Domain: r.s.Domains[0], Auto: r.cert.Mode == "letsencrypt",
+				DaysLeft: float64(r.cert.NotAfter-now.Unix()) / 86400, LastError: r.cert.LastError})
+		}
+	}
 
 	// The history kept below is only touched here, under runMu; m.mu
 	// guards what other goroutines read (last, open, sshPw, the SSH guard).

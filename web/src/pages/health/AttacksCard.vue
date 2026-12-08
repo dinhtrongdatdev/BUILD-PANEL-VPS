@@ -1,17 +1,37 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { Attacks } from '../../api/types'
 import AlertBox from '../../components/ui/AlertBox.vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseBadge from '../../components/ui/BaseBadge.vue'
+import BaseButton from '../../components/ui/BaseButton.vue'
 import BaseCard from '../../components/ui/BaseCard.vue'
 import EmptyState from '../../components/ui/EmptyState.vue'
 import type { IconName } from '../../components/ui/icons'
 import { dateTime, num, timeAgo } from '../../utils/format'
+import BanManyDialog from '../security/BanManyDialog.vue'
 
 // "Tấn công (24 giờ)": who is guessing passwords or probing, and whether the
-// firewall is keeping up. The detail (and unbanning) lives on "Bảo mật".
+// firewall is keeping up. An address can be banned from here; its detail,
+// the full list and unbanning live on "Bảo mật" (card "Địa chỉ tấn công").
 const props = defineProps<{ attacks: Attacks; now: number }>()
+/** a ban was added: the summary is out of date */
+const emit = defineEmits<{ changed: [] }>()
+
+const banIps = ref<string[]>([])
+const banOpen = ref(false)
+
+function ban(ip: string): void {
+  banIps.value = [ip]
+  banOpen.value = true
+}
+
+function onBanned(): void {
+  banOpen.value = false
+  emit('changed')
+}
+
+const securityRoute = (ip?: string) => ({ name: 'security', query: ip ? { ip } : {}, hash: '#tan-cong' })
 
 const stats = computed<{ label: string; icon: IconName; value: number; sub?: string }[]>(() => {
   const a = props.attacks
@@ -51,7 +71,13 @@ const stats = computed<{ label: string; icon: IconName; value: number; sub?: str
       </AlertBox>
     </div>
 
-    <h3 class="top-title">Địa chỉ tấn công nhiều nhất</h3>
+    <div class="top-head">
+      <h3 class="top-title">Địa chỉ tấn công nhiều nhất</h3>
+      <RouterLink class="top-all" :to="securityRoute()">
+        Xem tất cả<span class="sr-only"> địa chỉ tấn công</span>
+        <AppIcon name="chevron-right" :size="14" />
+      </RouterLink>
+    </div>
     <div v-if="attacks.top.length" class="table-wrap">
       <table class="table">
         <thead>
@@ -61,12 +87,16 @@ const stats = computed<{ label: string; icon: IconName; value: number; sub?: str
             <th scope="col" class="is-num">SSH</th>
             <th scope="col" class="is-num">Dò đường dẫn</th>
             <th scope="col">Lần cuối</th>
-            <th scope="col">Trạng thái</th>
+            <th scope="col" class="is-action">Trạng thái</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="a in attacks.top" :key="a.ip">
-            <td class="is-mono is-strong">{{ a.ip }}</td>
+            <td class="is-mono is-strong">
+              <RouterLink class="ip-link" :to="securityRoute(a.ip)" :title="`Xem chi tiết ${a.ip}`">
+                {{ a.ip }}
+              </RouterLink>
+            </td>
             <td class="is-num">{{ num(a.panel) }}</td>
             <td class="is-num">{{ num(a.ssh) }}</td>
             <td class="is-num">{{ num(a.probes) }}</td>
@@ -74,12 +104,15 @@ const stats = computed<{ label: string; icon: IconName; value: number; sub?: str
               {{ timeAgo(Math.min(a.last_seen, now), now) }}
               <span class="cell-sub">{{ dateTime(a.last_seen) }}</span>
             </td>
-            <td>
+            <td class="is-action">
               <BaseBadge v-if="a.banned" tone="danger">
                 <AppIcon name="ban" :size="13" />
-                Đang bị chặn
+                Đang chặn
               </BaseBadge>
-              <span v-else class="is-muted">Chưa chặn</span>
+              <BaseButton v-else size="sm" @click="ban(a.ip)">
+                <template #icon><AppIcon name="ban" :size="14" /></template>
+                Chặn<span class="sr-only"> {{ a.ip }}</span>
+              </BaseButton>
             </td>
           </tr>
         </tbody>
@@ -88,6 +121,8 @@ const stats = computed<{ label: string; icon: IconName; value: number; sub?: str
     <EmptyState v-else icon="shield" title="Không có địa chỉ nào tấn công">
       Trong 24 giờ qua không có lần đăng nhập sai hay dò quét nào.
     </EmptyState>
+
+    <BanManyDialog :open="banOpen" :ips="banIps" @close="banOpen = false" @done="onBanned" />
   </BaseCard>
 </template>
 
@@ -139,14 +174,41 @@ const stats = computed<{ label: string; icon: IconName; value: number; sub?: str
   font-size: 0.95em;
   overflow-wrap: anywhere;
 }
-.top-title {
+.top-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
   padding: 10px 16px;
   border-top: 1px solid var(--border);
+}
+.top-title {
   font-size: var(--fs-sm);
   font-weight: 600;
 }
-.is-muted {
+.top-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 2px;
+  color: var(--accent);
   font-size: var(--fs-sm);
-  color: var(--text-3);
+  font-weight: 500;
+  text-decoration: none;
+}
+.top-all:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ip-link {
+  border-radius: 2px;
+  color: inherit;
+  text-decoration: none;
+}
+.ip-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 </style>
