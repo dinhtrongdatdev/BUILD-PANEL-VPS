@@ -114,6 +114,8 @@ type Snapshot struct {
 	MariaDB     *MariaDB
 	Redis       *Redis
 	Security    Security
+	// Apps are what each Go project is doing, for signs of a takeover.
+	Apps []AppWatch
 	// SecurityUpdates: security updates waiting to be installed.
 	SecurityUpdates int
 	// Certs are the websites' certificates.
@@ -125,6 +127,59 @@ type Snapshot struct {
 	// TimeSynced is nil when unknown.
 	TimeSynced     *bool
 	RebootRequired bool
+}
+
+// AppWatch is what a Go project was seen doing.
+type AppWatch struct {
+	Name          string
+	BinaryChanged bool     // its program file changed without going through the panel
+	Strangers     []string // other programs running inside the project
+	ExtraPorts    []string // ports it listens on besides its own
+	Outbound      int      // established connections to other machines
+	OutboundIPs   int      // distinct addresses among them
+	Mining        []string // connections to ports mining pools use
+	CPUPct        float64  // CPU used over 10 minutes, % of what it may use (0 = unknown)
+}
+
+func appCheck(a AppWatch) rpc.HealthCheck {
+	c := rpc.HealthCheck{Key: "sec:app:" + a.Name, Group: "security", Where: "Project " + a.Name,
+		Title: "Không có dấu hiệu bất thường", Link: "/projects/" + a.Name}
+	var signs []string
+	if a.BinaryChanged {
+		c.Level = Crit
+		signs = append(signs, "file chạy bị thay đổi ngoài panel")
+	}
+	if len(a.Strangers) > 0 {
+		c.Level = Crit
+		signs = append(signs, "đang chạy chương trình khác: "+strings.Join(a.Strangers, ", "))
+	}
+	if len(a.ExtraPorts) > 0 {
+		c.Level = Crit
+		signs = append(signs, "mở thêm port: "+strings.Join(a.ExtraPorts, ", "))
+	}
+	if len(a.Mining) > 0 {
+		c.Level = Crit
+		signs = append(signs, "kết nối tới port của pool đào coin: "+strings.Join(a.Mining, ", "))
+	}
+	if a.Outbound >= 300 || a.OutboundIPs >= 100 {
+		c.Level = maxLevel(c.Level, Warn)
+		signs = append(signs, fmt.Sprintf("%d kết nối ra ngoài tới %d địa chỉ", a.Outbound, a.OutboundIPs))
+	}
+	if a.CPUPct >= 90 {
+		c.Level = maxLevel(c.Level, Warn)
+		signs = append(signs, fmt.Sprintf("dùng %.0f%% CPU được phép suốt 10 phút", a.CPUPct))
+	}
+	if len(signs) == 0 {
+		return c
+	}
+	c.Title = "Dấu hiệu project bị chiếm quyền"
+	if c.Level == Warn {
+		c.Title = "Project hoạt động bất thường"
+	}
+	c.Value = strings.Join(signs, "; ")
+	c.Detail = "Có thể chỉ là app của bạn làm vậy có chủ đích (gọi chương trình ngoài, mở cổng phụ, tải nặng), nhưng cũng là dấu hiệu quen thuộc khi một app bị hack: mở shell, đặt cửa hậu, đào coin, quét mạng."
+	c.Hint = "Xem Nhật ký của project. Nếu không phải do bạn: dừng project, đổi các mật khẩu/khóa trong Biến môi trường, đổi mật khẩu database và Redis của project, tải lại bản build sạch. Nếu bạn vừa tự thay file chạy, bấm Khởi động lại trong panel để panel ghi nhận."
+	return c
 }
 
 // Cert is one website's certificate.
@@ -214,6 +269,11 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 		add(rpc.HealthCheck{Key: "sys:panel-update", Group: "system", Where: "VPanel", Level: Info, Link: "/settings#cap-nhat",
 			Title: "Có bản VPanel mới", Value: s.PanelUpdate,
 			Hint: "Cập nhật trong Cài đặt → Cập nhật panel."})
+	}
+
+	// ---- projects ----
+	for _, a := range s.Apps {
+		add(appCheck(a))
 	}
 
 	// ---- websites ----

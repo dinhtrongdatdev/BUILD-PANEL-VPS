@@ -325,3 +325,6 @@ func (m *Manager) Logs(ctx context.Context, name string, lines int, after string
 	}
 	return entries, cursor, nil
 }
+
+// ExecPath is where a project's program file really is on disk.
+func (m *Manager) ExecPath(exec string) string { return m.physical(exec) }

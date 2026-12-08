@@ -32,6 +32,8 @@ type Settings struct {
 	AppendOnly bool `json:"appendonly"`
 	// NoSnapshots turns off periodic RDB snapshots (on by default).
 	NoSnapshots bool `json:"no_snapshots"`
+	// Users are the projects' own ACL users.
+	Users []User `json:"users,omitempty"`
 }
 
 var Policies = map[string]bool{

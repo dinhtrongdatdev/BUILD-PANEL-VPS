@@ -59,6 +59,7 @@ type monitor struct {
 	mu       sync.Mutex
 	last     *rpc.HealthResp
 	restarts map[string][]tick
+	cpu      map[string][]tick // CPUUsageNSec of each project
 	oom      []tick
 	victims  []string
 	victimAt time.Time
@@ -96,6 +97,7 @@ func (m *monitor) invalidate() {
 func newMonitor() *monitor {
 	return &monitor{
 		restarts: map[string][]tick{},
+		cpu:      map[string][]tick{},
 		disks:    map[string][]tick{},
 		open:     map[string]openIncident{},
 		okRuns:   map[string]int{},
@@ -200,7 +202,7 @@ func (c *Core) unitStates(ctx context.Context, units []string) map[string]map[st
 	if len(units) == 0 {
 		return out
 	}
-	args := append([]string{"show", "-p", "Id,LoadState,ActiveState,SubState,NRestarts,UnitFileState,ExecMainCode,ExecMainStatus"}, units...)
+	args := append([]string{"show", "-p", "Id,LoadState,ActiveState,SubState,NRestarts,UnitFileState,ExecMainCode,ExecMainStatus,CPUUsageNSec"}, units...)
 	res, err := c.run.Run(ctx, "systemctl", args...)
 	if err != nil {
 		return out
@@ -331,6 +333,7 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 				delete(m.restarts, k)
 			}
 		}
+		s.Apps = c.watchApps(ctx, now, states, ov.Host.Cores)
 	}
 
 	// MariaDB.

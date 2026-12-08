@@ -1500,3 +1500,44 @@ type UpgradeLogReq struct {
 type RebootReq struct {
 	DelaySec int `json:"delay_sec"`
 }
+
+// ---- Redis users per project ----
+
+const (
+	MRedisUsers      = "Redis.Users"      // GET  /api/redis/users
+	MRedisUserSet    = "Redis.UserSet"    // POST /api/redis/users
+	MRedisUserDelete = "Redis.UserDelete" // POST /api/redis/users/delete
+)
+
+// RedisUser is a project's own Redis user: it reads and writes only keys
+// (and pub/sub channels) starting with Prefix, and cannot run FLUSHALL,
+// KEYS, CONFIG, DEBUG, MONITOR or other administration commands. URL is
+// the connection string with the password.
+type RedisUser struct {
+	Name     string `json:"name"`
+	Prefix   string `json:"prefix"`
+	Password string `json:"password"`
+	URL      string `json:"url"`
+	Created  int64  `json:"created"`
+	// Project: a Go project of that name exists.
+	Project bool `json:"project"`
+}
+
+type RedisUsersResp struct {
+	Users []RedisUser `json:"users"`
+}
+
+// RedisUserSetReq creates the user Name (a project's name), or changes its
+// Prefix (default "<name>:"); Rotate gives it a new password. SetEnv also
+// puts REDIS_URL, REDIS_USERNAME, REDIS_PASSWORD and REDIS_KEY_PREFIX into
+// the project's environment (and restarts it).
+type RedisUserSetReq struct {
+	Name   string `json:"name"`
+	Prefix string `json:"prefix"`
+	Rotate bool   `json:"rotate"`
+	SetEnv bool   `json:"set_env"`
+}
+
+type RedisUserDeleteReq struct {
+	Name string `json:"name"`
+}

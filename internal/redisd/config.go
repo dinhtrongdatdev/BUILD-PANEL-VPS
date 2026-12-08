@@ -44,6 +44,7 @@ func Render(s Settings) string {
 	if s.PasswordEnabled {
 		fmt.Fprintf(&b, "requirepass %s\n", s.Password)
 	}
+	b.WriteString(renderUsers(s.Users))
 	return b.String()
 }
 
@@ -84,6 +85,7 @@ var refused = map[string]bool{
 	"masterauth": true, "replicaof": true, "slaveof": true, "maxmemory": true, "maxmemory-policy": true,
 	"appendonly": true, "save": true, "daemonize": true, "supervised": true, "tls-port": true,
 	"enable-protected-configs": true, "enable-debug-command": true, "enable-module-command": true,
+	"user": true, "rename-command": true,
 }
 
 // ValidCustom checks the administrator's extra Redis configuration.

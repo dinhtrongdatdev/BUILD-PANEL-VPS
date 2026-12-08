@@ -5,8 +5,10 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 )
 
 // version is set at build time so the test can tell releases apart.
@@ -37,6 +39,27 @@ func main() {
 	})
 	mux.HandleFunc("/read", func(w http.ResponseWriter, r *http.Request) {
 		_, err := os.ReadFile(r.URL.Query().Get("path"))
+		fmt.Fprintln(w, try(err))
+	})
+	// What a taken-over application would do, for the compromise checks:
+	// start another program, open a backdoor port.
+	mux.HandleFunc("/spawn", func(w http.ResponseWriter, r *http.Request) {
+		cmd := exec.Command("/bin/sleep", "600")
+		fmt.Fprintln(w, try(cmd.Start()))
+	})
+	mux.HandleFunc("/listen", func(w http.ResponseWriter, r *http.Request) {
+		l, err := net.Listen("tcp", "127.0.0.1:"+r.URL.Query().Get("port"))
+		if err == nil {
+			go func() {
+				for {
+					c, err := l.Accept()
+					if err != nil {
+						return
+					}
+					c.Close()
+				}
+			}()
+		}
 		fmt.Fprintln(w, try(err))
 	})
 	mux.HandleFunc("/crash", func(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,173 @@
+package core
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/netip"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"vpanel/internal/goapp"
+	"vpanel/internal/health"
+	"vpanel/internal/procwatch"
+	"vpanel/internal/rpc"
+)
+
+// Signs that a Go project has been taken over: its program file changed
+// behind the panel's back, other programs or ports inside it, connections
+// to mining pools or to very many machines, CPU pinned at its limit.
+
+type binRecord struct {
+	Hash  string `json:"hash"`
+	Size  int64  `json:"size"`
+	MTime int64  `json:"mtime"`
+}
+
+func binKey(name string) string { return "project.bin." + name }
+
+func hashFile(p string) (binRecord, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return binRecord{}, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return binRecord{}, err
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return binRecord{}, err
+	}
+	return binRecord{Hash: hex.EncodeToString(h.Sum(nil)), Size: fi.Size(), MTime: fi.ModTime().UnixNano()}, nil
+}
+
+// recordBinary remembers a project's program file as the administrator
+// started it from the panel.
+func (c *Core) recordBinary(ctx context.Context, s rpc.ProjectSettings) {
+	if c.dev {
+		return
+	}
+	if rec, err := hashFile(c.apps.ExecPath(s.Exec)); err == nil {
+		_ = c.db.SetSettingJSON(ctx, binKey(s.Name), rec)
+	}
+}
+
+// binaryChanged compares the program file with what was recorded (a file
+// with the same size and time is not hashed again). The first look records
+// it.
+func (c *Core) binaryChanged(ctx context.Context, s rpc.ProjectSettings) bool {
+	var rec binRecord
+	found, _ := c.db.SettingJSON(ctx, binKey(s.Name), &rec)
+	p := c.apps.ExecPath(s.Exec)
+	fi, err := os.Stat(p)
+	if err != nil {
+		return false // no program file: the unit check reports it
+	}
+	if !found {
+		c.recordBinary(ctx, s)
+		return false
+	}
+	if fi.Size() == rec.Size && fi.ModTime().UnixNano() == rec.MTime {
+		return false
+	}
+	now, err := hashFile(p)
+	if err != nil {
+		return false
+	}
+	if now.Hash == rec.Hash { // touched, not changed
+		_ = c.db.SetSettingJSON(ctx, binKey(s.Name), now)
+		return false
+	}
+	return true
+}
+
+// watchApps looks at every project once.
+func (c *Core) watchApps(ctx context.Context, now time.Time, states map[string]map[string]string, cores int) []health.AppWatch {
+	all, err := c.allProjects(ctx)
+	if err != nil || len(all) == 0 {
+		return nil
+	}
+	socks := procwatch.Sockets()
+	m := c.mon
+	var out []health.AppWatch
+	alive := map[string]bool{}
+	for _, p := range all {
+		s := p.s
+		unit := goapp.UnitName(s.Name)
+		alive[unit] = true
+		a := health.AppWatch{Name: s.Name, BinaryChanged: c.binaryChanged(ctx, s)}
+		exe := c.apps.ExecPath(s.Exec)
+		snap := procwatch.Unit(unit, socks)
+		strangers := map[string]bool{}
+		for _, pr := range snap.Procs {
+			if pr.Exe == exe || strings.TrimSuffix(pr.Exe, " (deleted)") == exe || pr.Exe == "" {
+				continue
+			}
+			name := pr.Comm
+			if name == "" {
+				name = pr.Exe
+			}
+			strangers[name] = true
+		}
+		for n := range strangers {
+			a.Strangers = append(a.Strangers, n)
+		}
+		sort.Strings(a.Strangers)
+		ports, remotes, mining := map[string]bool{}, map[netip.Addr]bool{}, map[string]bool{}
+		for _, cn := range snap.Conns {
+			if cn.Listen {
+				if int(cn.Local.Port()) != s.Port {
+					ports[strconv.Itoa(int(cn.Local.Port()))] = true
+				}
+				continue
+			}
+			if cn.Remote.Addr().IsLoopback() || int(cn.Local.Port()) == s.Port {
+				continue
+			}
+			a.Outbound++
+			remotes[cn.Remote.Addr()] = true
+			if procwatch.MiningPorts[cn.Remote.Port()] {
+				mining[cn.Remote.String()] = true
+			}
+		}
+		for p := range ports {
+			a.ExtraPorts = append(a.ExtraPorts, p)
+		}
+		sort.Strings(a.ExtraPorts)
+		for x := range mining {
+			a.Mining = append(a.Mining, x)
+		}
+		sort.Strings(a.Mining)
+		a.OutboundIPs = len(remotes)
+
+		// CPU over ten minutes, against what the project may use.
+		if n, err := strconv.ParseInt(states[unit]["CPUUsageNSec"], 10, 64); err == nil && n >= 0 {
+			hist := keep(append(m.cpu[unit], tick{now, n}), tickAt, now.Add(-10*time.Minute))
+			m.cpu[unit] = hist
+			if len(hist) > 1 {
+				span := hist[len(hist)-1].t.Sub(hist[0].t)
+				used := hist[len(hist)-1].n - hist[0].n
+				allowed := float64(max(cores, 1))
+				if s.CPUQuotaPct > 0 {
+					allowed = float64(s.CPUQuotaPct) / 100
+				}
+				if span >= 9*time.Minute && used >= 0 {
+					a.CPUPct = 100 * float64(used) / float64(span.Nanoseconds()) / allowed
+				}
+			}
+		}
+		out = append(out, a)
+	}
+	for k := range m.cpu {
+		if !alive[k] {
+			delete(m.cpu, k)
+		}
+	}
+	return out
+}

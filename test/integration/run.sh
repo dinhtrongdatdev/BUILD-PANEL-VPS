@@ -553,6 +553,49 @@ expect "website changes are audited"               'site.create' "$audit"
 expect "certificates are audited"                  'site.ssl' "$audit"
 
 # ---------------------------------------------------------------------------
+step "A project that gets hacked"
+# Its own Redis user: only its own keys, no wiping, no listing.
+papi elevate >/dev/null
+RU="$(papi POST /api/redis/users '{"name":"demo","set_env":true}')"
+expect "a project gets its own Redis user"          '"prefix":"demo:"' "$RU"
+DPW="$(grep -oE '"password":"[A-Za-z0-9]+"' <<<"$RU" | head -1 | cut -d'"' -f4)"
+CLI="$(vsh 'command -v redis-cli || command -v valkey-cli')"
+rc() { vsh "$CLI --no-auth-warning --user demo --pass '$DPW' -h 127.0.0.1 $*" 2>&1; }
+expect "it uses its own keys"                      "OK" "$(rc SET demo:k 1)"
+expect "not another project's"                     "NOPERM" "$(rc SET shop:k 1)"
+expect "cannot wipe Redis"                         "NOPERM" "$(rc FLUSHALL)"
+expect "cannot list every key"                     "NOPERM" "$(rc KEYS '\*')"
+expect "cannot change Redis's settings"            "NOPERM" "$(rc CONFIG SET maxmemory 1)"
+expect "its connection is in the project's environment" 'REDIS_URL' "$(papi GET /api/projects/demo)"
+expect "the project restarted with it and answers" "testapp v2" "$(app /)"
+vsh 'systemctl restart redis-server 2>/dev/null || systemctl restart valkey-server'
+sleep 2
+expect "the user survives a Redis restart"         "OK" "$(rc SET demo:k 2)"
+absent "its password is not in Redis's config"     "$DPW" "$(vsh 'cat /etc/redis/vpanel.conf /etc/valkey/vpanel.conf 2>/dev/null')"
+
+# What a taken-over project does shows up on the health page.
+health_has() { # health_has <text>: wait for the health page to show it (it re-checks every 30-60 s)
+  for _ in $(seq 1 25); do
+    H="$(papi GET /api/health 2>/dev/null)"
+    grep -qF -- "$1" <<<"$H" && return 0
+    sleep 5
+  done
+  return 1
+}
+check  "a clean project shows no sign"              health_has '"key":"sec:app:demo","group":"security","where":"Project demo","title":"Không có dấu hiệu bất thường","level":"ok"'
+expect "the app starts another program"            "ok" "$(app /spawn)"
+expect "and opens a backdoor port"                 "ok" "$(app '/listen?port=4444')"
+check  "the other program is reported"             health_has 'đang chạy chương trình khác: sleep'
+check  "and the extra port"                        health_has 'mở thêm port: 4444'
+vsh "cp /root/vpanel/testapp-v1 $D/server.new && mv -f $D/server.new $D/server"
+check  "a program file changed behind the panel is reported" health_has 'file chạy bị thay đổi ngoài panel'
+papi POST /api/projects/demo/action '{"action":"restart"}' >/dev/null
+check  "restarting from the panel accepts the new file" health_has '"key":"sec:app:demo","group":"security","where":"Project demo","title":"Không có dấu hiệu bất thường","level":"ok"'
+expect "the incident is in the log"                '"key":"sec:app:demo"' "$(papi GET '/api/health/incidents?limit=50')"
+vsh "cp /root/vpanel/testapp-v2 $D/server.new && mv -f $D/server.new $D/server"
+papi POST /api/projects/demo/action '{"action":"restart"}' >/dev/null
+
+# ---------------------------------------------------------------------------
 step "Attack from another machine"
 # 1. Scanning for the panel without knowing the entrance.
 att "for i in \$(seq 1 45); do curl -sk -m 3 -o /dev/null https://$IP:$PORT/admin\$i; done; true"

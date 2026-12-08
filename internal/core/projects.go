@@ -203,6 +203,7 @@ func (c *Core) projectsCreate(ctx context.Context, call *rpc.Call, req *rpc.Proj
 		return nil, projectFail(err)
 	}
 	c.record(ctx, call, "project.create", req.Name, describe(*req)+", user "+goapp.UserName(req.Name), true)
+	c.recordBinary(ctx, *req)
 	p := c.view(ctx, *req, created, true)
 	return &p, nil
 }
@@ -228,6 +229,7 @@ func (c *Core) projectsUpdate(ctx context.Context, call *rpc.Call, req *rpc.Proj
 		return nil, err
 	}
 	c.record(ctx, call, "project.update", req.Name, describe(*req), true)
+	c.recordBinary(ctx, *req)
 	if prev.Port != req.Port {
 		c.reapplyProjectSites(ctx, req.Name)
 	}
@@ -266,6 +268,8 @@ func (c *Core) projectsDelete(ctx context.Context, call *rpc.Call, req *rpc.Proj
 	if _, err := c.db.ExecContext(ctx, "DELETE FROM projects WHERE name = ?", req.Name); err != nil {
 		return nil, err
 	}
+	_ = c.removeRedisUser(ctx, req.Name) // its Redis user goes with it
+	_, _ = c.db.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", binKey(req.Name))
 	c.record(ctx, call, "project.delete", req.Name, "thư mục "+s.Dir+" được giữ lại", true)
 	return &rpc.Empty{}, nil
 }
@@ -280,6 +284,9 @@ func (c *Core) projectsAction(ctx context.Context, call *rpc.Call, req *rpc.Proj
 		return nil, projectFail(err)
 	}
 	c.record(ctx, call, "project."+req.Action, req.Name, "", true)
+	if req.Action != "stop" {
+		c.recordBinary(ctx, s)
+	}
 	st := c.apps.Status(ctx, s)
 	return &st, nil
 }
