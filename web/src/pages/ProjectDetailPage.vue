@@ -14,6 +14,7 @@ import EmptyState from '../components/ui/EmptyState.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { useNow } from '../composables/useNow'
 import { usePolling } from '../composables/usePolling'
+import { confirmDialog } from '../state/confirm'
 import { toast, toastError } from '../state/toast'
 import { dateTime, fromMB } from '../utils/format'
 import { parentDir } from './files/paths'
@@ -114,6 +115,37 @@ const runDir = computed(() => {
 
 const fixing = ref(false)
 
+/** Ports the app listens on instead of the one the panel gave it. */
+const wrongPorts = computed(() => {
+  const p = project.value
+  const ports = p?.status.listen_ports ?? []
+  return p && ports.length && !ports.includes(p.port) ? ports : []
+})
+
+const freeing = ref(false)
+
+async function freePort(): Promise<void> {
+  const p = project.value
+  if (!p || freeing.value) return
+  const ok = await confirmDialog({
+    title: 'Giải phóng port?',
+    message: `Dừng ${p.status.port_busy} rồi khởi động ${p.name}. Panel không bao giờ dừng dịch vụ hệ thống (SSH, nginx, MariaDB, Redis…).`,
+    confirmText: 'Giải phóng port',
+    danger: true,
+  })
+  if (!ok) return
+  freeing.value = true
+  try {
+    applyStatus(await api.projectFreePort(p.name))
+    toast.success(`Đã giải phóng port ${p.port} và khởi động ${p.name}`)
+    reload()
+  } catch (e) {
+    toastError(e)
+  } finally {
+    freeing.value = false
+  }
+}
+
 async function fixPermissions(): Promise<void> {
   const p = project.value
   if (!p || fixing.value) return
@@ -206,6 +238,23 @@ const memoryPct = computed(() => {
           <p class="problem-text">
             Đưa đúng file vào chỗ bằng trang File, hoặc sửa “File chạy” trong Cấu hình bên dưới.
             <RouterLink :to="{ name: 'files', query: { path: runDir } }">Mở thư mục</RouterLink>
+          </p>
+        </AlertBox>
+        <AlertBox v-if="status.port_busy" tone="danger">
+          <p class="problem-title">Port {{ project.port }} đang bị chương trình khác chiếm</p>
+          <p class="problem-text">
+            {{ status.port_busy }}. Project không khởi động được cho tới khi port được giải phóng (thường là bản chạy tay
+            qua SSH còn sót lại).
+          </p>
+          <BaseButton size="sm" variant="danger" :loading="freeing" @click="freePort">Giải phóng port</BaseButton>
+        </AlertBox>
+        <AlertBox v-else-if="status.state === 'running' && wrongPorts.length" tone="warn">
+          <p class="problem-title">App đang nghe port {{ wrongPorts.join(', ') }} thay vì port {{ project.port }}</p>
+          <p class="problem-text">
+            Panel đặt biến <code>PORT={{ project.port }}</code>, nhưng app tự chọn port khác (thường do đọc từ file .env).
+            Website gắn với project sẽ không tới được app, và đổi port trong panel không có tác dụng. Hãy sửa app để đọc
+            <code>os.Getenv("PORT")</code>, xóa dòng port trong .env, hoặc đổi port của project thành
+            {{ wrongPorts[0] }}.
           </p>
         </AlertBox>
         <AlertBox v-else-if="status.state === 'running' && !status.listening" tone="warn">

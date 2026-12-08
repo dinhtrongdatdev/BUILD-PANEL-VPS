@@ -5,6 +5,8 @@ import type { ProjectAction, ProjectStatus } from '../../api/types'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import type { IconName } from '../../components/ui/icons'
+import { ApiError } from '../../api/http'
+import { confirmDialog } from '../../state/confirm'
 import { toast, toastError } from '../../state/toast'
 
 // Start / Stop / Restart for one project. `compact` renders icon-only buttons
@@ -52,9 +54,34 @@ async function run(action: (typeof ACTIONS)[number]): Promise<void> {
       toast.success(`${action.done} ${props.name}`)
     }
   } catch (e) {
-    toastError(e)
+    if (e instanceof ApiError && e.code === 'port_busy') {
+      await offerFreePort(e.message)
+    } else {
+      toastError(e)
+    }
   } finally {
     busy.value = ''
+  }
+}
+
+// Another program holds the project's port: say what it is and offer to
+// stop it (the server never stops a system service).
+async function offerFreePort(message: string): Promise<void> {
+  const ok = await confirmDialog({
+    title: 'Port của project đang bị chiếm',
+    message: `${message}
+
+Giải phóng port sẽ dừng chương trình đó rồi khởi động ${props.name}.`,
+    confirmText: 'Giải phóng port',
+    danger: true,
+  })
+  if (!ok) return
+  try {
+    const status = await api.projectFreePort(props.name)
+    emit('done', status)
+    toast.success(`Đã giải phóng port và khởi động ${props.name}`)
+  } catch (e) {
+    toastError(e)
   }
 }
 </script>

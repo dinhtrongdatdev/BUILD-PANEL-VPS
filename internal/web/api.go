@@ -473,6 +473,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/projects/{name}/delete", named[rpc.ProjectNameReq](s, rpc.MProjectsDelete, true))
 	mux.Handle("POST /api/projects/{name}/action", named[rpc.ProjectActionReq](s, rpc.MProjectsAction, true))
 	mux.Handle("POST /api/projects/{name}/fix-permissions", named[rpc.ProjectNameReq](s, rpc.MProjectsFixPerms, true))
+	mux.Handle("POST /api/projects/{name}/free-port", named[rpc.ProjectNameReq](s, rpc.MProjectsFreePort, true))
 	mux.Handle("GET /api/projects/{name}/logs", http.HandlerFunc(s.projectLogs))
 
 	// MariaDB, Redis and the background jobs that install and back them up.

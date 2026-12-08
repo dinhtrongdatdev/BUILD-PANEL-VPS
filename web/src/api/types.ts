@@ -660,6 +660,10 @@ export interface ProjectStatus {
   listening: boolean
   /** why the state is no_binary */
   exec_problem: string
+  /** ports the project's processes listen on (project page only) */
+  listen_ports?: number[]
+  /** another process holding the project's port (project page only) */
+  port_busy?: string
 }
 
 /** `env` is only filled by GET /api/projects/{name}. */

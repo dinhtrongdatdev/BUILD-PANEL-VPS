@@ -136,10 +136,20 @@ func (c *Core) watchApps(ctx context.Context, now time.Time, states map[string]m
 				mining[cn.Remote.String()] = true
 			}
 		}
+		ownListen := false
+		for _, cn := range snap.Conns {
+			if cn.Listen && int(cn.Local.Port()) == s.Port {
+				ownListen = true
+			}
+		}
 		for p := range ports {
 			a.ExtraPorts = append(a.ExtraPorts, p)
 		}
 		sort.Strings(a.ExtraPorts)
+		if !ownListen && len(a.ExtraPorts) > 0 {
+			// Not a backdoor: the app picked its own port.
+			a.WrongPort, a.ExtraPorts, a.ConfigPort = a.ExtraPorts, nil, s.Port
+		}
 		for x := range mining {
 			a.Mining = append(a.Mining, x)
 		}

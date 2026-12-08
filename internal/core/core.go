@@ -369,6 +369,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MFirewallBanMany, rpc.LevelElevated, c.firewallBanMany)
 	rpc.Register(s, rpc.MFirewallUnbanMany, rpc.LevelSession, c.firewallUnbanMany)
 	rpc.Register(s, rpc.MAttackers, rpc.LevelSession, c.attackers)
+	rpc.Register(s, rpc.MProjectsFreePort, rpc.LevelElevated, c.projectsFreePort)
 	rpc.Register(s, rpc.MRedisUsers, rpc.LevelSession, c.redisUsers)
 	rpc.Register(s, rpc.MRedisUserSet, rpc.LevelElevated, c.redisUserSet)
 	rpc.Register(s, rpc.MRedisUserDelete, rpc.LevelElevated, c.redisUserDelete)

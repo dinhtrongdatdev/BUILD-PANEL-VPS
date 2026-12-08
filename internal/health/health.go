@@ -135,10 +135,14 @@ type AppWatch struct {
 	BinaryChanged bool     // its program file changed without going through the panel
 	Strangers     []string // other programs running inside the project
 	ExtraPorts    []string // ports it listens on besides its own
-	Outbound      int      // established connections to other machines
-	OutboundIPs   int      // distinct addresses among them
-	Mining        []string // connections to ports mining pools use
-	CPUPct        float64  // CPU used over 10 minutes, % of what it may use (0 = unknown)
+	// WrongPort: it does not listen on the port the panel gave it, but on
+	// these (it reads its port from its own .env instead of PORT).
+	WrongPort   []string
+	ConfigPort  int
+	Outbound    int      // established connections to other machines
+	OutboundIPs int      // distinct addresses among them
+	Mining      []string // connections to ports mining pools use
+	CPUPct      float64  // CPU used over 10 minutes, % of what it may use (0 = unknown)
 }
 
 func appCheck(a AppWatch) rpc.HealthCheck {
@@ -161,6 +165,11 @@ func appCheck(a AppWatch) rpc.HealthCheck {
 		c.Level = Crit
 		signs = append(signs, "kết nối tới port của pool đào coin: "+strings.Join(a.Mining, ", "))
 	}
+	wrong := len(a.WrongPort) > 0
+	if wrong {
+		c.Level = maxLevel(c.Level, Warn)
+		signs = append(signs, fmt.Sprintf("nghe port %s thay vì port %d đã đặt cho project", strings.Join(a.WrongPort, ", "), a.ConfigPort))
+	}
 	if a.Outbound >= 300 || a.OutboundIPs >= 100 {
 		c.Level = maxLevel(c.Level, Warn)
 		signs = append(signs, fmt.Sprintf("%d kết nối ra ngoài tới %d địa chỉ", a.Outbound, a.OutboundIPs))
@@ -175,6 +184,13 @@ func appCheck(a AppWatch) rpc.HealthCheck {
 	c.Title = "Dấu hiệu project bị chiếm quyền"
 	if c.Level == Warn {
 		c.Title = "Project hoạt động bất thường"
+	}
+	if wrong && c.Level == Warn && len(signs) == 1 {
+		c.Value = strings.Join(signs, "; ")
+		c.Title = "App không dùng port đã đặt"
+		c.Detail = fmt.Sprintf("Panel đặt biến PORT=%d cho project, nhưng app lại mở port khác, thường vì app đọc port từ file .env hay cấu hình riêng. Website gắn với project sẽ không tới được app, và khi đổi port trong panel app vẫn giữ port cũ (dễ bị báo port bận).", a.ConfigPort)
+		c.Hint = "Sửa app để đọc biến PORT (os.Getenv(\"PORT\")), hoặc xóa dòng port trong .env của app, hoặc đổi port của project trong panel cho khớp với app."
+		return c
 	}
 	c.Value = strings.Join(signs, "; ")
 	c.Detail = "Có thể chỉ là app của bạn làm vậy có chủ đích (gọi chương trình ngoài, mở cổng phụ, tải nặng), nhưng cũng là dấu hiệu quen thuộc khi một app bị hack: mở shell, đặt cửa hậu, đào coin, quét mạng."

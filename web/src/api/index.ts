@@ -560,6 +560,8 @@ export const api = {
   updateProject: async (name: string, settings: ProjectSettings) => project(await post<Project>(projectUrl(name), settings)),
   deleteProject: (name: string) => post<unknown>(projectUrl(name, '/delete')),
   projectAction: (name: string, action: ProjectAction) => post<ProjectStatus>(projectUrl(name, '/action'), { action }),
+  /** Stops whatever holds the project's port (never a system service) and starts the project. Needs 2FA. */
+  projectFreePort: (name: string) => post<ProjectStatus>(projectUrl(name, '/free-port'), {}),
   /** Gives the project's user ownership of its directory and makes the program executable. */
   fixProjectPermissions: async (name: string) => project(await post<Project>(projectUrl(name, '/fix-permissions'))),
   /** Without `after`: the last `lines` lines. With it: only lines newer than that cursor. */

@@ -106,6 +106,17 @@ func (c *Core) view(ctx context.Context, s rpc.ProjectSettings, created int64, f
 		CreatedAt:       created,
 		Status:          c.apps.Status(ctx, s),
 	}
+	p.Status.ListenPorts = []int{}
+	if full && !c.dev {
+		// What actually listens: the project's own ports, and whatever else
+		// holds the port it should have.
+		p.Status.ListenPorts = listenPorts(goapp.UnitName(s.Name))
+		var others []string
+		for _, h := range c.portHolders(s) {
+			others = append(others, describeHolder(h))
+		}
+		p.Status.PortBusy = strings.Join(others, "; ")
+	}
 	if p.Args == nil {
 		p.Args = []string{}
 	}
@@ -189,6 +200,9 @@ func (c *Core) projectsCreate(ctx context.Context, call *rpc.Call, req *rpc.Proj
 	if err := c.checkConflicts(ctx, *req); err != nil {
 		return nil, err
 	}
+	if err := c.preparePort(ctx, call, *req, false); err != nil {
+		return nil, err
+	}
 	raw, _ := json.Marshal(req)
 	created := c.now().Unix()
 	if _, err := c.db.ExecContext(ctx, "INSERT INTO projects(name, settings, created_at) VALUES(?, ?, ?)",
@@ -219,6 +233,9 @@ func (c *Core) projectsUpdate(ctx context.Context, call *rpc.Call, req *rpc.Proj
 		return nil, rpc.Invalid(err.Error())
 	}
 	if err := c.checkConflicts(ctx, *req); err != nil {
+		return nil, err
+	}
+	if err := c.preparePort(ctx, call, *req, false); err != nil {
 		return nil, err
 	}
 	if err := c.apps.Apply(ctx, prev, *req); err != nil {
@@ -278,6 +295,11 @@ func (c *Core) projectsAction(ctx context.Context, call *rpc.Call, req *rpc.Proj
 	s, _, err := c.loadProject(ctx, req.Name)
 	if err != nil {
 		return nil, err
+	}
+	if req.Action == "start" || req.Action == "restart" {
+		if err := c.preparePort(ctx, call, s, false); err != nil {
+			return nil, err
+		}
 	}
 	if err := c.apps.Action(ctx, s, req.Action); err != nil {
 		c.record(ctx, call, "project."+validate.Clip(req.Action, 16), req.Name, firstLineOf(err), false)

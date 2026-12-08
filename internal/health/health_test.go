@@ -81,6 +81,9 @@ func TestProblems(t *testing.T) {
 		{"project mines", func(s *Snapshot) { s.Apps = []AppWatch{{Name: "shop", Mining: []string{"1.2.3.4:3333"}}} }, "sec:app:shop", Crit},
 		{"project scans", func(s *Snapshot) { s.Apps = []AppWatch{{Name: "shop", Outbound: 500, OutboundIPs: 300}} }, "sec:app:shop", Warn},
 		{"project pinned at its CPU", func(s *Snapshot) { s.Apps = []AppWatch{{Name: "shop", CPUPct: 97}} }, "sec:app:shop", Warn},
+		{"project ignores PORT", func(s *Snapshot) {
+			s.Apps = []AppWatch{{Name: "shop", WrongPort: []string{"8081"}, ConfigPort: 8082}}
+		}, "sec:app:shop", Warn},
 		{"quiet project", func(s *Snapshot) { s.Apps = []AppWatch{{Name: "shop", Outbound: 3, OutboundIPs: 2, CPUPct: 12}} }, "sec:app:shop", OK},
 		{"DB refused connections", func(s *Snapshot) { s.MariaDB.RefusedConns = 3 }, "mdb:conns", Crit},
 		{"DB connections high", func(s *Snapshot) { s.MariaDB.Conns = 85 }, "mdb:conns", Warn},

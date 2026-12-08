@@ -243,6 +243,7 @@ const (
 	MProjectsDelete   = "Projects.Delete"         // POST /api/projects/{name}/delete
 	MProjectsAction   = "Projects.Action"         // POST /api/projects/{name}/action
 	MProjectsFixPerms = "Projects.FixPermissions" // POST /api/projects/{name}/fix-permissions
+	MProjectsFreePort = "Projects.FreePort"       // POST /api/projects/{name}/free-port
 	MProjectsLogs     = "Projects.Logs"           // GET  /api/projects/{name}/logs?lines=&after=
 )
 
@@ -293,6 +294,11 @@ type ProjectStatus struct {
 	CPUSec    float64 `json:"cpu_sec"`
 	LastExit  string  `json:"last_exit"`
 	Listening bool    `json:"listening"`
+	// ListenPorts: the ports the project's processes listen on (project
+	// page only). An app that ignores PORT shows another port here.
+	// PortBusy describes another process holding the project's port.
+	ListenPorts []int  `json:"listen_ports"`
+	PortBusy    string `json:"port_busy"`
 	// ExecProblem explains why State is no_binary.
 	ExecProblem string `json:"exec_problem"`
 }

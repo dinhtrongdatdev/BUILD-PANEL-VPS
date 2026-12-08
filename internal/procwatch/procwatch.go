@@ -152,3 +152,94 @@ func parseAddr(s string) (netip.AddrPort, bool) {
 
 // MiningPorts are ports mining pools commonly use (stratum).
 var MiningPorts = map[uint16]bool{3333: true, 4444: true, 5555: true, 7777: true, 8888: true, 9999: true, 14433: true, 14444: true, 45700: true}
+
+// Holder is a process listening on a port.
+type Holder struct {
+	PID  int
+	Exe  string
+	Comm string
+	UID  int
+	// Unit is the systemd unit or scope it runs in ("ssh.service",
+	// "session-4.scope" for a program started from an SSH login).
+	Unit string
+}
+
+// Holders lists the processes listening on a TCP port.
+func Holders(port uint16, socks map[uint64]Conn) []Holder {
+	want := map[uint64]bool{}
+	for ino, c := range socks {
+		if c.Listen && c.Local.Port() == port {
+			want[ino] = true
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	var out []Holder
+	procs, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	for _, p := range procs {
+		pid, err := strconv.Atoi(p.Name())
+		if err != nil {
+			continue
+		}
+		fds, err := os.ReadDir("/proc/" + p.Name() + "/fd")
+		if err != nil {
+			continue
+		}
+		for _, fd := range fds {
+			l, err := os.Readlink("/proc/" + p.Name() + "/fd/" + fd.Name())
+			if err != nil || !strings.HasPrefix(l, "socket:[") {
+				continue
+			}
+			ino, _ := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(l, "socket:["), "]"), 10, 64)
+			if !want[ino] {
+				continue
+			}
+			h := Holder{PID: pid, UID: -1}
+			h.Exe, _ = os.Readlink("/proc/" + p.Name() + "/exe")
+			if c, err := os.ReadFile("/proc/" + p.Name() + "/comm"); err == nil {
+				h.Comm = strings.TrimSpace(string(c))
+			}
+			h.UID = procUID(p.Name())
+			h.Unit = procUnit(p.Name())
+			out = append(out, h)
+			break
+		}
+	}
+	return out
+}
+
+func procUID(pid string) int {
+	b, err := os.ReadFile("/proc/" + pid + "/status")
+	if err != nil {
+		return -1
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, "Uid:"); ok {
+			if f := strings.Fields(v); len(f) > 0 {
+				n, err := strconv.Atoi(f[0])
+				if err == nil {
+					return n
+				}
+			}
+		}
+	}
+	return -1
+}
+
+// procUnit is the last element of the process's cgroup path.
+func procUnit(pid string) string {
+	b, err := os.ReadFile("/proc/" + pid + "/cgroup")
+	if err != nil {
+		return ""
+	}
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if v, ok := strings.CutPrefix(l, "0::"); ok {
+			return filepath.Base(v)
+		}
+	}
+	return ""
+}

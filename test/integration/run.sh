@@ -595,6 +595,26 @@ expect "the incident is in the log"                '"key":"sec:app:demo"' "$(pap
 vsh "cp /root/vpanel/testapp-v2 $D/server.new && mv -f $D/server.new $D/server"
 papi POST /api/projects/demo/action '{"action":"restart"}' >/dev/null
 
+# The project's port taken by something else, then by a leftover of itself.
+papi POST /api/projects/demo/action '{"action":"stop"}' >/dev/null
+vsh 'systemd-run --quiet --unit rogue-listener nc -lk 127.0.0.1 8090'; sleep 1
+PB="$(papi POST /api/projects/demo/action '{"action":"start"}')"
+expect "starting refuses a port another program holds" '"code":"port_busy"' "$PB"
+expect "and says what holds it"                    'rogue-listener.service' "$PB"
+expect "the project page shows it too"             '"port_busy":"' "$(papi GET /api/projects/demo)"
+papi elevate >/dev/null
+expect "freeing the port starts the project"       '"state":"' "$(papi POST /api/projects/demo/free-port '{}')"
+refute "the other program was stopped"             vsh 'systemctl is-active --quiet rogue-listener'
+sleep 2
+expect "the project answers on its port"           "testapp v2" "$(app /)"
+papi POST /api/projects/demo/action '{"action":"stop"}' >/dev/null
+vsh "systemd-run --quiet --unit stray-demo --uid=app-demo -E PORT=8090 $D/server"; sleep 1
+expect "a leftover of the project itself is cleared without asking" '"state":"' "$(papi POST /api/projects/demo/action '{"action":"start"}')"
+refute "the leftover is gone"                      vsh 'systemctl is-active --quiet stray-demo'
+sleep 2
+expect "and the project runs"                      "testapp v2" "$(app /)"
+expect "freeing a port is audited"                 'project.free_port' "$(api '/api/audit?q=free_port')"
+
 # ---------------------------------------------------------------------------
 step "Attack from another machine"
 # 1. Scanning for the panel without knowing the entrance.
