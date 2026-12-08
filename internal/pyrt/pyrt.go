@@ -163,7 +163,7 @@ func (m *Manager) EnsureUV(ctx context.Context, log Log) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(m.UVPath), 0o755); err != nil {
+	if err := m.publicDirs(); err != nil {
 		return err
 	}
 	tmp := m.UVPath + ".new"
@@ -177,6 +177,22 @@ func (m *Manager) EnsureUV(ctx context.Context, log Log) error {
 		return err
 	}
 	return os.WriteFile(m.stampPath(), []byte(UVVersion+"\n"), 0o644)
+}
+
+// publicDirs makes uv's and Python's folders, owned by root and readable by
+// everyone: projects run uv and Python as their own users. The core runs
+// with umask 077, so the mode is set explicitly, also on folders made by an
+// earlier version.
+func (m *Manager) publicDirs() error {
+	for _, d := range []string{filepath.Dir(filepath.Dir(m.UVPath)), filepath.Dir(m.UVPath), m.PythonDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+		if err := os.Chmod(d, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // untarFile returns the file called name (in any folder) from a .tar.gz.
@@ -224,7 +240,7 @@ func (m *Manager) uvRoot(ctx context.Context, out io.Writer, errOut io.Writer, a
 	if m.Dry {
 		return nil
 	}
-	if err := os.MkdirAll(m.PythonDir, 0o755); err != nil {
+	if err := m.publicDirs(); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(CacheDir, 0o700); err != nil {
@@ -487,6 +503,11 @@ func (m *Manager) Prepare(ctx context.Context, log Log, p Project) error {
 	}
 	if m.UV() == "" && !m.Dry {
 		return errors.New("chưa cài uv: cài một bản Python trong Ứng dụng → Python trước")
+	}
+	if !m.Dry {
+		if err := m.publicDirs(); err != nil {
+			return err
+		}
 	}
 	uv := m.UVPath
 	venv := path.Join(p.Dir, Venv)

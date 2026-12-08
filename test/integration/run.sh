@@ -638,10 +638,18 @@ expect "freeing a port is audited"                 'project.free_port' "$(api '/
 
 # ---------------------------------------------------------------------------
 step "Python projects"
+# job_ok <description> <job id>: the job ends done; if not, its error and the
+# end of its log go into the failure (CI logs are not readable from outside).
+job_ok() {
+  local st; st="$(job_wait "$2" 2>/dev/null)"
+  if [[ "$st" == "done" ]]; then ok "$1"; else
+    bad "$1 ($st: $(papi GET "/api/jobs/$2" | tr -d '\n' | grep -oE '"(error|lines)":.*' | tail -c 1800))"
+  fi
+}
 papi elevate >/dev/null
 expect "Python versions are offered before anything is installed" '"available":["3.14"' "$(papi GET /api/python)"
 J="$(papi POST /api/python/install '{"version":"3.13"}' | job_id)"
-expect "Python 3.13 is installed by the panel"     "done" "$(job_wait "$J")"
+job_ok "Python 3.13 is installed by the panel" "$J"
 PI="$(papi GET /api/python)"
 expect "with the pinned uv"                        '"uv":"0.' "$PI"
 expect "and listed"                                '"minor":"3.13"' "$PI"
@@ -671,7 +679,7 @@ expect "it waits for its packages"                 '"state":"no_binary"' "$P"
 [[ "$(papi GET /api/projects)" != *flaskapp* ]] && ok "the Go project list does not show it" || bad "the Go project list shows the Python project"
 expect "the Python list does"                      '"name":"flaskapp"' "$(papi GET '/api/projects?runtime=python')"
 J="$(papi POST /api/projects/flaskapp/python-install | job_id)"
-expect "its packages are installed"                "done" "$(job_wait "$J")"
+job_ok "its packages are installed" "$J"
 expect "into its own Python 3.13 environment"      '"venv_python":"3.13.' "$(papi GET /api/projects/flaskapp)"
 expect "owned by the project's user"               "app-flaskapp" "$(vps stat -c %U /www/wwwroot/flaskapp/.venv)"
 for _ in $(seq 1 20); do vsh "curl -s -m 2 http://127.0.0.1:8095/" | grep -q 'flask ok' && break; sleep 1; done
