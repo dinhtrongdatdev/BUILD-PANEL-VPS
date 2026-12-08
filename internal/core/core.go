@@ -76,6 +76,7 @@ type Core struct {
 	fs          *files.Manager
 	mon         *monitor
 	web         *nginx.Manager
+	sys         *sysPlan
 	acme        *acme.Manager
 	upd         *updater
 	projMu      sync.Mutex // serialises changes to projects
@@ -119,6 +120,7 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 		banCap: &rateCap{rate: 0.5, burst: 30},
 		mon:    newMonitor(),
 		upd:    newUpdater(),
+		sys:    &sysPlan{},
 	}
 	fsm, err := files.New(paths.WWWBase(), !dev)
 	if err != nil {
@@ -367,6 +369,12 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MFirewallBanMany, rpc.LevelElevated, c.firewallBanMany)
 	rpc.Register(s, rpc.MFirewallUnbanMany, rpc.LevelSession, c.firewallUnbanMany)
 	rpc.Register(s, rpc.MAttackers, rpc.LevelSession, c.attackers)
+	rpc.Register(s, rpc.MSysUpdates, rpc.LevelSession, c.sysUpdates)
+	rpc.Register(s, rpc.MSysUpdatesCheck, rpc.LevelSession, c.sysUpdatesCheck)
+	rpc.Register(s, rpc.MSysUpgrade, rpc.LevelElevated, c.sysUpgrade)
+	rpc.Register(s, rpc.MSysUpgradeLog, rpc.LevelSession, c.sysUpgradeLog)
+	rpc.Register(s, rpc.MSysReboot, rpc.LevelElevated, c.sysReboot)
+	rpc.Register(s, rpc.MSysRebootCancel, rpc.LevelSession, c.sysRebootCancel)
 	rpc.Register(s, rpc.MSitesList, rpc.LevelSession, c.sitesList)
 	rpc.Register(s, rpc.MSitesGet, rpc.LevelSession, c.sitesGet)
 	rpc.Register(s, rpc.MSitesCreate, rpc.LevelSession, c.sitesCreate)

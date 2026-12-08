@@ -731,6 +731,34 @@ expect "and unbanned at once"                      '"done":1' "$(papi POST /api/
 check  "it can connect again"                      obs "nc -z -w 3 $IP 22"
 
 # ---------------------------------------------------------------------------
+step "Operating system updates and reboot"
+SU="$(papi GET /api/system/updates)"
+expect "the system page knows the OS"              '"os":"Ubuntu' "$SU"
+expect "and the running kernel"                    '"kernel_running":"' "$SU"
+J="$(papi POST /api/system/updates/check | job_id)"
+expect "package lists can be refreshed"            "done" "$(job_wait "$J")"
+SU="$(papi GET /api/system/updates)"
+grep -qE '"lists_at":[1-9]' <<<"$SU" && ok "the refresh time is known" || bad "no lists time ($(cut -c1-200 <<<"$SU"))"
+papi elevate >/dev/null
+expect "security updates can be installed"         '{}' "$(papi POST /api/system/upgrade '{"security_only":true}')"
+for _ in $(seq 1 180); do
+  SU="$(papi GET /api/system/updates 2>/dev/null)"
+  grep -q '"running":false' <<<"$SU" && grep -qE '"finished":[1-9]' <<<"$SU" && break
+  sleep 5
+done
+expect "the upgrade finished well"                 '"mode":"security"' "$SU"
+if grep -q '"ok":true' <<<"$SU"; then ok "it succeeded"; else bad "the upgrade failed: $(grep -oE '"error":"[^"]{0,300}' <<<"$SU")"; fi
+expect "its log is in the panel"                   'apt-get' "$(papi GET '/api/system/upgrade/log?lines=50')"
+expect "it ran outside the panel"                  'system.upgrade' "$(api '/api/audit?q=system.upgrade')"
+check  "the panel is still up"                     vps systemctl is-active --quiet vpanel-core
+grep -qE '"reboot_at":[1-9]' <<<"$(papi POST /api/system/reboot '{"delay_sec":900}')" \
+  && ok "a reboot can be scheduled" || bad "no reboot scheduled"
+check  "with a timer outside the panel"            vsh 'systemctl list-timers --all --no-legend | grep -q vpanel-reboot'
+papi POST /api/system/reboot/cancel >/dev/null
+refute "and cancelled"                             vsh 'systemctl list-timers --all --no-legend | grep -q vpanel-reboot'
+expect "the schedule is gone"                      '"reboot_at":0' "$(papi GET /api/system/updates)"
+
+# ---------------------------------------------------------------------------
 step "Updating the panel from the panel"
 # A local folder stands in for GitHub: the core reads releases from it when
 # VPANEL_UPDATE_DIR is set in its unit (which only root can do).

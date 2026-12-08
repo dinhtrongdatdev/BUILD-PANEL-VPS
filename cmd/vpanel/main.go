@@ -15,6 +15,7 @@ import (
 	"vpanel/internal/cli"
 	"vpanel/internal/core"
 	"vpanel/internal/setup"
+	"vpanel/internal/sysupdate"
 	"vpanel/internal/update"
 	"vpanel/internal/version"
 	"vpanel/internal/web"
@@ -107,6 +108,13 @@ func main() {
 		err = setup.Run(ctx, opt, os.Stdout)
 	case "dev":
 		err = runDev(ctx, log)
+	case "apt-upgrade":
+		// Run by the core through systemd-run; not meant to be typed.
+		if os.Geteuid() != 0 {
+			err = errors.New("apt-upgrade chỉ do panel chạy (root)")
+			break
+		}
+		err = sysupdate.Upgrade(ctx, len(os.Args) > 2 && os.Args[2] == "--security-only")
 	case "update-finish":
 		// Run by the core through systemd-run, from the previous binary;
 		// not meant to be typed.

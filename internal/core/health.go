@@ -250,6 +250,9 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 		s.RebootRequired = true
 	}
 	s.PanelUpdate, s.PanelUpdateFailed = c.panelUpdateHealth()
+	if !c.dev {
+		s.SecurityUpdates = c.pendingUpdates(ctx)
+	}
 	if sites, err := c.allSites(ctx); err == nil {
 		for _, r := range sites {
 			if r.cert.Mode == "" || r.cert.NotAfter == 0 {

@@ -1423,3 +1423,80 @@ type DomainCheck struct {
 type DomainCheckReq struct {
 	Domain string `json:"domain"`
 }
+
+// ---- operating system updates and reboot ----
+
+const (
+	MSysUpdates      = "System.Updates"      // GET  /api/system/updates
+	MSysUpdatesCheck = "System.UpdatesCheck" // POST /api/system/updates/check
+	MSysUpgrade      = "System.Upgrade"      // POST /api/system/upgrade
+	MSysUpgradeLog   = "System.UpgradeLog"   // GET  /api/system/upgrade/log?after=&lines=
+	MSysReboot       = "System.Reboot"       // POST /api/system/reboot
+	MSysRebootCancel = "System.RebootCancel" // POST /api/system/reboot/cancel
+)
+
+// PackageUpdate is one package an upgrade would install or change.
+// Current is "" for a package that would be newly installed (a new
+// kernel). Security: the new version comes from the security archive.
+type PackageUpdate struct {
+	Name      string `json:"name"`
+	Current   string `json:"current"`
+	Candidate string `json:"candidate"`
+	Origin    string `json:"origin"`
+	Security  bool   `json:"security"`
+}
+
+// UpgradeState is the last (or running) upgrade. Mode: "security" or
+// "all". Upgraded counts the packages it installed or changed.
+type UpgradeState struct {
+	Running  bool   `json:"running"`
+	Mode     string `json:"mode"`
+	Started  int64  `json:"started"`
+	Finished int64  `json:"finished"`
+	OK       bool   `json:"ok"`
+	Error    string `json:"error"`
+	Upgraded int    `json:"upgraded"`
+}
+
+// SystemUpdates. ListsAt: when the package lists were last downloaded
+// (apt-get update, by the panel or by Ubuntu's daily timer); the list of
+// updates is only as fresh as that. Removals: packages a full upgrade would
+// remove. RebootPackages: what asks for the reboot. KernelLatest: the newest
+// installed kernel (differs from KernelRunning until a reboot).
+// AutoSecurity: unattended-upgrades installs security updates by itself.
+// RebootAt: a reboot is scheduled for then (0 = none).
+type SystemUpdates struct {
+	OS             string          `json:"os"`
+	KernelRunning  string          `json:"kernel_running"`
+	KernelLatest   string          `json:"kernel_latest"`
+	UptimeSec      int64           `json:"uptime_sec"`
+	ListsAt        int64           `json:"lists_at"`
+	CheckedAt      int64           `json:"checked_at"`
+	Packages       []PackageUpdate `json:"packages"`
+	Total          int             `json:"total"`
+	Security       int             `json:"security"`
+	Removals       []string        `json:"removals"`
+	RebootRequired bool            `json:"reboot_required"`
+	RebootPackages []string        `json:"reboot_packages"`
+	AutoSecurity   bool            `json:"auto_security"`
+	Check          *Job            `json:"check"`
+	Upgrade        UpgradeState    `json:"upgrade"`
+	RebootAt       int64           `json:"reboot_at"`
+}
+
+// UpgradeReq: SecurityOnly installs only what comes from the security
+// archive; otherwise everything (apt-get dist-upgrade), then removes
+// packages nothing needs any more (old kernels).
+type UpgradeReq struct {
+	SecurityOnly bool `json:"security_only"`
+}
+
+type UpgradeLogReq struct {
+	After string `json:"after"`
+	Lines int    `json:"lines"`
+}
+
+// RebootReq. DelaySec 0-3600 (at least 5: the answer must get out first).
+type RebootReq struct {
+	DelaySec int `json:"delay_sec"`
+}

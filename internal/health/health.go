@@ -114,6 +114,8 @@ type Snapshot struct {
 	MariaDB     *MariaDB
 	Redis       *Redis
 	Security    Security
+	// SecurityUpdates: security updates waiting to be installed.
+	SecurityUpdates int
 	// Certs are the websites' certificates.
 	Certs []Cert
 	// PanelUpdate is a newer release's tag; PanelUpdateFailed what went
@@ -190,8 +192,13 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 		}
 		add(c)
 	}
+	if s.SecurityUpdates > 0 {
+		add(rpc.HealthCheck{Key: "sys:updates", Group: "system", Where: "Hệ điều hành", Level: Info, Link: "/system",
+			Title: "Có bản vá bảo mật chưa cài", Value: fmt.Sprintf("%d gói", s.SecurityUpdates),
+			Hint: "Cài trong trang Hệ thống (Ubuntu cũng tự cài bản vá bảo mật mỗi ngày nếu bật tự động cập nhật)."})
+	}
 	if s.RebootRequired {
-		add(rpc.HealthCheck{Key: "sys:reboot", Group: "system", Where: "Hệ điều hành", Level: Info,
+		add(rpc.HealthCheck{Key: "sys:reboot", Group: "system", Where: "Hệ điều hành", Level: Info, Link: "/system",
 			Title:  "Cần khởi động lại",
 			Detail: "Bản cập nhật bảo mật (thường là kernel) chỉ có hiệu lực sau khi khởi động lại VPS.",
 			Hint:   "Chọn lúc ít người dùng rồi chạy: reboot"})
