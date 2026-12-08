@@ -103,7 +103,7 @@ const redisPoll = usePolling(async (signal) => {
       </dl>
       <p v-if="service.source" class="source">Nguồn cài đặt: {{ service.source }}</p>
 
-      <div class="boot">
+      <div class="boot-row">
         <ServiceBootSwitch
           :name="service.name"
           :title="title"
@@ -226,7 +226,7 @@ const redisPoll = usePolling(async (signal) => {
   color: var(--text-3);
   overflow-wrap: anywhere;
 }
-.boot {
+.boot-row {
   margin-top: 14px;
   padding-top: 14px;
   border-top: 1px solid var(--border);

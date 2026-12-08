@@ -21,7 +21,7 @@ void useRouter()
 <template>
   <GateClosed v-if="session.gateClosed" />
   <template v-else>
-    <div v-if="booting" class="boot" role="status">
+    <div v-if="booting" class="app-boot" role="status">
       <span class="spinner spinner-lg" aria-hidden="true" />
       <span class="sr-only">Đang tải…</span>
     </div>

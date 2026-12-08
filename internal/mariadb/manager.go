@@ -88,25 +88,54 @@ func SeriesOf(pkgVersion string) string {
 }
 
 // Available lists the offered series this Ubuntu release has packages for.
+//
+// The service list calls it on every refresh, so it must never be slow: the
+// series are probed at once, without following the mirror's redirects (see
+// pkgs.Available), a definite answer is kept an hour and a failed probe ten
+// minutes, and when the mirror cannot be reached the series known to exist
+// for this Ubuntu release are offered (installing then says what is wrong).
 func (m *Manager) Available(ctx context.Context) []string {
 	code := pkgs.Codename()
 	m.availMu.Lock()
 	defer m.availMu.Unlock()
-	if m.avail != nil && time.Since(m.availAt) < time.Hour {
+	if m.avail != nil && time.Now().Before(m.availUntil) {
 		return m.avail
 	}
 	out := []string{}
-	if reCodename.MatchString(code) {
-		for _, s := range Series {
-			if m.pk.Available(ctx, repoURI(s), code) {
-				out = append(out, s)
-			}
+	if !reCodename.MatchString(code) {
+		return out
+	}
+	uris := make([]string, len(Series))
+	for i, s := range Series {
+		uris[i] = repoURI(s)
+	}
+	ok, known := m.pk.AvailableMany(ctx, uris, code)
+	for i, s := range Series {
+		if ok[i] {
+			out = append(out, s)
 		}
 	}
-	if len(out) > 0 {
-		m.avail, m.availAt = out, time.Now()
+	keep := time.Hour
+	if !known || len(out) == 0 {
+		keep = 10 * time.Minute
+		if len(out) == 0 {
+			out = knownSeries(code)
+		}
 	}
+	m.avail, m.availUntil = out, time.Now().Add(keep)
 	return out
+}
+
+// knownSeries are the series published for an Ubuntu release when this
+// version of the panel was made.
+func knownSeries(code string) []string {
+	switch code {
+	case "noble":
+		return []string{"12.3", "11.8", "11.4", "10.11"}
+	case "resolute":
+		return []string{"12.3", "11.8"}
+	}
+	return []string{Series[0]}
 }
 
 // Upgrades lists available series newer than the installed one.
@@ -191,9 +220,9 @@ type Manager struct {
 	run *execx.Runner
 	pk  *pkgs.Manager
 
-	availMu sync.Mutex
-	avail   []string
-	availAt time.Time
+	availMu    sync.Mutex
+	avail      []string
+	availUntil time.Time
 	// BackupDir holds dumps (root only).
 	BackupDir string
 	now       func() time.Time

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"vpanel/internal/execx"
@@ -218,20 +219,54 @@ func (m *Manager) AddRepo(ctx context.Context, log Log, r Repo) error {
 
 // Available reports whether a repository publishes packages for suite
 // (its dists/<suite>/Release exists, following mirror redirects).
+//
+// A redirect counts as "there": mirror.mariadb.org answers 404 for a release
+// it does not have and redirects to a regional mirror for one it has.
+// Following that redirect only adds a slow foreign server to the check.
 func (m *Manager) Available(ctx context.Context, uri, suite string) bool {
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ok, _ := m.probe(ctx, uri, suite)
+	return ok
+}
+
+// probe is Available that also says whether the answer was definite (an
+// HTTP status, as opposed to a network error).
+func (m *Manager) probe(ctx context.Context, uri, suite string) (ok, definite bool) {
+	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(cctx, http.MethodHead, strings.TrimSuffix(uri, "/")+"/dists/"+suite+"/Release", nil)
 	if err != nil {
-		return false
+		return false, true
 	}
 	req.Header.Set("User-Agent", "vpanel")
-	res, err := m.hc.Do(req)
+	c := *m.hc
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := c.Do(req)
 	if err != nil {
-		return false
+		return false, false
 	}
 	res.Body.Close()
-	return res.StatusCode == http.StatusOK
+	return res.StatusCode == http.StatusOK || (res.StatusCode >= 300 && res.StatusCode < 400), true
+}
+
+// AvailableMany probes several repositories at once. known is false when a
+// probe failed on the network rather than with an answer.
+func (m *Manager) AvailableMany(ctx context.Context, uris []string, suite string) (ok []bool, known bool) {
+	ok = make([]bool, len(uris))
+	def := make([]bool, len(uris))
+	var wg sync.WaitGroup
+	for i, u := range uris {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ok[i], def[i] = m.probe(ctx, u, suite)
+		}()
+	}
+	wg.Wait()
+	known = true
+	for _, d := range def {
+		known = known && d
+	}
+	return ok, known
 }
 
 // AutoUpdate lets unattended-upgrades install updates from a third-party

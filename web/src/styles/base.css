@@ -118,7 +118,7 @@ strong {
   stroke: var(--on-accent);
 }
 
-.boot {
+.app-boot {
   position: fixed;
   inset: 0;
   display: grid;
