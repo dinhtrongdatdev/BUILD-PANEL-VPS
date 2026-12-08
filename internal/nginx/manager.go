@@ -214,15 +214,29 @@ func (m *Manager) reload(ctx context.Context) error {
 	if _, err := m.run.Run(cctx, "systemctl", "reload", Unit); err != nil {
 		return err
 	}
-	// "nginx -s reload" only signals the master. Wait until it has started
-	// workers with the new configuration, so a site just added answers
+	// "nginx -s reload" only signals the master. It starts workers with the
+	// new configuration, waits a moment, then tells the old ones to stop;
+	// until they do, they still take new connections with the old
+	// configuration. Wait until they are gone, so a site just added answers
 	// straight away.
-	deadline := time.Now().Add(3 * time.Second)
+	if len(before) == 0 {
+		// No view of the workers (no /proc children list): a short pause.
+		time.Sleep(500 * time.Millisecond)
+		return nil
+	}
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		for pid := range workers() {
-			if !before[pid] {
-				return nil
+		now := workers()
+		fresh, old := false, false
+		for pid := range now {
+			if before[pid] {
+				old = true
+			} else {
+				fresh = true
 			}
+		}
+		if fresh && !old {
+			return nil
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

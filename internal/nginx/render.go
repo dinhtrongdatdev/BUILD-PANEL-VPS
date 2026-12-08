@@ -25,7 +25,9 @@ const (
 	// SitesDir holds the panel's server blocks, one file per site.
 	SitesDir = "/etc/nginx/vpanel"
 	// ACMERoot is the webroot for HTTP-01 challenges, shared by every site.
-	ACMERoot = "/var/lib/vpanel/acme"
+	// Not under /var/lib/vpanel: that directory is root-only, and nginx's
+	// workers (www-data) must be able to read the challenge files.
+	ACMERoot = "/var/lib/vpanel-acme"
 	// LogDir: site logs are <name>.access.log and <name>.error.log here,
 	// where the package's logrotate rule already rotates them.
 	LogDir = "/var/log/nginx"

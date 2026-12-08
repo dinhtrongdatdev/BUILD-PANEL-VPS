@@ -498,6 +498,8 @@ expect "a static website is created"               '"name":"site-vpanel-test"' "
 expect "it serves its placeholder page"            "site.vpanel.test" "$(vsh "curl -s -m 5 -H 'Host: site.vpanel.test' http://127.0.0.1/")"
 vsh 'echo hello-from-vpanel > /www/wwwroot/site.vpanel.test/index.html; echo SECRET=1 > /www/wwwroot/site.vpanel.test/.env'
 expect "and what is put in its folder"             "hello-from-vpanel" "$(vsh "curl -s -m 5 -H 'Host: www.site.vpanel.test' http://127.0.0.1/")"
+vsh 'echo probe-ok > /var/lib/vpanel-acme/.well-known/acme-challenge/probe-123'
+expect "ACME challenge files reach the CA"         "probe-ok" "$(vsh "curl -s -m 5 -H 'Host: site.vpanel.test' http://127.0.0.1/.well-known/acme-challenge/probe-123")"
 expect "hidden files are not served"               "403" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: site.vpanel.test' http://127.0.0.1/.env")"
 P="$(papi POST /api/sites '{"name":"app","domains":["app.vpanel.test"],"kind":"project","project":"demo","streaming":true}')"
 expect "a Go project gets a domain"                '"target":"http://127.0.0.1:8090"' "$P"
