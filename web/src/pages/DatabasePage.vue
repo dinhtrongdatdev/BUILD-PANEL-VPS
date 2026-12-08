@@ -33,9 +33,9 @@ const router = useRouter()
 const tab = computed<ServiceName>(() => (route.query.tab === 'redis' ? 'redis' : 'mariadb'))
 const current = computed(() => TABS.find((t) => t.id === tab.value) ?? TABS[0])
 
-function select(id: ServiceName): void {
+async function select(id: ServiceName): Promise<void> {
   if (id === tab.value) return
-  void router.replace({ query: { ...route.query, tab: id === 'mariadb' ? undefined : id } })
+  await router.replace({ query: { ...route.query, tab: id === 'mariadb' ? undefined : id } })
 }
 
 const services = shallowRef<ServiceInfo[] | null>(null)
@@ -84,7 +84,8 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   else if (e.key === 'End') next = TABS.length - 1
   else return
   e.preventDefault()
-  select(TABS[next].id)
+  // the tab is only selected once the router has moved on: wait for it, then for the DOM
+  await select(TABS[next].id)
   await nextTick()
   tablist.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
 }

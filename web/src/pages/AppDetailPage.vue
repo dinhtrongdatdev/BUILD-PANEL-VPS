@@ -74,9 +74,9 @@ const tab = computed<TabId>(() => {
   return tabs.value.find((t) => t.id === q)?.id ?? 'overview'
 })
 
-function select(id: TabId): void {
+async function select(id: TabId): Promise<void> {
   if (id === tab.value) return
-  void router.replace({ query: { ...route.query, tab: id === 'overview' ? undefined : id } })
+  await router.replace({ query: { ...route.query, tab: id === 'overview' ? undefined : id } })
 }
 
 const tablist = ref<HTMLElement | null>(null)
@@ -92,7 +92,8 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   else if (e.key === 'End') next = list.length - 1
   else return
   e.preventDefault()
-  select(list[next].id)
+  // the tab is only selected once the router has moved on: wait for it, then for the DOM
+  await select(list[next].id)
   await nextTick()
   tablist.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
 }
