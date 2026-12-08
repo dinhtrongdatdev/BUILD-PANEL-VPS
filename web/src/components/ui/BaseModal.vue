@@ -96,7 +96,9 @@ async function focusInitial(): Promise<void> {
     root.querySelector<HTMLElement>('[data-autofocus]') ??
     root.querySelector<HTMLElement>('.modal-body input, .modal-body textarea, .modal-body select') ??
     root.querySelector<HTMLElement>('.modal-foot button:not([disabled])')
-  ;(preferred ?? root).focus()
+  // preventScroll: a dialog taller than the screen opens at its top, not
+  // scrolled down to the focused button of its footer
+  ;(preferred ?? root).focus({ preventScroll: true })
 }
 
 watch(

@@ -3,15 +3,25 @@
 // without keeping the data destroys. A service the panel learns to install
 // later still shows up (from /api/services) with the generic fallback.
 
+import type { RouteLocationRaw } from 'vue-router'
 import type { Job, ServiceInfo } from '../../api/types'
 import type { IconName } from '../../components/ui/icons'
 import type { Tone } from '../database/shared'
+
+/** What to do with an app once it is installed, offered at the end of the install dialog. */
+export interface AppNext {
+  text: string
+  /** the button */
+  label: string
+  to: RouteLocationRaw
+}
 
 export interface AppInfo {
   description: string
   icon: IconName
   /** what installing does, shown on the install card */
   points: string[]
+  next?: AppNext
   /** what is lost when uninstalling without "Giữ lại dữ liệu" */
   dataLoss: string
   /** set when uninstalling never deletes anything: what stays, instead of the "Giữ lại dữ liệu" choice */
@@ -29,6 +39,11 @@ const APPS: Record<string, AppInfo> = {
       'Xoá user ẩn danh và database test có sẵn.',
       'Tự tối ưu bộ nhớ và số kết nối theo RAM, CPU của VPS này.',
     ],
+    next: {
+      text: 'Tạo database kèm user riêng cho từng ứng dụng, rồi dùng thông tin kết nối panel đưa ra.',
+      label: 'Tạo database',
+      to: { name: 'database' },
+    },
     dataLoss: 'xóa toàn bộ database; trước đó panel sao lưu từng database, bản sao lưu được giữ lại',
   },
   redis: {
@@ -41,6 +56,11 @@ const APPS: Record<string, AppInfo> = {
       'Đặt giới hạn bộ nhớ vừa với RAM của VPS.',
       'Tự động cài các bản cập nhật bảo mật.',
     ],
+    next: {
+      text: 'Xem địa chỉ kết nối và mật khẩu để khai báo cho ứng dụng của bạn.',
+      label: 'Xem kết nối',
+      to: { name: 'app-detail', params: { name: 'redis' } },
+    },
     dataLoss: 'xóa toàn bộ dữ liệu Redis',
   },
   nginx: {
@@ -52,6 +72,11 @@ const APPS: Record<string, AppInfo> = {
       'Chặn truy cập bằng tên miền lạ / IP trực tiếp.',
       'Mở sẵn port 80/443 trên tường lửa.',
     ],
+    next: {
+      text: 'Thêm website đầu tiên: trỏ tên miền về VPS, chọn nơi nhận truy cập rồi bật HTTPS miễn phí.',
+      label: 'Thêm website',
+      to: { name: 'websites' },
+    },
     dataLoss: 'gỡ nginx',
     keeps:
       'Các website và chứng chỉ SSL vẫn được panel giữ lại: cài lại nginx là chúng hoạt động trở lại. Trong lúc chưa cài lại, mọi website đều không truy cập được.',

@@ -11,7 +11,8 @@ import { toast, toastError } from '../../state/toast'
 // Start / Stop / Restart for a service (MariaDB, Redis, …). Stopping asks
 // first: every application that uses the service loses its connection.
 // `disabled`: a job (upgrade, uninstall) is working on the service.
-const props = defineProps<{ name: string; title: string; running: boolean; disabled?: boolean }>()
+// `compact` renders icon-only buttons (a row of the Ứng dụng list).
+const props = defineProps<{ name: string; title: string; running: boolean; disabled?: boolean; compact?: boolean }>()
 const emit = defineEmits<{ done: [] }>()
 
 const ACTIONS: { id: ServiceAction; label: string; icon: IconName; done: string }[] = [
@@ -52,18 +53,32 @@ async function run(a: (typeof ACTIONS)[number]): Promise<void> {
 </script>
 
 <template>
-  <div class="svc-actions" role="group" :aria-label="`Điều khiển ${title}`">
-    <BaseButton
-      v-for="a in ACTIONS"
-      :key="a.id"
-      size="sm"
-      :loading="busy === a.id"
-      :disabled="disabled || !can(a.id) || (!!busy && busy !== a.id)"
-      @click="run(a)"
-    >
-      <template #icon><AppIcon :name="a.icon" :size="14" /></template>
-      {{ a.label }}
-    </BaseButton>
+  <div class="svc-actions" :class="{ 'is-compact': compact }" role="group" :aria-label="`Điều khiển ${title}`">
+    <template v-for="a in ACTIONS" :key="a.id">
+      <button
+        v-if="compact"
+        type="button"
+        class="icon-btn act"
+        :title="a.label"
+        :aria-label="`${a.label} ${title}`"
+        :aria-busy="busy === a.id || undefined"
+        :disabled="disabled || !can(a.id) || (!!busy && busy !== a.id)"
+        @click="run(a)"
+      >
+        <span v-if="busy === a.id" class="spinner" aria-hidden="true" />
+        <AppIcon v-else :name="a.icon" />
+      </button>
+      <BaseButton
+        v-else
+        size="sm"
+        :loading="busy === a.id"
+        :disabled="disabled || !can(a.id) || (!!busy && busy !== a.id)"
+        @click="run(a)"
+      >
+        <template #icon><AppIcon :name="a.icon" :size="14" /></template>
+        {{ a.label }}
+      </BaseButton>
+    </template>
   </div>
 </template>
 
@@ -72,5 +87,23 @@ async function run(a: (typeof ACTIONS)[number]): Promise<void> {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+.svc-actions.is-compact {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+/* the same icon buttons as a row of the Go Project list */
+.act {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+.act:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+.act:disabled {
+  border-color: var(--border);
 }
 </style>
