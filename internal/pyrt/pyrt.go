@@ -430,7 +430,26 @@ func VenvVersion(dir string) string {
 		return ""
 	}
 	defer f.Close()
-	return parseVenvCfg(f)
+	v := parseVenvCfg(f)
+	// The environment follows its minor version's newest patch: the
+	// interpreter it leads to says which one runs now.
+	if real, err := filepath.EvalSymlinks(filepath.Join(dir, Venv, "bin", "python")); err == nil {
+		if p := patchFromPath(filepath.ToSlash(real)); p != "" && (v == "" || MinorOf(p) == MinorOf(v)) {
+			return p
+		}
+	}
+	return v
+}
+
+// patchFromPath finds the release in an interpreter's path
+// (.../cpython-3.13.11-linux-x86_64-gnu/bin/python3.13 → 3.13.11).
+func patchFromPath(p string) string {
+	for _, seg := range strings.Split(p, "/") {
+		if m := reInstall.FindStringSubmatch(seg); m != nil {
+			return m[1]
+		}
+	}
+	return ""
 }
 
 func parseVenvCfg(r io.Reader) string {

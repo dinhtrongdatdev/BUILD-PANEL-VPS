@@ -106,3 +106,15 @@ func TestUserSandbox(t *testing.T) {
 		}
 	}
 }
+
+func TestPatchFromPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/opt/vpanel/python/cpython-3.13.11-linux-x86_64-gnu/bin/python3.13": "3.13.11",
+		"/opt/vpanel/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13":    "",
+		"/usr/bin/python3.12": "",
+	} {
+		if got := patchFromPath(in); got != want {
+			t.Errorf("%s: %q, want %q", in, got, want)
+		}
+	}
+}

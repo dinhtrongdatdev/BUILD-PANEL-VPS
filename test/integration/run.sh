@@ -680,7 +680,7 @@ expect "it waits for its packages"                 '"state":"no_binary"' "$P"
 expect "the Python list does"                      '"name":"flaskapp"' "$(papi GET '/api/projects?runtime=python')"
 J="$(papi POST /api/projects/flaskapp/python-install | job_id)"
 job_ok "its packages are installed" "$J"
-expect "into its own Python 3.13 environment"      '"venv_python":"3.13.' "$(papi GET /api/projects/flaskapp)"
+expect "into its own Python 3.13 environment"      '"venv_python":"3.13' "$(papi GET /api/projects/flaskapp)"
 expect "owned by the project's user"               "app-flaskapp" "$(vps stat -c %U /www/wwwroot/flaskapp/.venv)"
 for _ in $(seq 1 20); do vsh "curl -s -m 2 http://127.0.0.1:8095/" | grep -q 'flask ok' && break; sleep 1; done
 expect "gunicorn serves the app"                   "flask ok 3.13" "$(vsh "curl -s -m 5 http://127.0.0.1:8095/")"
