@@ -29,6 +29,8 @@ Hệ điều hành hỗ trợ: **Ubuntu 24.04 / 26.04 LTS**.
 - **Website** (nginx từ kho Ubuntu, cấu hình theo VPS): website tĩnh trong `/www/wwwroot`, reverse proxy, hoặc gắn tên miền cho Go project. Tên miền lạ hay truy cập thẳng bằng IP không nhận được gì. Mỗi thay đổi đều qua `nginx -t`, lỗi thì tự khôi phục. Kiểm tra DNS khi thêm tên miền.
 - **SSL Let's Encrypt**: xác minh HTTP-01, khóa RSA-2048 (Let's Encrypt cấp qua YR1 hoặc YR2, tùy họ chọn), HTTP/2, chuyển hướng HTTPS và HSTS tùy chọn. Tự gia hạn theo ARI của Let's Encrypt (hoặc khi còn 1/3 thời hạn), kiểm tra mỗi 6 giờ; chứng chỉ sắp hết hạn hay gia hạn lỗi hiện trên trang Giám sát. Có thể tải chứng chỉ riêng lên.
 
+- **Hệ thống**: kernel đang chạy và kernel mới đã cài, danh sách gói có bản mới (đánh dấu bản vá bảo mật), cài riêng bản vá bảo mật hoặc cập nhật tất cả (kèm gỡ kernel cũ) với log trực tiếp. Việc cập nhật chạy tách khỏi panel nên không bị cắt ngang khi panel tự khởi động lại. Khởi động lại VPS ngay hoặc hẹn giờ (hủy được).
+
 Chưa có (theo thứ tự sẽ làm): phpMyAdmin, báo cáo ngày/tuần.
 
 Go app nghe ở `127.0.0.1:$PORT` (panel đặt biến `PORT`). Để mở ra Internet, gắn tên miền cho nó trong Website (hoặc thẻ "Tên miền" của project).

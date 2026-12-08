@@ -5,15 +5,16 @@ import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseBadge from '../../components/ui/BaseBadge.vue'
 import BaseCard from '../../components/ui/BaseCard.vue'
 import EmptyState from '../../components/ui/EmptyState.vue'
-import { GROUPS, groupMeta, levelMeta, type GroupMeta, type LevelTone } from './levels'
+import { GROUPS, groupMeta, levelMeta, panelRoute, type GroupMeta, type LevelTone } from './levels'
 
 // "Tất cả kiểm tra": every check, one block per group (Hệ thống, Dịch vụ,
 // MariaDB, Redis, Bảo mật), one compact row each. Problems keep the server's
-// worst-first order inside their group.
+// worst-first order inside their group. A row that is not "ok" links to the
+// page that deals with it (info rows, e.g. "Cần khởi động lại", appear only here).
 const props = defineProps<{ checks: HealthCheck[] }>()
 
 interface GroupView extends GroupMeta {
-  rows: { c: HealthCheck; label: string; icon: GroupMeta['icon']; tone: LevelTone }[]
+  rows: { c: HealthCheck; label: string; icon: GroupMeta['icon']; tone: LevelTone; to: string | null }[]
   summary: { text: string; tone: LevelTone }
 }
 
@@ -42,7 +43,7 @@ const groups = computed<GroupView[]>(() => {
         summary,
         rows: checks.map((c) => {
           const m = levelMeta(c.level)
-          return { c, label: m.label, icon: m.icon, tone: m.tone }
+          return { c, label: m.label, icon: m.icon, tone: m.tone, to: c.level === 'ok' ? null : panelRoute(c.link) }
         }),
       }
     })
@@ -62,7 +63,11 @@ const groups = computed<GroupView[]>(() => {
           <li v-for="r in g.rows" :key="r.c.key" class="row" :class="`is-${r.tone}`" :title="r.c.detail || undefined">
             <AppIcon class="row-icon" :name="r.icon" :size="15" />
             <span class="sr-only">{{ r.label }}:</span>
-            <span class="row-text">
+            <RouterLink v-if="r.to" class="row-text row-link" :to="r.to">
+              <span class="row-where">{{ r.c.where }}</span>
+              <span class="row-title">{{ r.c.title }}</span>
+            </RouterLink>
+            <span v-else class="row-text">
               <span class="row-where">{{ r.c.where }}</span>
               <span class="row-title">{{ r.c.title }}</span>
             </span>
@@ -137,6 +142,18 @@ const groups = computed<GroupView[]>(() => {
   column-gap: 6px;
   font-size: var(--fs-sm);
   line-height: 1.4;
+}
+.row-link {
+  color: inherit;
+  text-decoration: none;
+  border-radius: 2px;
+}
+.row-link .row-title {
+  color: var(--accent);
+}
+.row-link:hover .row-title {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .row-where {
   font-weight: 600;

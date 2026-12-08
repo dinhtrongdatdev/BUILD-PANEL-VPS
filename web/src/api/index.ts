@@ -78,10 +78,12 @@ import type {
   StageResp,
   SystemLogParams,
   SystemLogResp,
+  SystemUpdates,
   TrashItem,
   TuningResp,
   UpdateSettings,
   UpdateStatus,
+  UpgradeLogResp,
   WebServer,
 } from './types'
 
@@ -146,6 +148,42 @@ function updateStatus(s: UpdateStatus): UpdateStatus {
     job: s.job ?? null,
     last: s.last ? { ...s.last, error: s.last.error || '', actor: s.last.actor || '' } : null,
     in_progress: !!s.in_progress,
+  }
+}
+
+function systemUpdates(s: SystemUpdates): SystemUpdates {
+  const u = s.upgrade
+  return {
+    os: s.os || '',
+    kernel_running: s.kernel_running || '',
+    kernel_latest: s.kernel_latest || '',
+    uptime_sec: s.uptime_sec || 0,
+    lists_at: s.lists_at || 0,
+    checked_at: s.checked_at || 0,
+    packages: list(s.packages).map((p) => ({
+      name: p.name || '',
+      current: p.current || '',
+      candidate: p.candidate || '',
+      origin: p.origin || '',
+      security: !!p.security,
+    })),
+    total: s.total || 0,
+    security: s.security || 0,
+    removals: list(s.removals),
+    reboot_required: !!s.reboot_required,
+    reboot_packages: list(s.reboot_packages),
+    auto_security: !!s.auto_security,
+    check: s.check ?? null,
+    upgrade: {
+      running: !!u?.running,
+      mode: u?.mode || '',
+      started: u?.started || 0,
+      finished: u?.finished || 0,
+      ok: !!u?.ok,
+      error: u?.error || '',
+      upgraded: u?.upgraded || 0,
+    },
+    reboot_at: s.reboot_at || 0,
   }
 }
 
@@ -307,6 +345,37 @@ export const api = {
     const r = await post<RootPasswordResp>('/api/system/root/password', req)
     return { password: r.password || '', info: rootInfo(r.info) }
   },
+
+  // ---- operating system packages and reboot ----
+  systemUpdates: async (opts?: RequestOptions) =>
+    systemUpdates(await get<SystemUpdates>('/api/system/updates', undefined, opts)),
+  /** Downloads fresh package lists (apt-get update) as a job; read the status again once it is done. */
+  systemUpdatesCheck: async () => (await post<JobStartResp>('/api/system/updates/check')).job,
+  /** Needs 2FA. Runs outside the panel; follow it with systemUpgradeLog and systemUpdates. */
+  systemUpgrade: (securityOnly: boolean) => post<unknown>('/api/system/upgrade', { security_only: securityOnly }),
+  /** The apt output of the last upgrade. Same cursor rules as projectLogs. */
+  systemUpgradeLog: async (p: { lines: number; after?: string }, opts?: RequestOptions): Promise<UpgradeLogResp> => {
+    const r = await get<UpgradeLogResp>('/api/system/upgrade/log', { lines: p.lines, after: p.after }, opts)
+    return {
+      entries: list(r.entries).map((e) => ({
+        time: e.time || 0,
+        priority: Number.isFinite(e.priority) ? e.priority : 6,
+        pid: e.pid || 0,
+        system: !!e.system,
+        message: e.message || '',
+      })),
+      cursor: r.cursor || '',
+    }
+  },
+  /**
+   * Needs 2FA; refused while an upgrade runs. `delaySec` 0-3600 (the server
+   * waits at least 5 s so the answer gets out). Returns when it will happen
+   * (0 = the answer did not say: read the status again).
+   */
+  systemReboot: async (delaySec: number): Promise<number> =>
+    (await post<{ reboot_at?: number }>('/api/system/reboot', { delay_sec: delaySec })).reboot_at || 0,
+  /** Cancels a scheduled reboot. */
+  systemRebootCancel: () => post<unknown>('/api/system/reboot/cancel'),
 
   // ---- updating the panel itself ----
   /** `refresh` asks the release source now; otherwise the server reuses its answer for up to 6 hours. */

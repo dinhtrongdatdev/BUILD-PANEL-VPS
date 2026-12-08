@@ -1036,6 +1036,68 @@ export interface UpdateStatus {
   in_progress: boolean
 }
 
+// ---- operating system updates and reboot ----
+// An upgrade runs outside the panel process (it carries on if the panel is
+// restarted by a library update); its apt output is read like a log tail.
+
+/** One package an upgrade would install or change. */
+export interface PackageUpdate {
+  name: string
+  /** the installed version; "" = newly installed (a new kernel) */
+  current: string
+  candidate: string
+  /** the archive the new version comes from ("noble-security", "Ubuntu:24.04/noble-updates") */
+  origin: string
+  /** the new version comes from the security archive */
+  security: boolean
+}
+
+export type UpgradeMode = 'security' | 'all' | ''
+
+/** The last (or running) upgrade; `upgraded` counts the packages it installed or changed. */
+export interface UpgradeState {
+  running: boolean
+  mode: UpgradeMode | (string & {})
+  started: number
+  /** 0 = still running (or never ran) */
+  finished: number
+  ok: boolean
+  error: string
+  upgraded: number
+}
+
+/**
+ * `lists_at`: when the package lists were last downloaded (0 = unknown); the
+ * list of updates is only as fresh as that. `kernel_latest` is the newest
+ * installed kernel: it differs from `kernel_running` until a reboot.
+ * `removals`: what a full upgrade would remove. `reboot_at`: a reboot is
+ * scheduled for then (0 = none).
+ */
+export interface SystemUpdates {
+  os: string
+  kernel_running: string
+  kernel_latest: string
+  uptime_sec: number
+  lists_at: number
+  checked_at: number
+  packages: PackageUpdate[]
+  total: number
+  security: number
+  removals: string[]
+  reboot_required: boolean
+  /** what asks for the reboot */
+  reboot_packages: string[]
+  /** Ubuntu installs security updates by itself every day (unattended-upgrades) */
+  auto_security: boolean
+  /** the latest "download package lists" job */
+  check: Job | null
+  upgrade: UpgradeState
+  reboot_at: number
+}
+
+/** The apt output of the last (or running) upgrade; same cursor rules as the other log tails. */
+export type UpgradeLogResp = LogsResp
+
 // ---- websites (nginx) and their certificates ----
 // Every change is written, checked with nginx -t and reloaded; a failure puts
 // the previous files back and comes back as a 400 with a Vietnamese message.
