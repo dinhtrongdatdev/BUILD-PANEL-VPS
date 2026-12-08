@@ -209,8 +209,13 @@ func (m *Manager) Rollback(ctx context.Context) error {
 	if err := m.restoreConfirmed(ctx); err != nil {
 		return fmt.Errorf("firewall: rollback thất bại: %w", err)
 	}
+	name := m.timerName()
 	os.Remove(m.paths.FirewallPending())
 	os.Remove(m.timerFile())
+	// When the rollback is asked for by hand, the timer must not fire later:
+	// it would undo whatever change is pending by then. (When the timer
+	// itself runs this, stopping the already elapsed timer changes nothing.)
+	m.stopTimer(ctx, name)
 	return nil
 }
 
