@@ -926,13 +926,17 @@ vsh 'rm -f /etc/systemd/system/vpanel-core.service.d/90-test-updates.conf; syste
 
 # ---------------------------------------------------------------------------
 step "Footprint"
+# Counted: anonymous memory (heap, stacks), what the panel really takes from
+# the VPS. VmRSS also counts pages of the binary itself (code, the embedded
+# UI), which are shared, file-backed and dropped first under pressure; it is
+# printed, not judged.
 total=0
 for u in vpanel-core vpanel-web; do
-  kb="$(vsh "awk '/VmRSS/{print \$2}' /proc/\$(systemctl show -p MainPID --value $u)/status" | tr -d '\r')"
-  printf '   %-12s %6s kB resident\n' "$u" "$kb"
-  total=$((total + kb))
+  read -r anon rss <<<"$(vsh "awk '/RssAnon/{a=\$2} /VmRSS/{r=\$2} END{print a, r}' /proc/\$(systemctl show -p MainPID --value $u)/status" | tr -d '\r')"
+  printf '   %-12s %6s kB own memory, %6s kB resident with the binary\n' "$u" "$anon" "$rss"
+  total=$((total + anon))
 done
-[[ $total -lt 60000 ]] && ok "both tiers together: $((total / 1024)) MB resident (target < ~40-60 MB)" || bad "panel uses $((total / 1024)) MB"
+[[ $total -lt 60000 ]] && ok "both tiers together: $((total / 1024)) MB of own memory (target < ~40-60 MB)" || bad "panel uses $((total / 1024)) MB of own memory"
 
 # ---------------------------------------------------------------------------
 # On GitHub Actions, surface the outcome as annotations: they can be read
