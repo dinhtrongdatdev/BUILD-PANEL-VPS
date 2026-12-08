@@ -386,6 +386,11 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/system/history", get(s, rpc.MSystemHistory))
 	mux.Handle("GET /api/system/tuning", get(s, rpc.MSystemTuning))
 
+	mux.Handle("GET /api/update", query(s, rpc.MUpdateStatus, func(q url.Values, r *rpc.UpdateStatusReq) {
+		r.Refresh = q.Get("refresh") == "1"
+	}))
+	mux.Handle("POST /api/update/apply", post[rpc.UpdateApplyReq](s, rpc.MUpdateApply))
+	mux.Handle("POST /api/update/settings", post[rpc.UpdateSettings](s, rpc.MUpdateSettings))
 	mux.Handle("GET /api/health", get(s, rpc.MHealth))
 	mux.Handle("GET /api/health/incidents", query(s, rpc.MHealthIncidents, func(q url.Values, r *rpc.IncidentsReq) {
 		r.Before, _ = strconv.ParseInt(q.Get("before"), 10, 64)

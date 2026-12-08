@@ -245,6 +245,7 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 	if _, err := os.Stat("/var/run/reboot-required"); err == nil {
 		s.RebootRequired = true
 	}
+	s.PanelUpdate, s.PanelUpdateFailed = c.panelUpdateHealth()
 
 	// The history kept below is only touched here, under runMu; m.mu
 	// guards what other goroutines read (last, open, sshPw, the SSH guard).

@@ -15,6 +15,7 @@ import (
 	"vpanel/internal/cli"
 	"vpanel/internal/core"
 	"vpanel/internal/setup"
+	"vpanel/internal/update"
 	"vpanel/internal/version"
 	"vpanel/internal/web"
 )
@@ -106,6 +107,19 @@ func main() {
 		err = setup.Run(ctx, opt, os.Stdout)
 	case "dev":
 		err = runDev(ctx, log)
+	case "update-finish":
+		// Run by the core through systemd-run, from the previous binary;
+		// not meant to be typed.
+		fs := flag.NewFlagSet("update-finish", flag.ExitOnError)
+		from := fs.String("from", "", "")
+		to := fs.String("to", "", "")
+		actor := fs.String("actor", "", "")
+		_ = fs.Parse(os.Args[2:])
+		if os.Geteuid() != 0 || *to == "" {
+			err = errors.New("update-finish chỉ do panel chạy (root, --to)")
+			break
+		}
+		err = update.Finish(ctx, *from, *to, *actor, os.Stdout)
 	case "version", "--version", "-v":
 		fmt.Println(version.Version)
 	case "help", "--help", "-h":

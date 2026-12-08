@@ -185,3 +185,18 @@ func (m *Manager) Latest(key string) *rpc.Job {
 	}
 	return nil
 }
+
+// Busy reports whether any job is running.
+func (m *Manager) Busy() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, j := range m.jobs {
+		j.mu.Lock()
+		running := j.info.State == "running"
+		j.mu.Unlock()
+		if running {
+			return true
+		}
+	}
+	return false
+}

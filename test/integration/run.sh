@@ -84,7 +84,11 @@ trap cleanup EXIT
 step "Build the linux/amd64 binary"
 mkdir -p "$work" && rm -f "$work"/*
 ( cd "$root" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go build -trimpath -ldflags "-s -w -X vpanel/internal/version.Version=it" -o "$work/vpanel-linux-amd64" ./cmd/vpanel ) \
+    go build -trimpath -ldflags "-s -w -X vpanel/internal/version.Version=0.0.1-it" -o "$work/vpanel-linux-amd64" ./cmd/vpanel ) \
+  || die "build failed"
+# The same code as a "newer release", for the panel's own update.
+( cd "$root" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags "-s -w -X vpanel/internal/version.Version=0.0.2-it" -o "$work/vpanel-next" ./cmd/vpanel ) \
   || die "build failed"
 cp "$root/deploy/install.sh" "$root/test/integration/inside.sh" "$root/test/integration/papi.sh" "$work/"
 # The Go application the test will deploy through the panel, in two versions.
@@ -583,6 +587,81 @@ refute "its unit file is gone"                      vps test -e /etc/systemd/sys
 refute "its system user is gone"                    vps id app-demo
 check  "its files are kept"                         vps test -f /www/wwwroot/demo/server
 expect "and handed to root"                         "root" "$(vps stat -c %U /www/wwwroot/demo)"
+
+# ---------------------------------------------------------------------------
+step "Updating the panel from the panel"
+# A local folder stands in for GitHub: the core reads releases from it when
+# VPANEL_UPDATE_DIR is set in its unit (which only root can do).
+vsh 'R=/root/fake-release; mkdir -p $R/v0.0.2-it $R/v0.0.3-it
+     install -m 755 /root/vpanel/vpanel-next $R/v0.0.2-it/vpanel-linux-amd64
+     echo "0000000000000000000000000000000000000000000000000000000000000000  vpanel-linux-amd64" > $R/v0.0.2-it/SHA256SUMS
+     echo v0.0.2-it > $R/latest
+     mkdir -p /etc/systemd/system/vpanel-core.service.d
+     printf "[Service]\nEnvironment=VPANEL_UPDATE_DIR=$R\n" > /etc/systemd/system/vpanel-core.service.d/90-test-updates.conf
+     systemctl daemon-reload && systemctl restart vpanel-core'
+wait_panel || bad "panel did not come back after the core restart"
+# upd_wait <job>: done/failed, or "restarted" when the panel restarted before
+# the job could be read (jobs live in the core's memory).
+upd_wait() {
+  local r st
+  for _ in $(seq 1 180); do
+    r="$(papi GET "/api/jobs/$1" 2>/dev/null)"
+    st="$(grep -oE '"state":"[a-z]+"' <<<"$r" | head -1 | cut -d'"' -f4)"
+    if [[ -n "$st" && "$st" != "running" ]]; then echo "$st"; return; fi
+    if grep -q '"code":"not_found"' <<<"$r"; then echo "restarted"; return; fi
+    sleep 1
+  done
+  echo "timeout"
+}
+U="$(papi GET '/api/update?refresh=1')"
+expect "the panel sees the newer release"          '"current":"0.0.1-it","latest":"v0.0.2-it","available":true' "$U"
+expect "and can update itself"                     '"supported":true' "$U"
+papi elevate >/dev/null
+J="$(papi POST /api/update/apply '{"version":"v0.0.2-it"}' | job_id)"
+expect "a release whose checksum does not match is refused" "failed" "$(job_wait "$J" 2>/dev/null)"
+expect "with the reason"                           'SHA-256' "$(papi GET "/api/jobs/$J")"
+expect "and nothing was installed"                 "0.0.1-it" "$(vps vpanel version)"
+vsh 'cd /root/fake-release/v0.0.2-it && sha256sum vpanel-linux-amd64 > SHA256SUMS'
+J="$(papi POST /api/update/apply '{"version":"v0.0.2-it"}' | job_id)"
+st="$(upd_wait "$J")"
+[[ "$st" == "done" || "$st" == "restarted" ]] && ok "the update downloads, checks and installs the release ($st)" || bad "update job: $st ($(papi GET "/api/jobs/$J" | tail -c 400))"
+U=""
+for _ in $(seq 1 60); do
+  U="$(papi GET /api/update 2>/dev/null)"
+  grep -q '"current":"0.0.2-it"' <<<"$U" && grep -q '"finished":[1-9]' <<<"$U" && break
+  sleep 3
+done
+expect "the panel restarted on the new version"    '"current":"0.0.2-it"' "$U"
+expect "and the update reports success"            '"ok":true' "$U"
+expect "the new binary is installed"               "0.0.2-it" "$(vps vpanel version)"
+expect "the previous one is kept for a rollback"   "0.0.1-it" "$(vps /usr/local/bin/vpanel.prev version)"
+check  "core active after the update"              vps systemctl is-active --quiet vpanel-core
+check  "web active after the update"               vps systemctl is-active --quiet vpanel-web
+expect "the session survived the update"           '"stage":"full"' "$(api /api/auth/me)"
+expect "the update is in the audit log"            'panel.update' "$(api '/api/audit?q=panel.update')"
+# A release that installs but does not run: the previous version must come back.
+vsh 'R=/root/fake-release; printf "#!/bin/sh\necho 0.0.3-it\n" > $R/v0.0.3-it/vpanel-linux-amd64
+     chmod 755 $R/v0.0.3-it/vpanel-linux-amd64
+     (cd $R/v0.0.3-it && sha256sum vpanel-linux-amd64 > SHA256SUMS); echo v0.0.3-it > $R/latest'
+expect "a broken newer release is offered"         '"latest":"v0.0.3-it","available":true' "$(papi GET '/api/update?refresh=1')"
+papi elevate >/dev/null
+J="$(papi POST /api/update/apply '{"version":"v0.0.3-it"}' | job_id)"
+st="$(upd_wait "$J")"
+[[ "$st" == "done" || "$st" == "restarted" ]] && ok "it is installed like any other ($st)" || bad "update job: $st ($(papi GET "/api/jobs/$J" | tail -c 400))"
+U=""
+for _ in $(seq 1 90); do
+  U="$(papi GET /api/update 2>/dev/null)"
+  grep -q '"rolled_back":true' <<<"$U" && break
+  sleep 3
+done
+expect "it did not come up, so it was rolled back" '"rolled_back":true' "$U"
+expect "the panel runs the previous version"       '"current":"0.0.2-it"' "$U"
+expect "the binary on disk is the previous one"    "0.0.2-it" "$(vps vpanel version)"
+check  "core active after the rollback"            vps systemctl is-active --quiet vpanel-core
+check  "web active after the rollback"             vps systemctl is-active --quiet vpanel-web
+expect "the health page reports the failed update" '"key":"sys:panel-update"' "$(papi GET /api/health)"
+expect "the failure is in the audit log"           'đã quay lại bản cũ' "$(api '/api/audit?q=panel.update')"
+vsh 'rm -f /etc/systemd/system/vpanel-core.service.d/90-test-updates.conf; systemctl daemon-reload'
 
 # ---------------------------------------------------------------------------
 step "Footprint"

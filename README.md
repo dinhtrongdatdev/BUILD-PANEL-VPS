@@ -18,6 +18,8 @@ Hệ điều hành hỗ trợ: **Ubuntu 24.04 / 26.04 LTS**.
 - **Giám sát**: mỗi phút kiểm tra ổ đĩa (đầy, sắp đầy, đầy nhanh, hết inode), RAM/swap, tiến trình bị kernel giết vì hết RAM, tải CPU, dịch vụ chết hoặc khởi động lại liên tục, MariaDB (hết kết nối, đăng nhập sai, truy vấn chậm, sao lưu cũ), Redis (đầy bộ nhớ, từ chối kết nối, không ghi được xuống đĩa), firewall, dò mật khẩu panel/SSH, đồng hồ, cần khởi động lại. Mỗi vấn đề nói rõ ở đâu, vì sao và cách xử lý; lưu nhật ký sự cố 90 ngày và biểu đồ lịch sử 30 ngày.
 - **Chặn dò mật khẩu SSH**: panel đọc log SSH; IP có 10 kết nối thất bại trong 10 phút bị firewall chặn mọi port, lâu dần nếu tái phạm. IP bạn từng đăng nhập SSH hoặc panel trong 30 ngày không bao giờ bị chặn kiểu này.
 
+- **Tự cập nhật panel**: Cài đặt → Cập nhật panel hiện bản mới trên GitHub, cập nhật bằng một nút (cần nhập lại mã 2FA). Panel tải bản phát hành, kiểm tra SHA-256, giữ bản cũ ở `/usr/local/bin/vpanel.prev`, sao lưu cơ sở dữ liệu panel rồi khởi động lại; nếu bản mới không chạy ổn định thì tự quay lại bản cũ. Có thể bật tự động cập nhật mỗi ngày vào một giờ chọn trước (mặc định tắt). Nhật ký lần cập nhật gần nhất: `/var/lib/vpanel/update/update.log`.
+
 Chưa có (theo thứ tự sẽ làm): phpMyAdmin, gắn domain + nginx + SSL tự gia hạn, báo cáo ngày/tuần.
 
 Go app nghe ở `127.0.0.1:$PORT` (panel đặt biến `PORT`). Cho tới khi có phần gắn domain, app chưa truy cập được từ Internet.

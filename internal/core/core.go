@@ -72,6 +72,7 @@ type Core struct {
 	redis       *redisd.Manager
 	fs          *files.Manager
 	mon         *monitor
+	upd         *updater
 	projMu      sync.Mutex // serialises changes to projects
 	// decoy holds the cost parameters of the stored password hash; the
 	// unknown-user decoy check is made to cost exactly the same.
@@ -111,6 +112,7 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 		// At most a burst of 30 bans, then one every two seconds.
 		banCap: &rateCap{rate: 0.5, burst: 30},
 		mon:    newMonitor(),
+		upd:    newUpdater(),
 	}
 	fsm, err := files.New(paths.WWWBase(), !dev)
 	if err != nil {
@@ -267,6 +269,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	go c.janitor(ctx)
 	go c.autoBackups(ctx)
 	go c.watchHealth(ctx)
+	go c.watchUpdates(ctx)
 	// Projects from 0.2 move to the aaPanel-style layout.
 	c.migrateProjects(ctx)
 	// A firewall change that was never confirmed must not outlive its timer
@@ -341,6 +344,9 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MServiceUpgrade, rpc.LevelElevated, c.serviceUpgrade)
 	rpc.Register(s, rpc.MServiceLogs, rpc.LevelSession, c.serviceLogs)
 	rpc.Register(s, rpc.MHealth, rpc.LevelSession, c.healthStatus)
+	rpc.Register(s, rpc.MUpdateStatus, rpc.LevelSession, c.updateStatus)
+	rpc.Register(s, rpc.MUpdateApply, rpc.LevelElevated, c.updateApply)
+	rpc.Register(s, rpc.MUpdateSettings, rpc.LevelElevated, c.updateSettingsSet)
 	rpc.Register(s, rpc.MHealthIncidents, rpc.LevelSession, c.healthIncidents)
 	rpc.Register(s, rpc.MHealthHistory, rpc.LevelSession, c.healthHistory)
 	rpc.Register(s, rpc.MServiceConfig, rpc.LevelSession, c.serviceConfig)

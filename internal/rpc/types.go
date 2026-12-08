@@ -964,3 +964,65 @@ type HealthHistory struct {
 	RedisMem  []float64 `json:"redis_mem"`
 	Fails     []float64 `json:"fails"`
 }
+
+// ---- updating the panel itself ----
+
+const (
+	MUpdateStatus   = "Update.Status"   // GET  /api/update?refresh=1
+	MUpdateApply    = "Update.Apply"    // POST /api/update/apply
+	MUpdateSettings = "Update.Settings" // POST /api/update/settings
+)
+
+type UpdateStatusReq struct {
+	// Refresh asks the release source now instead of using the last
+	// answer (kept six hours).
+	Refresh bool `json:"refresh"`
+}
+
+// UpdateSettings: with Auto, a newer release is installed by itself once a
+// day at Hour (0-23, server time). Off by default.
+type UpdateSettings struct {
+	Auto bool `json:"auto"`
+	Hour int  `json:"hour"`
+}
+
+// UpdateResult is the outcome of the last update. Finished is 0 while it
+// runs; RolledBack means it failed and the previous version is back.
+type UpdateResult struct {
+	From       string `json:"from"`
+	To         string `json:"to"`
+	Actor      string `json:"actor"`
+	Started    int64  `json:"started"`
+	Finished   int64  `json:"finished"`
+	OK         bool   `json:"ok"`
+	Error      string `json:"error"`
+	RolledBack bool   `json:"rolled_back"`
+}
+
+// UpdateStatus. Current is this build's version ("0.4.0"); Latest the newest
+// release's tag ("v0.5.0", "" when unknown). Supported is false where the
+// panel cannot update itself (development build, binary not installed by the
+// installer); Reason then says why.
+type UpdateStatus struct {
+	Current    string         `json:"current"`
+	Latest     string         `json:"latest"`
+	Available  bool           `json:"available"`
+	CheckedAt  int64          `json:"checked_at"`
+	CheckError string         `json:"check_error"`
+	Page       string         `json:"page"`
+	Source     string         `json:"source"`
+	Supported  bool           `json:"supported"`
+	Reason     string         `json:"reason"`
+	Settings   UpdateSettings `json:"settings"`
+	Job        *Job           `json:"job"`
+	Last       *UpdateResult  `json:"last"`
+	// InProgress: an update was handed to the restart step and has not
+	// reported back yet (the panel restarts during it).
+	InProgress bool `json:"in_progress"`
+}
+
+// UpdateApplyReq.Version is the tag the user was shown ("v0.5.0"); it must
+// be the newest release.
+type UpdateApplyReq struct {
+	Version string `json:"version"`
+}

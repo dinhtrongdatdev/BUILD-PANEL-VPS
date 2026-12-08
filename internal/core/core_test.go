@@ -139,6 +139,7 @@ func TestEveryPrivilegedMethodNeedsASession(t *testing.T) {
 		rpc.MAuditList, rpc.MAuditVerify, rpc.MLoginsList,
 		rpc.MFirewallStatus, rpc.MFirewallUnban,
 		rpc.MHealth, rpc.MHealthIncidents, rpc.MHealthHistory,
+		rpc.MUpdateStatus, rpc.MUpdateApply, rpc.MUpdateSettings,
 		rpc.MServiceLogs, rpc.MServiceConfig, rpc.MServiceConfigSet, rpc.MServiceUninstall,
 	} {
 		if open[name] {

@@ -114,6 +114,10 @@ type Snapshot struct {
 	MariaDB     *MariaDB
 	Redis       *Redis
 	Security    Security
+	// PanelUpdate is a newer release's tag; PanelUpdateFailed what went
+	// wrong with an update in the last day.
+	PanelUpdate       string
+	PanelUpdateFailed string
 	// TimeSynced is nil when unknown.
 	TimeSynced     *bool
 	RebootRequired bool
@@ -153,6 +157,18 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 			Title:  "Cần khởi động lại",
 			Detail: "Bản cập nhật bảo mật (thường là kernel) chỉ có hiệu lực sau khi khởi động lại VPS.",
 			Hint:   "Chọn lúc ít người dùng rồi chạy: reboot"})
+	}
+
+	switch {
+	case s.PanelUpdateFailed != "":
+		add(rpc.HealthCheck{Key: "sys:panel-update", Group: "system", Where: "VPanel", Level: Warn, Link: "/settings",
+			Title: "Cập nhật panel thất bại", Value: s.PanelUpdateFailed,
+			Detail: "Bản mới không chạy ổn định nên bản cũ đã được khôi phục; panel vẫn hoạt động.",
+			Hint:   "Xem /var/lib/vpanel/update/update.log, rồi thử lại trong Cài đặt hoặc báo lỗi cho dự án."})
+	case s.PanelUpdate != "":
+		add(rpc.HealthCheck{Key: "sys:panel-update", Group: "system", Where: "VPanel", Level: Info, Link: "/settings",
+			Title: "Có bản VPanel mới", Value: s.PanelUpdate,
+			Hint: "Cập nhật trong Cài đặt → Cập nhật panel."})
 	}
 
 	// ---- services ----
