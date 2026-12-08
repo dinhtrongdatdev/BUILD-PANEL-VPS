@@ -210,8 +210,41 @@ func (m *Manager) reload(ctx context.Context) error {
 		_, err := m.run.Run(cctx, "systemctl", "start", Unit)
 		return err
 	}
-	_, err := m.run.Run(cctx, "systemctl", "reload", Unit)
-	return err
+	before := workers()
+	if _, err := m.run.Run(cctx, "systemctl", "reload", Unit); err != nil {
+		return err
+	}
+	// "nginx -s reload" only signals the master. Wait until it has started
+	// workers with the new configuration, so a site just added answers
+	// straight away.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		for pid := range workers() {
+			if !before[pid] {
+				return nil
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return nil
+}
+
+// workers are the PIDs of the nginx master's children.
+func workers() map[string]bool {
+	out := map[string]bool{}
+	b, err := os.ReadFile("/run/nginx.pid")
+	if err != nil {
+		return out
+	}
+	pid := strings.TrimSpace(string(b))
+	c, err := os.ReadFile("/proc/" + pid + "/task/" + pid + "/children")
+	if err != nil {
+		return out
+	}
+	for _, p := range strings.Fields(string(c)) {
+		out[p] = true
+	}
+	return out
 }
 
 // SiteFile is where a site's server blocks live.

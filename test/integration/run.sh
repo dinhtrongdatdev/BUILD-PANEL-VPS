@@ -526,7 +526,10 @@ EOF
 for _ in $(seq 1 30); do papi GET /api/sites 2>/dev/null | grep -q '"sites"' && break; sleep 1; done
 expect "the test CA is up"                         '"newOrder"' "$(vsh 'curl -sk -m 5 https://127.0.0.1:14000/dir')"
 J="$(papi POST /api/sites/site-vpanel-test/ssl '{"mode":"letsencrypt","agree_tos":true}' | job_id)"
-expect "a certificate is issued over HTTP-01"      "done" "$(job_wait "$J")"
+st="$(job_wait "$J" 2>/dev/null)"
+if [[ "$st" == "done" ]]; then ok "a certificate is issued over HTTP-01"; else
+  bad "a certificate is issued over HTTP-01 ($st: $(papi GET "/api/jobs/$J" | grep -oE '"error":"[^"]{0,400}' | cut -c1-420) | pebble: $(vsh 'journalctl -u pebble -u pebble-dns -n 12 -o cat --no-pager' 2>&1 | tr '\n' ' ' | cut -c1-900))"
+fi
 SITE="$(papi GET /api/sites/site-vpanel-test)"
 expect "the website has it"                        '"mode":"letsencrypt"' "$SITE"
 expect "issued by the test CA"                     'Pebble' "$SITE"
