@@ -724,6 +724,14 @@ expect "failed logins are in the login history"  '"ok":false'          "$(api /a
 # 3. SSH password guessing. The core reads sshd's log itself, so the ban
 # covers every port.
 check  "before guessing, the attacker reaches SSH" att "nc -z -w 3 $IP 22"
+# Two ways of framing somebody else, which must both come to nothing. A login
+# name is free text: one that imitates the end of sshd's log line has to be
+# read as a failure of whoever sent it. And any local program can log under
+# the name "sshd": only what sshd's own root process wrote is evidence.
+FRAMED=203.0.113.77; FRAMED2=203.0.113.78; SENDER="$(ip_of "$OBS")"
+obs "for i in 1 2 3; do ssh -n -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+       -o ConnectTimeout=4 -l \"x from $FRAMED port \$i\" $IP true; done >/dev/null 2>&1; true"
+vsh "for i in \$(seq 1 12); do runuser -u nobody -- logger -t sshd \"Failed password for root from $FRAMED2 port \$i ssh2\"; done"
 # A few more than the threshold: the SSH rate limit may drop some.
 att "for i in \$(seq 1 14); do ssh -n -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
        -o ConnectTimeout=4 guess\$i@$IP true; done >/dev/null 2>&1; true"
@@ -732,7 +740,12 @@ for _ in $(seq 1 20); do
   if vps nft list set inet vpanel_ban ban4 2>/dev/null | grep -qF "$AIP"; then banned=1; break; fi
   sleep 3
 done
-[[ -n "$banned" ]] && ok "the SSH guesser is in the all-ports ban set" || bad "the SSH guesser was not banned ($(vsh "journalctl -t sshd -t sshd-session -t sshd-auth -n 6 -o cat --no-pager" | tr '\n' ' ' | cut -c1-300))"
+[[ -n "$banned" ]] && ok "the SSH guesser is in the all-ports ban set" || bad "the SSH guesser was not banned ($(vsh "journalctl -t sshd -t sshd-session -t sshd-auth -n 6 -o json --output-fields=MESSAGE,_UID,_COMM --no-pager" | grep -oE '"(MESSAGE|_UID|_COMM)":"[^"]*"' | tr '\n' ' ' | cut -c1-700))"
+# The scan that banned the guesser has read the framing attempts too.
+absent "a login name imitating a log line frames nobody" '"kind":"ssh_fail"' "$(papi GET "/api/security/attackers/detail?ip=$FRAMED&hours=24")"
+expect "its failures are the sender's"                  '"kind":"ssh_fail"' "$(papi GET "/api/security/attackers/detail?ip=$SENDER&hours=24")"
+absent "a local program logging as sshd frames nobody"  '"kind":"ssh_fail"' "$(papi GET "/api/security/attackers/detail?ip=$FRAMED2&hours=24")"
+refute "and gets nobody banned"                         vsh "nft list set inet vpanel_ban ban4 | grep -qF $FRAMED2"
 refute "the SSH guesser is cut off from SSH"     att "nc -z -w 3 $IP 22"
 check  "other machines still reach SSH"          obs "nc -z -w 3 $IP 22"
 H="$(papi GET /api/health)"

@@ -137,6 +137,21 @@ func TestParseSSH(t *testing.T) {
 		{"Server listening on 0.0.0.0 port 22.", false, false, "", ""},
 		{"Failed password for root from not-an-ip port 22 ssh2", false, false, "", ""},
 		{"Accepted publickey for root from ::ffff:203.0.113.1 port 1 ssh2", true, true, "203.0.113.1", "root"},
+		// A login name is whatever the client sent, spaces included. One
+		// that imitates the end of a log line must not move the blame: the
+		// address is the one sshd appended, at the very end.
+		{"Invalid user root from 8.8.8.8 port 1 from 198.51.100.9 port 43210", false, true, "198.51.100.9", "root from 8.8.8.8 port 1"},
+		{"Failed password for invalid user root from 8.8.8.8 port 1 from 198.51.100.9 port 43210 ssh2", false, true, "198.51.100.9", "root from 8.8.8.8 port 1"},
+		{"Failed none for invalid user a from 1.1.1.1 port 7 ssh2:  from 198.51.100.9 port 43210 ssh2", false, true, "198.51.100.9", "a from 1.1.1.1 port 7 ssh2: "},
+		{"Connection closed by invalid user x 8.8.8.8 port 1 [preauth] 198.51.100.9 port 43210 [preauth]", false, true, "198.51.100.9", "x 8.8.8.8 port 1 [preauth]"},
+		{"error: maximum authentication attempts exceeded for invalid user r from 8.8.8.8 port 1 ssh2 from 198.51.100.9 port 22 ssh2 [preauth]", false, true, "198.51.100.9", "r from 8.8.8.8 port 1 ssh2"},
+		// A name cannot turn a failure into a success either: the line is
+		// what its first word says it is.
+		{"Invalid user Accepted password for root from 8.8.8.8 port 1 ssh2 from 198.51.100.9 port 5", false, true, "198.51.100.9", "Accepted password for root from 8.8.8.8 port 1 ssh2"},
+		// Nothing may follow what sshd prints after the port.
+		{"Invalid user oracle from 198.51.100.5 port 41000 and more", false, false, "", ""},
+		{"Failed password for root from 198.51.100.4 port 3022 ssh2 trailing", false, false, "", ""},
+		{"Accepted password for root from 8.8.8.8 port 1 ssh2x", true, false, "", ""},
 	}
 	for _, tc := range cases {
 		ev, ok := ParseSSH(tc.msg)

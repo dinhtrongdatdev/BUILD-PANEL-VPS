@@ -36,7 +36,13 @@ func (c *Core) sshScan(ctx context.Context) {
 	cursor := m.sshCursor
 	m.mu.Unlock()
 
-	args := []string{"-o", "json", "--no-pager", "-n", "5000"}
+	// The identifier is a name the writer of a line gives itself: any
+	// program on the machine, a hosted project included, can log as "sshd".
+	// _UID is filled in by the journal from the writer's credentials and
+	// cannot be forged, and sshd logs every line of a connection from its
+	// root process (what the unprivileged part has to say is relayed through
+	// it, marked [preauth]). So only lines written by root are evidence.
+	args := []string{"-o", "json", "--no-pager", "-n", "5000", "_UID=0"}
 	for _, id := range sshIdentifiers {
 		args = append(args, "-t", id)
 	}
