@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { errorMessage, isHandled } from '../api/http'
-import type { Ban, FirewallRules as FirewallRulesData, FirewallStatus } from '../api/types'
+import type { FirewallRules as FirewallRulesData, FirewallStatus } from '../api/types'
 import AppIcon from '../components/ui/AppIcon.vue'
 import BaseBadge from '../components/ui/BaseBadge.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
@@ -11,13 +11,10 @@ import BaseCard from '../components/ui/BaseCard.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
-import SkeletonRows from '../components/ui/SkeletonRows.vue'
-import { useNow } from '../composables/useNow'
-import { confirmDialog } from '../state/confirm'
-import { toast, toastError } from '../state/toast'
-import { dateTime, timeLeft } from '../utils/format'
+import { toastError } from '../state/toast'
 import AttackersCard from './security/AttackersCard.vue'
 import BanDialog from './security/BanDialog.vue'
+import BansCard from './security/BansCard.vue'
 import FirewallRules from './security/FirewallRules.vue'
 import { canonicalAddr } from './security/net'
 
@@ -26,13 +23,13 @@ const router = useRouter()
 const status = shallowRef<FirewallStatus | null>(null)
 const loading = ref(false)
 const error = ref('')
-const unbanning = ref('')
-const now = useNow()
 /** the caller's address, from the firewall rules: never offered for a ban */
 const yourIp = ref('')
 const banOpen = ref(false)
 /** bumped when bans changed outside the attackers card (or on "Làm mới"): it reads its list again */
 const attackersKey = ref(0)
+/** the same for the banned list */
+const bansKey = ref(0)
 /** a load was asked for while one was running: run it again afterwards */
 let again = false
 
@@ -62,6 +59,7 @@ async function load(): Promise<void> {
 function refreshAll(): void {
   void load()
   attackersKey.value++
+  bansKey.value++
 }
 
 onMounted(load)
@@ -129,30 +127,10 @@ function onRules(r: FirewallRulesData): void {
   void keepCardInView()
 }
 
-async function onBanned(): Promise<void> {
+function onBanned(): void {
   banOpen.value = false
   attackersKey.value++
-  await load()
-}
-
-async function unban(ban: Ban): Promise<void> {
-  const ok = await confirmDialog({
-    title: 'Gỡ chặn địa chỉ IP',
-    message: `Gỡ chặn ${ban.ip}? Địa chỉ này sẽ kết nối lại được tới máy chủ.`,
-    confirmText: 'Gỡ chặn',
-  })
-  if (!ok) return
-  unbanning.value = ban.ip
-  try {
-    await api.firewallUnban(ban.ip)
-    toast.success(`Đã gỡ chặn ${ban.ip}`)
-    attackersKey.value++
-    await load()
-  } catch (e) {
-    toastError(e)
-  } finally {
-    unbanning.value = ''
-  }
+  bansKey.value++
 }
 </script>
 
@@ -208,54 +186,9 @@ async function unban(ban: Ban): Promise<void> {
 
       <FirewallRules @changed="load" @loaded="onRules" />
 
-      <AttackersCard v-model:detail="detailIp" :your-ip="yourIp" :refresh-key="attackersKey" @changed="load" />
+      <AttackersCard v-model:detail="detailIp" :your-ip="yourIp" :refresh-key="attackersKey" @changed="bansKey++" />
 
-      <BaseCard title="IP đang bị chặn" :subtitle="status ? `${status.bans.length} địa chỉ` : undefined" flush>
-        <template #actions>
-          <BaseButton size="sm" @click="banOpen = true">
-            <template #icon><AppIcon name="ban" :size="14" /></template>
-            Chặn IP
-          </BaseButton>
-        </template>
-        <div v-if="!status || status.bans.length" class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th scope="col">Địa chỉ IP</th>
-                <th scope="col">Lý do</th>
-                <th scope="col">Hết hạn</th>
-                <th scope="col" class="is-num">Số lần</th>
-                <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              <template v-if="status">
-                <tr v-for="b in status.bans" :key="b.ip">
-                  <td class="is-mono is-strong">{{ b.ip }}</td>
-                  <td>{{ b.reason || '–' }}</td>
-                  <td>
-                    <template v-if="b.until > 0">
-                      {{ dateTime(b.until) }}
-                      <span class="cell-sub">{{ timeLeft(b.until, now) }}</span>
-                    </template>
-                    <template v-else>Vĩnh viễn</template>
-                  </td>
-                  <td class="is-num">{{ b.count }}</td>
-                  <td class="is-action">
-                    <BaseButton size="sm" :loading="unbanning === b.ip" :disabled="!!unbanning && unbanning !== b.ip" @click="unban(b)">
-                      Gỡ chặn
-                    </BaseButton>
-                  </td>
-                </tr>
-              </template>
-              <SkeletonRows v-else :cols="5" :rows="4" />
-            </tbody>
-          </table>
-        </div>
-        <EmptyState v-else icon="shield" title="Không có IP nào đang bị chặn">
-          Các địa chỉ dò mật khẩu hoặc quét cổng sẽ tự động xuất hiện ở đây.
-        </EmptyState>
-      </BaseCard>
+      <BansCard :refresh-key="bansKey" @ban="banOpen = true" @changed="attackersKey++" />
     </div>
 
     <BanDialog :open="banOpen" :your-ip="yourIp" @close="banOpen = false" @banned="onBanned" />

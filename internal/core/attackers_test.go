@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"vpanel/internal/rpc"
 )
@@ -73,5 +75,42 @@ func TestAttackersAndBulkBan(t *testing.T) {
 	un, err := c.firewallUnbanMany(ctx, me, &rpc.UnbanManyReq{IPs: []string{"198.51.100.20", "203.0.113.8"}})
 	if err != nil || un.Done != 1 || un.Results[1].OK {
 		t.Fatalf("unban many: %+v %v", un, err)
+	}
+}
+
+func TestBanListPagesAndSearches(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	c := h.core
+	add := func(ip, reason string, until time.Duration) {
+		if _, err := h.db.Exec("INSERT INTO bans(ip, addr, reason, until, count, created_at) VALUES(?, ?, ?, ?, 1, ?)",
+			ip, ip, reason, h.now.Add(until).Unix(), h.now.Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 120; i++ {
+		add(fmt.Sprintf("198.51.100.%d", i), "dò mật khẩu SSH", time.Duration(i+1)*time.Minute)
+	}
+	add("203.0.113.5", "chặn thủ công", 24*time.Hour)
+	add("203.0.113.6", "dò mật khẩu SSH", -time.Minute) // expired
+
+	r, err := c.firewallBans(ctx, nil, &rpc.BansReq{})
+	if err != nil || r.Total != 121 || r.All != 121 || len(r.Items) != 50 || r.Items[0].IP != "203.0.113.5" {
+		t.Fatalf("first page: total=%d all=%d items=%d err=%v", r.Total, r.All, len(r.Items), err)
+	}
+	r, _ = c.firewallBans(ctx, nil, &rpc.BansReq{Offset: 100})
+	if len(r.Items) != 21 || r.Items[20].IP != "198.51.100.0" {
+		t.Fatalf("last page: %d items", len(r.Items))
+	}
+	r, _ = c.firewallBans(ctx, nil, &rpc.BansReq{Query: "thủ công"})
+	if r.Total != 1 || r.All != 121 || r.Items[0].IP != "203.0.113.5" {
+		t.Fatalf("by reason: %+v", r)
+	}
+	r, _ = c.firewallBans(ctx, nil, &rpc.BansReq{Query: "198.51.100.11"})
+	if r.Total != 11 { // .11 and .110-.119
+		t.Fatalf("by address: %d", r.Total)
+	}
+	if _, err := c.firewallBans(ctx, nil, &rpc.BansReq{Query: "1%"}); err == nil {
+		t.Fatal("a LIKE wildcard must be refused")
 	}
 }

@@ -89,7 +89,12 @@ const detail = computed(() => ({ name: 'app-detail', params: { name: props.servi
         :service="service"
         @started="emit('started', $event)"
       />
-      <RouterLink class="btn btn-secondary btn-sm app-manage" :to="detail" :aria-label="`Quản lý ${title}`">
+      <RouterLink
+        class="btn btn-secondary btn-sm app-manage"
+        :to="detail"
+        :aria-label="`Quản lý ${title}`"
+        title="Quản lý"
+      >
         <AppIcon name="settings" :size="14" />
         <span class="btn-label">Quản lý</span>
       </RouterLink>
@@ -104,6 +109,8 @@ const detail = computed(() => ({ name: 'app-detail', params: { name: props.servi
   gap: 12px;
   padding: 16px;
   min-width: 0;
+  /* the footer fits its buttons on one row by how wide the card is */
+  container-type: inline-size;
 }
 .app-head {
   display: flex;
@@ -177,14 +184,40 @@ const detail = computed(() => ({ name: 'app-detail', params: { name: props.servi
 .app-foot {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   margin-top: auto;
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
+.app-foot :deep(.svc-actions) {
+  flex-wrap: nowrap;
+}
 .app-manage {
+  flex: none;
   margin-left: auto;
+}
+/* Narrower cards: tighter buttons, then the controls without their icons,
+   then "Quản lý" as its icon alone, so all of them stay on one row. */
+@container (max-width: 412px) {
+  .app-foot :deep(.btn-sm) {
+    padding: 0 8px;
+  }
+}
+@container (max-width: 396px) {
+  .app-foot :deep(.svc-actions .btn > .icon) {
+    display: none;
+  }
+}
+@container (max-width: 336px) {
+  .app-manage .btn-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
 }
 </style>

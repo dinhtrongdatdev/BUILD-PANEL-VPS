@@ -659,6 +659,9 @@ SF="$(grep -oE '"ssh_fails":[0-9]+' <<<"$H" | cut -d: -f2)"
 [[ "${SF:-0}" -ge 10 ]] && ok "the health page counts the SSH failures ($SF)" || bad "the health page counts ${SF:-no} SSH failures"
 expect "and names the attacker"                  "\"ip\":\"$AIP\"" "$H"
 expect "the reason is in the ban list"           'SSH' "$(api /api/firewall/status)"
+expect "the ban list finds it by address"        "\"ip\":\"$AIP\"" "$(api "/api/firewall/bans?q=$AIP")"
+expect "and by reason"                           "\"ip\":\"$AIP\"" "$(api '/api/firewall/bans?q=SSH&limit=200')"
+expect "an address not banned is not listed"     '"total":0' "$(api '/api/firewall/bans?q=192.0.2.250')"
 
 # ---------------------------------------------------------------------------
 step "Crash recovery"

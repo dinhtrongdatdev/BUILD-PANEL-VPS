@@ -336,6 +336,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MLoginsList, rpc.LevelSession, c.loginsList)
 
 	rpc.Register(s, rpc.MFirewallStatus, rpc.LevelSession, c.firewallStatus)
+	rpc.Register(s, rpc.MFirewallBans, rpc.LevelSession, c.firewallBans)
 	rpc.Register(s, rpc.MFirewallUnban, rpc.LevelElevated, c.firewallUnban)
 
 	rpc.Register(s, rpc.MProjectsList, rpc.LevelSession, c.projectsList)

@@ -9,6 +9,8 @@ import type {
   AttackersResp,
   AuditEntry,
   AuditVerifyResp,
+  BansParams,
+  BansResp,
   ChangePasswordReq,
   DomainCheck,
   ElevateResp,
@@ -508,6 +510,15 @@ export const api = {
     s.web_ports = list(s.web_ports)
     s.bans = list(s.bans)
     return s
+  },
+  /** The bans in force, longest first, a page at a time. */
+  firewallBans: async (p: BansParams, opts?: RequestOptions): Promise<BansResp> => {
+    const r = await get<BansResp>(
+      '/api/firewall/bans',
+      { q: p.q?.trim() || undefined, limit: p.limit, offset: p.offset || undefined },
+      opts,
+    )
+    return { total: r.total || 0, all: r.all || 0, items: list(r.items) }
   },
   firewallUnban: (ip: string) => post<unknown>('/api/firewall/unban', { ip }),
   /** Bans one address on every port for a while (needs 2FA). */

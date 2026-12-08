@@ -1203,7 +1203,24 @@ const (
 	MAttackerDetail    = "Security.AttackerDetail" // GET  /api/security/attackers/detail?ip=&hours=
 	MFirewallBanMany   = "Firewall.BanMany"        // POST /api/firewall/ban-many
 	MFirewallUnbanMany = "Firewall.UnbanMany"      // POST /api/firewall/unban-many
+	MFirewallBans      = "Firewall.Bans"           // GET  /api/firewall/bans?q=&limit=&offset=
 )
+
+// BansReq lists the bans in force, longest first. Query: part of the
+// address or of the reason. Limit 1-200 (default 50).
+type BansReq struct {
+	Query  string `json:"q"`
+	Limit  int    `json:"limit"`
+	Offset int    `json:"offset"`
+}
+
+// BansResp. Total is the number of bans matching (for paging); All the
+// number in force.
+type BansResp struct {
+	Total int   `json:"total"`
+	All   int   `json:"all"`
+	Items []Ban `json:"items"`
+}
 
 // AttackersReq. Hours: 1, 24 (default), 168 or 720. Query: part of an
 // address. Limit 1-200 (default 50).

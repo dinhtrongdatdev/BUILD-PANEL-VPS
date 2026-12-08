@@ -442,6 +442,11 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/firewall/ban", post[rpc.BanReq](s, rpc.MFirewallBan))
 	mux.Handle("POST /api/firewall/ban-many", post[rpc.BanManyReq](s, rpc.MFirewallBanMany))
 	mux.Handle("POST /api/firewall/unban-many", post[rpc.UnbanManyReq](s, rpc.MFirewallUnbanMany))
+	mux.Handle("GET /api/firewall/bans", query(s, rpc.MFirewallBans, func(q url.Values, r *rpc.BansReq) {
+		r.Query = q.Get("q")
+		r.Limit, _ = strconv.Atoi(q.Get("limit"))
+		r.Offset, _ = strconv.Atoi(q.Get("offset"))
+	}))
 	mux.Handle("GET /api/security/attackers", query(s, rpc.MAttackers, func(q url.Values, r *rpc.AttackersReq) {
 		r.Hours, _ = strconv.Atoi(q.Get("hours"))
 		r.Query = q.Get("q")

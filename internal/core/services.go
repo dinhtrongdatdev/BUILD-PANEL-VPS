@@ -282,6 +282,43 @@ func (c *Core) firewallStatus(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*
 	return out, rows.Err()
 }
 
+// firewallBans lists the bans in force, a page at a time.
+func (c *Core) firewallBans(ctx context.Context, _ *rpc.Call, req *rpc.BansReq) (*rpc.BansResp, error) {
+	q := strings.TrimSpace(req.Query)
+	if len(q) > 45 || strings.ContainsAny(q, "%_\\") {
+		return nil, rpc.Invalid("Từ khóa tìm không hợp lệ")
+	}
+	limit := req.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	offset := max(req.Offset, 0)
+	now := c.now().Unix()
+	out := &rpc.BansResp{Items: []rpc.Ban{}}
+	if err := c.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM bans WHERE until > ?", now).Scan(&out.All); err != nil {
+		return nil, err
+	}
+	const where = " FROM bans WHERE until > ?1 AND (ip LIKE ?2 OR addr LIKE ?2 OR reason LIKE ?2)"
+	like := "%" + q + "%"
+	if err := c.db.QueryRowContext(ctx, "SELECT COUNT(*)"+where, now, like).Scan(&out.Total); err != nil {
+		return nil, err
+	}
+	rows, err := c.db.QueryContext(ctx, "SELECT ip, reason, until, count"+where+" ORDER BY until DESC, ip LIMIT ?3 OFFSET ?4",
+		now, like, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var b rpc.Ban
+		if err := rows.Scan(&b.IP, &b.Reason, &b.Until, &b.Count); err != nil {
+			return nil, err
+		}
+		out.Items = append(out.Items, b)
+	}
+	return out, rows.Err()
+}
+
 // removeBan deletes the ban on key and lifts it at the firewall.
 func removeBan(ctx context.Context, db *store.DB, fw *firewall.Manager, key string, now int64) (found bool, err error) {
 	var addr string

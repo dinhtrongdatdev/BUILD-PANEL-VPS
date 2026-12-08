@@ -376,6 +376,20 @@ export interface Ban {
   count: number
 }
 
+export interface BansParams {
+  /** part of the address or of the reason */
+  q?: string
+  limit?: number
+  offset?: number
+}
+
+/** `total` matches the search (for paging); `all` is every ban in force. */
+export interface BansResp {
+  total: number
+  all: number
+  items: Ban[]
+}
+
 export interface FirewallStatus {
   active: boolean
   panel_port: number
