@@ -37,6 +37,7 @@ export const GROUPS: GroupMeta[] = [
   { id: 'services', label: 'Dịch vụ', icon: 'apps' },
   { id: 'mariadb', label: 'MariaDB', icon: 'database' },
   { id: 'redis', label: 'Redis', icon: 'memory' },
+  { id: 'web', label: 'Website', icon: 'globe' },
   { id: 'security', label: 'Bảo mật', icon: 'shield' },
 ]
 

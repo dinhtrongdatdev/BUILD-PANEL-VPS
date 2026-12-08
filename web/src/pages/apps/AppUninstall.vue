@@ -19,6 +19,8 @@ const emit = defineEmits<{ started: [job: Job] }>()
 
 const title = computed(() => appTitle(props.service))
 const dataLoss = computed(() => appInfo(props.service.name).dataLoss)
+/** what always stays (nginx: the websites); then there is no "keep the data" choice */
+const keeps = computed(() => appInfo(props.service.name).keeps ?? '')
 
 const open = ref(false)
 const keepData = ref(true)
@@ -76,7 +78,7 @@ async function start(): Promise<void> {
       <div class="danger-text">
         <p class="danger-title">Gỡ cài đặt {{ title }}</p>
         <p class="danger-desc">
-          Dừng {{ title }} và gỡ phần mềm khỏi máy chủ. Có thể giữ lại hoặc xóa dữ liệu của nó.
+          Dừng {{ title }} và gỡ phần mềm khỏi máy chủ.{{ keeps ? '' : ' Có thể giữ lại hoặc xóa dữ liệu của nó.' }}
         </p>
       </div>
       <BaseButton variant="danger" :disabled="disabled" @click="show">
@@ -98,39 +100,42 @@ async function start(): Promise<void> {
           Panel sẽ dừng {{ title }} và gỡ phần mềm khỏi máy chủ. Các ứng dụng đang dùng {{ title }} sẽ mất kết nối.
         </p>
 
-        <label class="check">
-          <input v-model="keepData" type="checkbox" :disabled="busy" @change="onKeepChange" />
-          <span>Giữ lại dữ liệu</span>
-        </label>
-        <p v-if="keepData" class="keep-hint">
-          Dữ liệu<template v-if="service.data_dir">
-            trong <code>{{ service.data_dir }}</code></template
-          >
-          được giữ nguyên trên đĩa.
-        </p>
-
+        <AlertBox v-if="keeps" tone="info">{{ keeps }}</AlertBox>
         <template v-else>
-          <AlertBox tone="danger">
-            Không giữ lại dữ liệu: panel sẽ {{ dataLoss }}.
-            <template v-if="service.data_dir">
-              Thư mục <code>{{ service.data_dir }}</code> bị xóa vĩnh viễn.
-            </template>
-          </AlertBox>
-          <FormField v-slot="f" :label="`Gõ “${service.name}” để xác nhận`" :error="error">
-            <input
-              :id="f.id"
-              ref="field"
-              v-model="typed"
-              class="input confirm-name"
-              type="text"
-              autocomplete="off"
-              autocapitalize="none"
-              spellcheck="false"
-              :aria-invalid="f.invalid || undefined"
-              :aria-describedby="f.describedby"
-              @input="error = ''"
-            />
-          </FormField>
+          <label class="check">
+            <input v-model="keepData" type="checkbox" :disabled="busy" @change="onKeepChange" />
+            <span>Giữ lại dữ liệu</span>
+          </label>
+          <p v-if="keepData" class="keep-hint">
+            Dữ liệu<template v-if="service.data_dir">
+              trong <code>{{ service.data_dir }}</code></template
+            >
+            được giữ nguyên trên đĩa.
+          </p>
+
+          <template v-else>
+            <AlertBox tone="danger">
+              Không giữ lại dữ liệu: panel sẽ {{ dataLoss }}.
+              <template v-if="service.data_dir">
+                Thư mục <code>{{ service.data_dir }}</code> bị xóa vĩnh viễn.
+              </template>
+            </AlertBox>
+            <FormField v-slot="f" :label="`Gõ “${service.name}” để xác nhận`" :error="error">
+              <input
+                :id="f.id"
+                ref="field"
+                v-model="typed"
+                class="input confirm-name"
+                type="text"
+                autocomplete="off"
+                autocapitalize="none"
+                spellcheck="false"
+                :aria-invalid="f.invalid || undefined"
+                :aria-describedby="f.describedby"
+                @input="error = ''"
+              />
+            </FormField>
+          </template>
         </template>
 
         <AlertBox v-if="error && keepData" tone="danger">{{ error }}</AlertBox>

@@ -10,6 +10,7 @@ import type {
   AuditEntry,
   AuditVerifyResp,
   ChangePasswordReq,
+  DomainCheck,
   ElevateResp,
   EnrollConfirmResp,
   EnrollStartResp,
@@ -66,6 +67,14 @@ import type {
   ServiceLogsResp,
   SessionInfo,
   SessionsResp,
+  Site,
+  SiteCert,
+  SiteLogSource,
+  SiteLogsResp,
+  SiteSettings,
+  SitesResp,
+  SiteSslReq,
+  SiteSslResp,
   StageResp,
   SystemLogParams,
   SystemLogResp,
@@ -73,6 +82,7 @@ import type {
   TuningResp,
   UpdateSettings,
   UpdateStatus,
+  WebServer,
 } from './types'
 
 /** Reply of the file operations that produce one entry (and of an upload). */
@@ -197,9 +207,57 @@ function rootInfo(r: RootInfo | null | undefined): RootInfo {
   }
 }
 
+function siteCert(c: SiteCert | null | undefined): SiteCert {
+  return {
+    mode: c?.mode || '',
+    issuer: c?.issuer || '',
+    issuer_org: c?.issuer_org || '',
+    domains: list(c?.domains),
+    not_before: c?.not_before || 0,
+    not_after: c?.not_after || 0,
+    key_type: c?.key_type || '',
+    renew_at: c?.renew_at || 0,
+    last_error: c?.last_error || '',
+    last_try: c?.last_try || 0,
+    email: c?.email || '',
+    test: !!c?.test,
+  }
+}
+
+function site(s: Site): Site {
+  return {
+    name: s.name || '',
+    domains: list(s.domains),
+    kind: s.kind || 'static',
+    root: s.root || '',
+    upstream: s.upstream || '',
+    project: s.project || '',
+    force_https: !!s.force_https,
+    hsts: !!s.hsts,
+    max_body_mb: s.max_body_mb || 0,
+    timeout_sec: s.timeout_sec || 0,
+    streaming: !!s.streaming,
+    target: s.target || '',
+    created_at: s.created_at || 0,
+    cert: siteCert(s.cert),
+    job: s.job ?? null,
+  }
+}
+
+function webServer(w: WebServer | null | undefined): WebServer {
+  return {
+    installed: !!w?.installed,
+    running: !!w?.running,
+    version: w?.version || '',
+    server_ips: list(w?.server_ips),
+  }
+}
+
 const serviceUrl = (name: string, rest: string): string => `/api/services/${encodeURIComponent(name)}${rest}`
 
 const projectUrl =(name: string, rest = ''): string => `/api/projects/${encodeURIComponent(name)}${rest}`
+
+const siteUrl = (name: string, rest = ''): string => `/api/sites/${encodeURIComponent(name)}${rest}`
 
 export const api = {
   // ---- auth ----
@@ -425,6 +483,45 @@ export const api = {
   projectLogs: async (name: string, p: { lines: number; after?: string }, opts?: RequestOptions): Promise<ProjectLogsResp> => {
     const r = await get<ProjectLogsResp>(projectUrl(name, '/logs'), { lines: p.lines, after: p.after }, opts)
     return { entries: list(r.entries), cursor: r.cursor || '' }
+  },
+
+  // ---- websites (nginx) ----
+  sites: async (opts?: RequestOptions): Promise<SitesResp> => {
+    const r = await get<SitesResp>('/api/sites', undefined, opts)
+    return { sites: list(r.sites).map(site), server: webServer(r.server) }
+  },
+  site: async (name: string, opts?: RequestOptions) => site(await get<Site>(siteUrl(name), undefined, opts)),
+  /** An empty `name` is made from the first domain. */
+  createSite: async (settings: SiteSettings) => site(await post<Site>('/api/sites', settings)),
+  updateSite: async (name: string, settings: SiteSettings) => site(await post<Site>(siteUrl(name), settings)),
+  /** Needs 2FA. `deleteFiles` moves a static site's folder to the recycle bin; the certificate always goes. */
+  deleteSite: (name: string, deleteFiles: boolean) =>
+    post<unknown>(siteUrl(name, '/delete'), { delete_files: deleteFiles }),
+  /** letsencrypt answers with a job to follow; custom and none with the updated site. */
+  siteSsl: async (name: string, req: SiteSslReq): Promise<SiteSslResp> => {
+    const r = await post<SiteSslResp>(siteUrl(name, '/ssl'), req)
+    return { job: r.job ?? null, site: r.site ? site(r.site) : null }
+  },
+  /** Same cursor rules as projectLogs. */
+  siteLogs: async (
+    name: string,
+    p: { source: SiteLogSource | (string & {}); lines: number; after?: string },
+    opts?: RequestOptions,
+  ): Promise<SiteLogsResp> => {
+    const q = { source: p.source, lines: p.lines, after: p.after }
+    const r = await get<SiteLogsResp>(siteUrl(name, '/logs'), q, opts)
+    return { entries: list(r.entries), cursor: r.cursor || '' }
+  },
+  /** Resolves the name on the server and compares it with this VPS's addresses. */
+  siteCheck: async (domain: string, opts?: RequestOptions): Promise<DomainCheck> => {
+    const r = await get<DomainCheck>('/api/sites/check', { domain }, opts)
+    return {
+      domain: r.domain || domain,
+      addresses: list(r.addresses),
+      points_here: !!r.points_here,
+      server_ips: list(r.server_ips),
+      error: r.error || '',
+    }
   },
 
   // ---- file manager ----

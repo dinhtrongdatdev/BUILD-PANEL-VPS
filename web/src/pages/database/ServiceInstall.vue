@@ -6,6 +6,7 @@ import AlertBox from '../../components/ui/AlertBox.vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import FormField from '../../components/ui/FormField.vue'
+import type { IconName } from '../../components/ui/icons'
 import { toastError } from '../../state/toast'
 import JobLog from './JobLog.vue'
 import { isInstallJob, isRunning } from './shared'
@@ -18,8 +19,15 @@ import { isInstallJob, isRunning } from './shared'
 // button; the started job is handed to the caller (`started`), which shows
 // its progress and follows installs that are already running.
 const props = withDefaults(
-  defineProps<{ name: string; title: string; service: ServiceInfo | null; points?: string[]; compact?: boolean }>(),
-  { points: () => [] },
+  defineProps<{
+    name: string
+    title: string
+    service: ServiceInfo | null
+    points?: string[]
+    compact?: boolean
+    icon?: IconName
+  }>(),
+  { points: () => [], icon: 'database' },
 )
 const emit = defineEmits<{ installed: []; started: [job: Job] }>()
 
@@ -102,7 +110,7 @@ function onFinished(j: Job): void {
 
   <section v-else class="card install" :aria-label="`Cài đặt ${title}`">
     <div class="install-head">
-      <span class="install-icon" aria-hidden="true"><AppIcon name="database" :size="22" /></span>
+      <span class="install-icon" aria-hidden="true"><AppIcon :name="icon" :size="22" /></span>
       <div class="install-heading">
         <h2 class="install-title">{{ title }} chưa được cài đặt</h2>
         <p class="install-sub">Khi bấm “Cài đặt”, panel sẽ:</p>

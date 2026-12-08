@@ -83,6 +83,12 @@ export function clockMs(ms: number): string {
   return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`
 }
 
+/** "05/03/2027" */
+export function dateOnly(ts: number): string {
+  if (!ts) return DASH
+  return `${shortDate(ts)}/${new Date(ts * 1000).getFullYear()}`
+}
+
 export function dateTime(ts: number): string {
   if (!ts) return DASH
   return `${shortDate(ts)}/${new Date(ts * 1000).getFullYear()} ${clock(ts, true)}`

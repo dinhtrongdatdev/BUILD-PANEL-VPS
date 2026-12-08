@@ -161,7 +161,7 @@ export interface History {
 /** info is neutral (worth knowing, nothing to fix); warn and crit are problems. */
 export type HealthLevel = 'ok' | 'info' | 'warn' | 'crit'
 
-export type HealthGroup = 'system' | 'services' | 'mariadb' | 'redis' | 'security'
+export type HealthGroup = 'system' | 'services' | 'mariadb' | 'redis' | 'web' | 'security'
 
 export interface HealthCheck {
   key: string
@@ -811,7 +811,7 @@ export interface JobStartResp {
   job: Job
 }
 
-export type ServiceName = 'mariadb' | 'redis'
+export type ServiceName = 'mariadb' | 'redis' | 'nginx'
 
 /** `state`: active, inactive, failed or absent (not installed). */
 export interface ServiceInfo {
@@ -834,7 +834,7 @@ export interface ServiceInfo {
   source: string
   /** starts at boot */
   enabled: boolean
-  /** what the `source` of the logs endpoint accepts: journal, slow (MariaDB), file (Redis) */
+  /** what the `source` of the logs endpoint accepts: journal, slow (MariaDB), file (Redis), error (nginx) */
   log_sources: string[]
   /** where the service keeps its data */
   data_dir: string
@@ -1034,4 +1034,113 @@ export interface UpdateStatus {
   last: UpdateResult | null
   /** an update was handed to the restart step and has not reported back yet */
   in_progress: boolean
+}
+
+// ---- websites (nginx) and their certificates ----
+// Every change is written, checked with nginx -t and reloaded; a failure puts
+// the previous files back and comes back as a 400 with a Vietnamese message.
+
+/** static: files from `root`; proxy: to `upstream`; project: to a Go project's port. */
+export type SiteKind = 'static' | 'proxy' | 'project'
+
+/** Body of create and update (on update the name comes from the URL). */
+export interface SiteSettings {
+  /** lower case, digits, dashes; "" on create = made from the first domain */
+  name: string
+  /** 1-30, the first is the main one; no wildcards, IDN in xn-- form */
+  domains: string[]
+  kind: SiteKind | (string & {})
+  /** static: inside /www/wwwroot; "" = /www/wwwroot/<first domain> */
+  root: string
+  /** proxy: http(s)://host[:port][/path] */
+  upstream: string
+  /** project: a Go project's name */
+  project: string
+  /** only applies once the site has a certificate */
+  force_https: boolean
+  hsts: boolean
+  /** 0 = 64 MB */
+  max_body_mb: number
+  /** 0 = 60 s (proxied requests) */
+  timeout_sec: number
+  /** proxy buffering off (server-sent events, long polling) */
+  streaming: boolean
+}
+
+/** "" = no certificate (HTTP only); custom = uploaded. */
+export type CertMode = '' | 'letsencrypt' | 'custom'
+
+export interface SiteCert {
+  mode: CertMode | (string & {})
+  /** the issuing CA's name (Let's Encrypt RSA keys: "YR1" or "YR2") */
+  issuer: string
+  issuer_org: string
+  /** the names the certificate covers (may hold wildcards when uploaded) */
+  domains: string[]
+  not_before: number
+  not_after: number
+  key_type: string
+  /** when the panel plans to renew (letsencrypt) */
+  renew_at: number
+  /** the last failed attempt to obtain or renew; "" = none */
+  last_error: string
+  last_try: number
+  email: string
+  /** issued by a test CA, not by Let's Encrypt's production one */
+  test: boolean
+}
+
+export interface Site extends SiteSettings {
+  /** where requests go: the folder, or the upstream URL (project: http://127.0.0.1:port) */
+  target: string
+  created_at: number
+  cert: SiteCert
+  /** the latest certificate job (kind "ssl"), running or not */
+  job: Job | null
+}
+
+/** nginx as the Websites page sees it; `server_ips` are this VPS's public addresses (for DNS). */
+export interface WebServer {
+  installed: boolean
+  running: boolean
+  version: string
+  server_ips: string[]
+}
+
+export interface SitesResp {
+  sites: Site[]
+  server: WebServer
+}
+
+/**
+ * letsencrypt: starts a job (needs `agree_tos`; `email` optional); custom:
+ * installs `cert` (PEM chain, the site's certificate first) and `key`;
+ * none: removes the certificate (back to HTTP only, force_https and hsts off).
+ */
+export interface SiteSslReq {
+  mode: 'letsencrypt' | 'custom' | 'none'
+  email?: string
+  agree_tos?: boolean
+  cert?: string
+  key?: string
+}
+
+/** `job` for letsencrypt, `site` otherwise. */
+export interface SiteSslResp {
+  job: Job | null
+  site: Site | null
+}
+
+/** access: raw nginx combined lines (4xx/5xx come with priority 4); error: nginx's error log. */
+export type SiteLogSource = 'access' | 'error'
+
+export type SiteLogsResp = LogsResp
+
+/** Where a name points, and whether that is this VPS. `error`: no DNS record, or the lookup failed. */
+export interface DomainCheck {
+  domain: string
+  addresses: string[]
+  points_here: boolean
+  server_ips: string[]
+  error: string
 }

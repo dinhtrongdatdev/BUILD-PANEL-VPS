@@ -159,6 +159,9 @@ func (c *Core) normalizeSite(ctx context.Context, s rpc.SiteSettings, existing s
 	if err := nginx.ValidName(s.Name); err != nil {
 		return s, rpc.Invalid(err.Error())
 	}
+	if s.Name == "check" { // GET /api/sites/check is the DNS check
+		return s, rpc.Invalid("Tên website \"check\" được dành riêng, hãy chọn tên khác")
+	}
 	switch s.Kind {
 	case nginx.KindStatic:
 		if strings.TrimSpace(s.Root) == "" {

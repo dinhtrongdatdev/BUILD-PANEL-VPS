@@ -207,6 +207,7 @@ function onInstalled(): void {
         :title="title"
         :service="service"
         :points="info.points"
+        :icon="info.icon"
         @installed="onInstalled"
       />
     </template>

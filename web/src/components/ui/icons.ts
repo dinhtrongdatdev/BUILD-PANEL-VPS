@@ -59,6 +59,8 @@ export const icons = {
   eye: 'M2.5 12C4.5 7.8 8 5.5 12 5.5s7.5 2.3 9.5 6.5c-2 4.2-5.5 6.5-9.5 6.5S4.5 16.2 2.5 12z M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
   'eye-off': 'M2.5 12C4.5 7.8 8 5.5 12 5.5s7.5 2.3 9.5 6.5c-2 4.2-5.5 6.5-9.5 6.5S4.5 16.2 2.5 12z M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M4 4l16 16',
   restore: 'M4 12a8 8 0 1 0 2.3-5.6 M4 4v4h4',
+  globe: `${CIRCLE} M3 12h18 M12 3c2.6 2.6 4 5.6 4 9s-1.4 6.4-4 9 M12 3c-2.6 2.6-4 5.6-4 9s1.4 6.4 4 9`,
+  external: 'M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6',
 } as const
 
 export type IconName = keyof typeof icons

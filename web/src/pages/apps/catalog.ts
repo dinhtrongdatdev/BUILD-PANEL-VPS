@@ -14,6 +14,8 @@ export interface AppInfo {
   points: string[]
   /** what is lost when uninstalling without "Giữ lại dữ liệu" */
   dataLoss: string
+  /** set when uninstalling never deletes anything: what stays, instead of the "Giữ lại dữ liệu" choice */
+  keeps?: string
 }
 
 const APPS: Record<string, AppInfo> = {
@@ -40,6 +42,19 @@ const APPS: Record<string, AppInfo> = {
       'Tự động cài các bản cập nhật bảo mật.',
     ],
     dataLoss: 'xóa toàn bộ dữ liệu Redis',
+  },
+  nginx: {
+    description: 'Máy chủ web cho website và tên miền',
+    icon: 'globe',
+    points: [
+      'Cài nginx từ kho Ubuntu (bản vá bảo mật tự động).',
+      'Cấu hình theo CPU/RAM của VPS.',
+      'Chặn truy cập bằng tên miền lạ / IP trực tiếp.',
+      'Mở sẵn port 80/443 trên tường lửa.',
+    ],
+    dataLoss: 'gỡ nginx',
+    keeps:
+      'Các website và chứng chỉ SSL vẫn được panel giữ lại: cài lại nginx là chúng hoạt động trở lại. Trong lúc chưa cài lại, mọi website đều không truy cập được.',
   },
 }
 
@@ -86,6 +101,7 @@ export const LOG_SOURCE_LABELS: Record<string, string> = {
   journal: 'Dịch vụ (systemd)',
   slow: 'Truy vấn chậm',
   file: 'File log',
+  error: 'Lỗi nginx (error.log)',
 }
 
 /** Verb for a job on an app card ("Đang cài đặt", …). */
@@ -97,6 +113,8 @@ export function jobVerb(job: Job): string {
       return 'Đang nâng cấp'
     case 'uninstall':
       return 'Đang gỡ cài đặt'
+    case 'ssl':
+      return 'Đang xin chứng chỉ'
     default:
       return 'Đang chạy tác vụ'
   }

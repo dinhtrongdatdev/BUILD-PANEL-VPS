@@ -20,6 +20,7 @@ import { parentDir } from './files/paths'
 import ProjectActions from './projects/ProjectActions.vue'
 import ProjectConfig from './projects/ProjectConfig.vue'
 import ProjectDanger from './projects/ProjectDanger.vue'
+import ProjectDomains from './projects/ProjectDomains.vue'
 import ProjectStateBadge from './projects/ProjectStateBadge.vue'
 import { cpuTime, ensureProjectDefaults, isUp, projectDefaults, uptime } from './projects/shared'
 
@@ -274,6 +275,8 @@ const memoryPct = computed(() => {
           </span>
         </p>
       </BaseCard>
+
+      <ProjectDomains :key="`domains-${project.name}`" :project="project.name" :port="project.port" />
 
       <LogViewer
         :key="`logs-${project.name}`"
