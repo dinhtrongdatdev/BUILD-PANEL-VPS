@@ -637,6 +637,58 @@ expect "and the project runs"                      "testapp v2" "$(app /)"
 expect "freeing a port is audited"                 'project.free_port' "$(api '/api/audit?q=free_port')"
 
 # ---------------------------------------------------------------------------
+step "Python projects"
+papi elevate >/dev/null
+expect "Python versions are offered before anything is installed" '"available":["3.14"' "$(papi GET /api/python)"
+J="$(papi POST /api/python/install '{"version":"3.13"}' | job_id)"
+expect "Python 3.13 is installed by the panel"     "done" "$(job_wait "$J")"
+PI="$(papi GET /api/python)"
+expect "with the pinned uv"                        '"uv":"0.' "$PI"
+expect "and listed"                                '"minor":"3.13"' "$PI"
+check  "in the panel's own folder"                 vsh 'ls -d /opt/vpanel/python/cpython-3.13.*-linux-*-gnu'
+refute "without putting python on the PATH"        vsh 'ls /root/.local/bin/python3.13 /usr/local/bin/python3.13'
+refute "nor in place of Ubuntu's python3"          vsh 'readlink -f /usr/bin/python3 | grep -q /opt/vpanel'
+vsh 'mkdir -p /www/wwwroot/flaskapp && cat > /www/wwwroot/flaskapp/app.py <<EOF
+import sys
+from flask import Flask, request
+app = Flask(__name__)
+@app.get("/")
+def index():
+    return "flask ok " + sys.version.split()[0]
+@app.get("/write")
+def write():
+    try:
+        with open(request.args.get("path", ""), "w") as f:
+            f.write("x")
+        return "written"
+    except OSError as e:
+        return "refused " + type(e).__name__
+EOF
+echo "flask>=3.1,<4" > /www/wwwroot/flaskapp/requirements.txt'
+P="$(papi POST /api/projects '{"name":"flaskapp","runtime":"python","python":"3.13","dir":"/www/wwwroot/flaskapp","port":8095,"app":"app:app"}')"
+expect "a Python project is created"               '"runtime":"python"' "$P"
+expect "it waits for its packages"                 '"state":"no_binary"' "$P"
+[[ "$(papi GET /api/projects)" != *flaskapp* ]] && ok "the Go project list does not show it" || bad "the Go project list shows the Python project"
+expect "the Python list does"                      '"name":"flaskapp"' "$(papi GET '/api/projects?runtime=python')"
+J="$(papi POST /api/projects/flaskapp/python-install | job_id)"
+expect "its packages are installed"                "done" "$(job_wait "$J")"
+expect "into its own Python 3.13 environment"      '"venv_python":"3.13.' "$(papi GET /api/projects/flaskapp)"
+expect "owned by the project's user"               "app-flaskapp" "$(vps stat -c %U /www/wwwroot/flaskapp/.venv)"
+for _ in $(seq 1 20); do vsh "curl -s -m 2 http://127.0.0.1:8095/" | grep -q 'flask ok' && break; sleep 1; done
+expect "gunicorn serves the app"                   "flask ok 3.13" "$(vsh "curl -s -m 5 http://127.0.0.1:8095/")"
+expect "the app cannot change its own code"        "refused" "$(vsh "curl -s -m 5 'http://127.0.0.1:8095/write?path=/www/wwwroot/flaskapp/app.py'")"
+expect "nor its environment"                       "refused" "$(vsh "curl -s -m 5 'http://127.0.0.1:8095/write?path=/www/wwwroot/flaskapp/.venv/bin/x'")"
+expect "but writes its data folder"                "written" "$(vsh "curl -s -m 5 'http://127.0.0.1:8095/write?path=/www/wwwroot/flaskapp/data/x'")"
+check  "its workers are not taken for intruders"   health_has '"key":"sec:app:flaskapp","group":"security","where":"Project flaskapp","title":"Không có dấu hiệu bất thường","level":"ok"'
+vsh 'kill -9 "$(systemctl show -p MainPID --value vpanel-app-flaskapp)"'
+for _ in $(seq 1 20); do vsh "curl -s -m 2 http://127.0.0.1:8095/" | grep -q 'flask ok' && break; sleep 1; done
+expect "a killed app comes back"                   "flask ok" "$(vsh "curl -s -m 5 http://127.0.0.1:8095/")"
+expect "a Python project gets a domain"            '"target":"http://127.0.0.1:8095"' "$(papi POST /api/sites '{"name":"py","domains":["py.vpanel.test"],"kind":"project","project":"flaskapp"}')"
+expect "nginx sends requests to it"                "flask ok" "$(vsh "curl -s -m 5 -H 'Host: py.vpanel.test' http://127.0.0.1/")"
+expect "a Python version in use cannot be removed" 'flaskapp' "$(papi POST /api/python/uninstall '{"version":"3.13"}')"
+expect "Python changes are audited"                'python.install' "$(api '/api/audit?q=python')"
+
+# ---------------------------------------------------------------------------
 step "Attack from another machine"
 # 1. Scanning for the panel without knowing the entrance.
 att "for i in \$(seq 1 45); do curl -sk -m 3 -o /dev/null https://$IP:$PORT/admin\$i; done; true"
@@ -746,6 +798,8 @@ expect "with the data"                              "42" "$(vsh "MYSQL_PWD='$NEW
 check  "Redis is running again after the reboot"    vsh 'systemctl is-active --quiet redis-server || systemctl is-active --quiet valkey-server'
 check  "the Go project is running again after the reboot" vps systemctl is-active --quiet vpanel-app-demo.service
 expect "and answers"                                "testapp v2" "$(vsh "curl -s -m 5 http://127.0.0.1:8090/")"
+check  "the Python project too"                     vps systemctl is-active --quiet vpanel-app-flaskapp.service
+expect "and answers"                                "flask ok 3.13" "$(vsh "curl -s -m 5 http://127.0.0.1:8095/")"
 papi() { vps bash /root/vpanel/papi.sh "$PORT" "$@"; }
 check  "nginx is running again after the reboot"    vps systemctl is-active --quiet nginx
 expect "HTTPS still works after the reboot"         "hello-from-vpanel" "$(vsh "curl -sk -m 5 --resolve site.vpanel.test:443:127.0.0.1 https://site.vpanel.test/")"

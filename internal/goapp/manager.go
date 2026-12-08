@@ -10,11 +10,13 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
 	"vpanel/internal/execx"
 	"vpanel/internal/files"
+	"vpanel/internal/pyrt"
 	"vpanel/internal/rpc"
 	"vpanel/internal/validate"
 )
@@ -114,6 +116,13 @@ func (m *Manager) prepare(s rpc.ProjectSettings) error {
 	if err := m.Files.MkdirAll(s.Dir); err != nil {
 		return err
 	}
+	if s.Runtime == RuntimePython {
+		for _, w := range s.Writable {
+			if err := m.Files.MkdirAll(s.Dir + "/" + w); err != nil {
+				return err
+			}
+		}
+	}
 	uid, gid, err := m.ids(s.Name)
 	if err != nil {
 		return err
@@ -123,11 +132,11 @@ func (m *Manager) prepare(s rpc.ProjectSettings) error {
 			return err
 		}
 		// The program may live outside its folder; it must still be runnable.
-		if !Contains(s.Dir, s.Exec) {
+		if s.Runtime == RuntimeGo && !Contains(s.Dir, s.Exec) {
 			_ = m.Files.Chown([]string{s.Exec}, uid, gid, false)
 		}
 	}
-	if m.checkExec(s.Exec) == "" {
+	if s.Runtime == RuntimeGo && m.checkExec(s.Exec) == "" {
 		_ = m.Files.MakeExecutable(s.Exec)
 	}
 	return nil
@@ -156,7 +165,7 @@ func (m *Manager) Create(ctx context.Context, s rpc.ProjectSettings) error {
 	if err := m.systemctl(ctx, "enable", UnitName(s.Name)); err != nil {
 		return err
 	}
-	if m.checkExec(s.Exec) == "" {
+	if m.CheckRun(s) == "" {
 		return m.systemctl(ctx, "start", UnitName(s.Name))
 	}
 	return nil
@@ -165,7 +174,7 @@ func (m *Manager) Create(ctx context.Context, s rpc.ProjectSettings) error {
 // Apply rewrites a project's configuration and restarts it if it runs.
 // prev is the configuration before the change.
 func (m *Manager) Apply(ctx context.Context, prev, s rpc.ProjectSettings) error {
-	if prev.Dir != s.Dir || prev.Exec != s.Exec {
+	if prev.Dir != s.Dir || prev.Exec != s.Exec || !slices.Equal(prev.Writable, s.Writable) {
 		if err := m.prepare(s); err != nil {
 			return err
 		}
@@ -215,6 +224,23 @@ func (m *Manager) Delete(ctx context.Context, s rpc.ProjectSettings) error {
 
 var machines = map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}
 
+// CheckRun explains why a project cannot be started, or returns "".
+func (m *Manager) CheckRun(s rpc.ProjectSettings) string {
+	if s.Runtime != RuntimePython {
+		return m.checkExec(s.Exec)
+	}
+	dir := m.physical(s.Dir)
+	if _, err := os.Stat(pyrt.VenvPython(dir)); err != nil {
+		return "Chưa có môi trường Python cho project: bấm “Cài thư viện” để tạo môi trường và cài các gói."
+	}
+	if s.Start == StartGunicorn || s.Start == StartUvicorn {
+		if _, err := os.Stat(filepath.Join(dir, pyrt.Venv, "bin", s.Start)); err != nil {
+			return "Môi trường Python chưa có " + s.Start + ": bấm “Cài thư viện”."
+		}
+	}
+	return ""
+}
+
 // checkExec explains why exec cannot be run, or returns "".
 func (m *Manager) checkExec(exec string) string {
 	f, fi, err := m.Files.Open(exec)
@@ -247,11 +273,13 @@ func (m *Manager) checkExec(exec string) string {
 func (m *Manager) Action(ctx context.Context, s rpc.ProjectSettings, action string) error {
 	switch action {
 	case "start", "restart":
-		if problem := m.checkExec(s.Exec); problem != "" {
+		if problem := m.CheckRun(s); problem != "" {
 			return errors.New(problem)
 		}
-		// Files uploaded since may lack the execute bit.
-		_ = m.Files.MakeExecutable(s.Exec)
+		if s.Runtime == RuntimeGo {
+			// Files uploaded since may lack the execute bit.
+			_ = m.Files.MakeExecutable(s.Exec)
+		}
 	case "stop":
 		// A project the administrator stopped stays stopped, also after a
 		// reboot; the health page then knows it is not a failure.
@@ -267,7 +295,7 @@ func (m *Manager) Action(ctx context.Context, s rpc.ProjectSettings, action stri
 
 // Status reports the live state of a project.
 func (m *Manager) Status(ctx context.Context, s rpc.ProjectSettings) rpc.ProjectStatus {
-	problem := m.checkExec(s.Exec)
+	problem := m.CheckRun(s)
 	idle := rpc.ProjectStatus{State: "stopped"}
 	if problem != "" {
 		idle.State, idle.ExecProblem = "no_binary", problem

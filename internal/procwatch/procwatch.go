@@ -186,6 +186,8 @@ type Holder struct {
 	// Unit is the systemd unit or scope it runs in ("ssh.service",
 	// "session-4.scope" for a program started from an SSH login).
 	Unit string
+	// Cwd is its working directory.
+	Cwd string
 }
 
 // Holders lists the processes listening on a TCP port.
@@ -229,6 +231,7 @@ func Holders(port uint16, socks map[uint64]Conn) []Holder {
 			}
 			h.UID = procUID(p.Name())
 			h.Unit = procUnit(p.Name())
+			h.Cwd, _ = os.Readlink("/proc/" + p.Name() + "/cwd")
 			out = append(out, h)
 			break
 		}

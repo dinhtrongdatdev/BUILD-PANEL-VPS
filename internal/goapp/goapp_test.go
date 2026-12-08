@@ -348,3 +348,112 @@ func TestMigrateFromReleases(t *testing.T) {
 		t.Fatal("the old layout was not removed")
 	}
 }
+
+func pySettings() rpc.ProjectSettings {
+	return rpc.ProjectSettings{Name: "blog", Runtime: "python", Python: "3.13", Dir: "/www/wwwroot/blog", Port: 8100, App: "app:app"}
+}
+
+func TestValidatePython(t *testing.T) {
+	s := pySettings()
+	if err := Validate(&s, 2); err != nil {
+		t.Fatal(err)
+	}
+	if s.Start != StartGunicorn || len(s.Writable) != 1 || s.Writable[0] != "data" || s.Exec != "" || s.Sandbox != SandboxStrict {
+		t.Fatalf("defaults: %+v", s)
+	}
+	ok := []func(*rpc.ProjectSettings){
+		func(s *rpc.ProjectSettings) { s.Start, s.App = "uvicorn", "main:create_app()" },
+		func(s *rpc.ProjectSettings) { s.App = "mysite.wsgi:application" },
+		func(s *rpc.ProjectSettings) { s.Start, s.App, s.Args = "command", "", []string{"bot.py", "--live"} },
+		func(s *rpc.ProjectSettings) { s.Writable = []string{"media/uploads/", "instance", "media/uploads"} },
+		func(s *rpc.ProjectSettings) { s.Writable = []string{} },
+	}
+	for i, f := range ok {
+		s := pySettings()
+		f(&s)
+		if err := Validate(&s, 2); err != nil {
+			t.Errorf("ok %d: %v", i, err)
+		}
+	}
+	bad := map[string]func(*rpc.ProjectSettings){
+		"no version":       func(s *rpc.ProjectSettings) { s.Python = "" },
+		"old version":      func(s *rpc.ProjectSettings) { s.Python = "3.9" },
+		"no folder":        func(s *rpc.ProjectSettings) { s.Dir = "" },
+		"folder outside":   func(s *rpc.ProjectSettings) { s.Dir = "/home/x" },
+		"bad app":          func(s *rpc.ProjectSettings) { s.App = "app:app; rm -rf /" },
+		"app with args":    func(s *rpc.ProjectSettings) { s.App = "app:create(1)" },
+		"command, no args": func(s *rpc.ProjectSettings) { s.Start, s.App = "command", "" },
+		"unknown start":    func(s *rpc.ProjectSettings) { s.Start = "waitress" },
+		"writable escape":  func(s *rpc.ProjectSettings) { s.Writable = []string{"../x"} },
+		"writable venv":    func(s *rpc.ProjectSettings) { s.Writable = []string{".venv/lib"} },
+		"writable space":   func(s *rpc.ProjectSettings) { s.Writable = []string{"my data"} },
+		"workers":          func(s *rpc.ProjectSettings) { s.Workers = 100 },
+		"runtime":          func(s *rpc.ProjectSettings) { s.Runtime = "php" },
+	}
+	for name, f := range bad {
+		s := pySettings()
+		f(&s)
+		if err := Validate(&s, 2); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// A Go project keeps nothing of Python.
+	g := rpc.ProjectSettings{Name: "api", Exec: "/www/wwwroot/api/server", Port: 8101, Python: "3.13", App: "x:y", Writable: []string{"data"}}
+	if err := Validate(&g, 2); err != nil || g.Python != "" || g.App != "" || g.Writable != nil {
+		t.Fatalf("go: %+v %v", g, err)
+	}
+}
+
+func TestRenderPythonUnit(t *testing.T) {
+	old := numCPU
+	numCPU = func() int { return 2 }
+	defer func() { numCPU = old }()
+	same := func(p string) string { return p }
+	s := pySettings()
+	s.Writable = []string{"data", "media"}
+	s.Args = []string{"--timeout", "120"}
+	if err := Validate(&s, 2); err != nil {
+		t.Fatal(err)
+	}
+	unit := RenderUnit(s, same, "/etc/vpanel/apps/blog.env")
+	for _, want := range []string{
+		"Description=VPanel Python project blog",
+		"ConditionPathExists=/www/wwwroot/blog/.venv/bin/python",
+		`ExecStart=/www/wwwroot/blog/.venv/bin/gunicorn --bind 127.0.0.1:8100 --workers 5 --max-requests 1000 --max-requests-jitter 100 --graceful-timeout 20 --forwarded-allow-ips 127.0.0.1 --access-logfile - "--timeout" "120" "app:app"`,
+		"ExecReload=/bin/kill -HUP $MAINPID",
+		"Environment=PYTHONUNBUFFERED=1",
+		"Environment=VIRTUAL_ENV=/www/wwwroot/blog/.venv",
+		"Environment=PATH=/www/wwwroot/blog/.venv/bin:/usr/local/bin:/usr/bin:/bin",
+		"Environment=HOME=/www/wwwroot/blog/data",
+		"ReadOnlyPaths=/www/wwwroot/blog\n",
+		"ReadWritePaths=-/www/wwwroot/blog/data\n",
+		"ReadWritePaths=-/www/wwwroot/blog/media\n",
+		"ProtectSystem=strict",
+		"MemoryDenyWriteExecute=yes",
+		"User=app-blog",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit lacks %q:\n%s", want, unit)
+		}
+	}
+	if strings.Contains(unit, "ReadWritePaths=/www/wwwroot/blog\n") {
+		t.Error("the whole folder must not be writable")
+	}
+	// uvicorn with a factory, limited memory: fewer workers.
+	s.Start, s.App, s.Args, s.MemoryMaxMB = StartUvicorn, "main:create_app()", nil, 200
+	unit = RenderUnit(s, same, "/e")
+	if !strings.Contains(unit, `ExecStart=/www/wwwroot/blog/.venv/bin/uvicorn --host 127.0.0.1 --port 8100 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-server-header --factory "main:create_app"`) ||
+		strings.Contains(unit, "ExecReload") {
+		t.Fatalf("uvicorn:\n%s", unit)
+	}
+	// A plain command runs on the environment's python; nothing writable gives HOME=/tmp.
+	s.Start, s.App, s.Args, s.Writable = StartCommand, "", []string{"bot.py"}, []string{}
+	unit = RenderUnit(s, same, "/e")
+	if !strings.Contains(unit, `ExecStart=/www/wwwroot/blog/.venv/bin/python "bot.py"`) || !strings.Contains(unit, "Environment=HOME=/tmp") ||
+		strings.Contains(unit, "ReadWritePaths=-") {
+		t.Fatalf("command:\n%s", unit)
+	}
+	if Workers(rpc.ProjectSettings{Start: StartGunicorn, Workers: 3}) != 3 {
+		t.Fatal("chosen workers")
+	}
+}

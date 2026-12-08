@@ -57,7 +57,10 @@ export const navItems: NavItem[] = [
     label: 'Ứng dụng',
     icon: 'apps',
     component: () => import('./pages/AppsPage.vue'),
-    subPages: [{ name: 'app-detail', path: 'apps/:name', component: () => import('./pages/AppDetailPage.vue') }],
+    subPages: [
+      { name: 'app-python', path: 'apps/python', component: () => import('./pages/PythonPage.vue') },
+      { name: 'app-detail', path: 'apps/:name', component: () => import('./pages/AppDetailPage.vue') },
+    ],
   },
   {
     name: 'projects',
@@ -67,6 +70,16 @@ export const navItems: NavItem[] = [
     component: () => import('./pages/ProjectsPage.vue'),
     subPages: [
       { name: 'project-detail', path: 'projects/:name', component: () => import('./pages/ProjectDetailPage.vue') },
+    ],
+  },
+  {
+    name: 'python-projects',
+    path: 'python',
+    label: 'Python Project',
+    icon: 'code',
+    component: () => import('./pages/PythonProjectsPage.vue'),
+    subPages: [
+      { name: 'python-project-detail', path: 'python/:name', component: () => import('./pages/PythonProjectDetailPage.vue') },
     ],
   },
   {

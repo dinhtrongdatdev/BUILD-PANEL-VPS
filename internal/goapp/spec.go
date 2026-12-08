@@ -10,8 +10,11 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 
+	"vpanel/internal/pyrt"
 	"vpanel/internal/rpc"
 	"vpanel/internal/validate"
 )
@@ -27,6 +30,14 @@ const (
 	maxEnv      = 128
 	maxEnvValue = 8192
 	maxPath     = 512
+	maxWritable = 16
+
+	RuntimeGo     = ""
+	RuntimePython = "python"
+
+	StartGunicorn = "gunicorn"
+	StartUvicorn  = "uvicorn"
+	StartCommand  = "command"
 )
 
 // Root is where every project lives.
@@ -124,6 +135,32 @@ func Validate(s *rpc.ProjectSettings, cores int) error {
 	default:
 		return errors.New("mức sandbox phải là strict, standard hoặc compat")
 	}
+	switch s.Runtime {
+	case RuntimeGo:
+		if err := validateGo(s); err != nil {
+			return err
+		}
+	case RuntimePython:
+		if err := validatePython(s); err != nil {
+			return err
+		}
+	default:
+		return errors.New("loại project phải là Go hoặc python")
+	}
+	if s.MemoryMaxMB != 0 && (s.MemoryMaxMB < 16 || s.MemoryMaxMB > 1<<20) {
+		return errors.New("giới hạn RAM phải từ 16 MB trở lên (0 = không giới hạn)")
+	}
+	if cores < 1 {
+		cores = 1
+	}
+	if s.CPUQuotaPct != 0 && (s.CPUQuotaPct < 5 || s.CPUQuotaPct > cores*100) {
+		return fmt.Errorf("giới hạn CPU phải từ 5%% đến %d%% (0 = không giới hạn)", cores*100)
+	}
+	return nil
+}
+
+func validateGo(s *rpc.ProjectSettings) error {
+	s.Python, s.Start, s.App, s.Workers, s.Writable, s.NoBuild = "", "", "", 0, nil, false
 	if s.Exec == "" {
 		return errors.New("hãy chọn file chạy của project")
 	}
@@ -137,15 +174,69 @@ func Validate(s *rpc.ProjectSettings, cores int) error {
 	if s.Dir, err = validPath(s.Dir, "Thư mục chạy"); err != nil {
 		return errors.New("thư mục chạy phải là một thư mục con của " + Root + " (không được là chính " + Root + ")")
 	}
-	if s.MemoryMaxMB != 0 && (s.MemoryMaxMB < 16 || s.MemoryMaxMB > 1<<20) {
-		return errors.New("giới hạn RAM phải từ 16 MB trở lên (0 = không giới hạn)")
+	return nil
+}
+
+// reApp is what gunicorn and uvicorn serve: "module:object" or
+// "package.module:factory()".
+var reApp = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*(\(\))?$`)
+
+func validatePython(s *rpc.ProjectSettings) error {
+	if !pyrt.ValidMinor(s.Python) {
+		return errors.New("hãy chọn phiên bản Python (3.11 trở lên)")
 	}
-	if cores < 1 {
-		cores = 1
+	s.Exec = ""
+	if s.Dir == "" {
+		return errors.New("hãy chọn thư mục code của project")
 	}
-	if s.CPUQuotaPct != 0 && (s.CPUQuotaPct < 5 || s.CPUQuotaPct > cores*100) {
-		return fmt.Errorf("giới hạn CPU phải từ 5%% đến %d%% (0 = không giới hạn)", cores*100)
+	var err error
+	if s.Dir, err = validPath(s.Dir, "Thư mục code"); err != nil {
+		return errors.New("thư mục code phải là một thư mục con của " + Root + " (không được là chính " + Root + ")")
 	}
+	switch s.Start {
+	case "":
+		s.Start = StartGunicorn
+		fallthrough
+	case StartGunicorn, StartUvicorn:
+		if !reApp.MatchString(s.App) {
+			return errors.New("ứng dụng phải có dạng module:biến, ví dụ app:app, main:app hoặc mysite.wsgi:application")
+		}
+	case StartCommand:
+		s.App = ""
+		if len(s.Args) == 0 {
+			return errors.New("hãy nhập lệnh chạy, ví dụ main.py (chạy bằng python của project)")
+		}
+	default:
+		return errors.New("cách chạy phải là gunicorn, uvicorn hoặc command")
+	}
+	if s.Workers < 0 || s.Workers > 64 {
+		return errors.New("số worker từ 1 đến 64 (0 = tự tính)")
+	}
+	if s.Writable == nil {
+		s.Writable = []string{"data"}
+	}
+	if len(s.Writable) > maxWritable {
+		return fmt.Errorf("tối đa %d thư mục được ghi", maxWritable)
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, w := range s.Writable {
+		w = strings.Trim(strings.TrimSpace(w), "/")
+		if w == "" || seen[w] {
+			continue
+		}
+		for _, seg := range strings.Split(w, "/") {
+			if !reSegment.MatchString(seg) || seg == "." || seg == ".." {
+				return fmt.Errorf("thư mục được ghi %q không hợp lệ (đường dẫn bên trong thư mục code, ví dụ data hoặc media/uploads)", validate.Clip(w, 60))
+			}
+		}
+		if first := strings.SplitN(w, "/", 2)[0]; first == pyrt.Venv || first == ".cache" {
+			return errors.New("môi trường Python (.venv) luôn chỉ đọc khi app chạy")
+		}
+		seen[w] = true
+		out = append(out, w)
+	}
+	s.Writable = out
 	return nil
 }
 
@@ -175,6 +266,51 @@ func goMemLimitMB(memoryMaxMB int) int {
 
 func memoryHighMB(memoryMaxMB int) int { return memoryMaxMB * 85 / 100 }
 
+// numCPU is replaceable in tests.
+var numCPU = runtime.NumCPU
+
+// Workers is how many processes a Python project's server runs: what the
+// administrator chose, or from the CPU (gunicorn: 2 per core + 1; uvicorn,
+// asynchronous: 1 per core) and memory (about 128 MB each), at most 12.
+func Workers(s rpc.ProjectSettings) int {
+	if s.Workers > 0 {
+		return s.Workers
+	}
+	cores := max(numCPU(), 1)
+	n := 2*cores + 1
+	if s.Start == StartUvicorn {
+		n = cores
+	}
+	if s.MemoryMaxMB > 0 {
+		n = min(n, max(1, s.MemoryMaxMB/128))
+	}
+	return min(n, 12)
+}
+
+// pythonCommand is the start of a Python project's ExecStart; Args and the
+// app follow.
+func pythonCommand(s rpc.ProjectSettings, venv string) []string {
+	bin := path.Join(venv, "bin")
+	port := strconv.Itoa(s.Port)
+	n := strconv.Itoa(Workers(s))
+	switch s.Start {
+	case StartGunicorn:
+		return []string{path.Join(bin, "gunicorn"), "--bind", "127.0.0.1:" + port, "--workers", n,
+			// A worker that leaks memory is replaced now and then.
+			"--max-requests", "1000", "--max-requests-jitter", "100", "--graceful-timeout", "20",
+			// nginx in front says who the client is and whether it came over https.
+			"--forwarded-allow-ips", "127.0.0.1", "--access-logfile", "-"}
+	case StartUvicorn:
+		c := []string{path.Join(bin, "uvicorn"), "--host", "127.0.0.1", "--port", port, "--workers", n,
+			"--proxy-headers", "--forwarded-allow-ips", "127.0.0.1", "--no-server-header"}
+		if strings.HasSuffix(s.App, "()") {
+			c = append(c, "--factory")
+		}
+		return c
+	}
+	return []string{path.Join(bin, "python")}
+}
+
 // RenderEnv produces the project's EnvironmentFile.
 func RenderEnv(s rpc.ProjectSettings) string {
 	var b strings.Builder
@@ -196,15 +332,33 @@ func RenderUnit(s rpc.ProjectSettings, physical func(string) string, envFile str
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
 	user := UserName(s.Name)
-	exec, dir := physical(s.Exec), physical(s.Dir)
+	dir := physical(s.Dir)
+	python := s.Runtime == RuntimePython
+	venv := path.Join(dir, pyrt.Venv)
+	var cmd []string
+	var ready, kind string
+	if python {
+		kind, ready = "Python", path.Join(venv, "bin", "python")
+		cmd = pythonCommand(s, venv)
+	} else {
+		exec := physical(s.Exec)
+		kind, ready = "Go", exec
+		cmd = []string{exec}
+	}
+	for _, a := range s.Args {
+		cmd = append(cmd, quoteExec(a))
+	}
+	if python && s.Start != StartCommand {
+		cmd = append(cmd, quoteExec(strings.TrimSuffix(s.App, "()")))
+	}
 
 	w("# Managed by VPanel. Edit the project in the panel instead.")
 	w("[Unit]")
-	w("Description=VPanel Go project %s", s.Name)
+	w("Description=VPanel %s project %s", kind, s.Name)
 	w("After=network.target")
-	// Nothing to run until the program is in place: skip quietly instead of
-	// failing in a loop.
-	w("ConditionPathExists=%s", exec)
+	// Nothing to run until the program (or the Python environment) is in
+	// place: skip quietly instead of failing in a loop.
+	w("ConditionPathExists=%s", ready)
 	// Never give up restarting.
 	w("StartLimitIntervalSec=0")
 	w("")
@@ -213,11 +367,23 @@ func RenderUnit(s rpc.ProjectSettings, physical func(string) string, envFile str
 	w("User=%s", user)
 	w("Group=%s", user)
 	w("WorkingDirectory=%s", dir)
-	cmd := []string{exec}
-	for _, a := range s.Args {
-		cmd = append(cmd, quoteExec(a))
-	}
 	w("ExecStart=%s", strings.Join(cmd, " "))
+	if python && s.Start == StartGunicorn {
+		// Workers are replaced one by one: no request is dropped.
+		w("ExecReload=/bin/kill -HUP $MAINPID")
+	}
+	if python {
+		w("Environment=PYTHONUNBUFFERED=1")
+		// The code is read-only while it runs: it was compiled at install.
+		w("Environment=PYTHONDONTWRITEBYTECODE=1")
+		w("Environment=VIRTUAL_ENV=%s", venv)
+		w("Environment=PATH=%s/bin:/usr/local/bin:/usr/bin:/bin", venv)
+		home := "/tmp"
+		if len(s.Writable) > 0 {
+			home = path.Join(dir, s.Writable[0])
+		}
+		w("Environment=HOME=%s", home)
+	}
 	w("EnvironmentFile=%s", envFile)
 	// Back at once after a crash, then back off so a program that dies on
 	// start does not spin the CPU: 1s, growing to 30s.
@@ -251,8 +417,20 @@ func RenderUnit(s rpc.ProjectSettings, physical func(string) string, envFile str
 		w("AmbientCapabilities=")
 		w("ProtectHome=yes")
 		w("RestrictSUIDSGID=yes")
-		// The project's folder is the only place it may write.
-		w("ReadWritePaths=%s", dir)
+		if !python {
+			// The project's folder is the only place it may write.
+			w("ReadWritePaths=%s", dir)
+		}
+	}
+	if python {
+		// Code and environment are read-only while the app runs, whoever
+		// owns the files: a break-in cannot plant code that survives a
+		// restart. Only the folders listed may be written ("-": they may be
+		// missing).
+		w("ReadOnlyPaths=%s", dir)
+		for _, wr := range s.Writable {
+			w("ReadWritePaths=-%s", path.Join(dir, wr))
+		}
 	}
 	switch s.Sandbox {
 	case SandboxStandard:

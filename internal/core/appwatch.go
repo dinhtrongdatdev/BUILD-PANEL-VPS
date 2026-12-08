@@ -15,6 +15,7 @@ import (
 	"vpanel/internal/goapp"
 	"vpanel/internal/health"
 	"vpanel/internal/procwatch"
+	"vpanel/internal/pyrt"
 	"vpanel/internal/rpc"
 )
 
@@ -50,7 +51,7 @@ func hashFile(p string) (binRecord, error) {
 // recordBinary remembers a project's program file as the administrator
 // started it from the panel.
 func (c *Core) recordBinary(ctx context.Context, s rpc.ProjectSettings) {
-	if c.dev {
+	if c.dev || s.Runtime == goapp.RuntimePython {
 		return
 	}
 	if rec, err := hashFile(c.apps.ExecPath(s.Exec)); err == nil {
@@ -62,6 +63,9 @@ func (c *Core) recordBinary(ctx context.Context, s rpc.ProjectSettings) {
 // with the same size and time is not hashed again). The first look records
 // it.
 func (c *Core) binaryChanged(ctx context.Context, s rpc.ProjectSettings) bool {
+	if s.Runtime == goapp.RuntimePython {
+		return false // its code is read-only while it runs
+	}
 	var rec binRecord
 	found, _ := c.db.SettingJSON(ctx, binKey(s.Name), &rec)
 	p := c.apps.ExecPath(s.Exec)
@@ -87,6 +91,16 @@ func (c *Core) binaryChanged(ctx context.Context, s rpc.ProjectSettings) bool {
 	return true
 }
 
+// ownProgram tells whether a program file is the project's own: its Go
+// program, or the Python it runs on (gunicorn and uvicorn workers too).
+func (c *Core) ownProgram(s rpc.ProjectSettings) func(exe string) bool {
+	if s.Runtime == goapp.RuntimePython {
+		return func(exe string) bool { return strings.HasPrefix(exe, pyrt.PythonDir+"/") }
+	}
+	prog := c.apps.ExecPath(s.Exec)
+	return func(exe string) bool { return exe == prog }
+}
+
 // watchApps looks at every project once.
 func (c *Core) watchApps(ctx context.Context, now time.Time, states map[string]map[string]string, cores int) []health.AppWatch {
 	all, err := c.allProjects(ctx)
@@ -102,11 +116,11 @@ func (c *Core) watchApps(ctx context.Context, now time.Time, states map[string]m
 		unit := goapp.UnitName(s.Name)
 		alive[unit] = true
 		a := health.AppWatch{Name: s.Name, BinaryChanged: c.binaryChanged(ctx, s)}
-		exe := c.apps.ExecPath(s.Exec)
+		own := c.ownProgram(s)
 		snap := procwatch.Unit(unit, socks)
 		strangers := map[string]bool{}
 		for _, pr := range snap.Procs {
-			if pr.Exe == exe || strings.TrimSuffix(pr.Exe, " (deleted)") == exe || pr.Exe == "" {
+			if pr.Exe == "" || own(strings.TrimSuffix(pr.Exe, " (deleted)")) {
 				continue
 			}
 			name := pr.Comm

@@ -484,7 +484,12 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/firewall/unban", post[rpc.UnbanReq](s, rpc.MFirewallUnban))
 
 	// Go projects. {name} travels in the URL and is copied into the request.
-	mux.Handle("GET /api/projects", get(s, rpc.MProjectsList))
+	mux.Handle("GET /api/projects", query(s, rpc.MProjectsList, func(q url.Values, r *rpc.ProjectListReq) { r.Runtime = q.Get("runtime") }))
+	mux.Handle("POST /api/projects/{name}/python-install", named[rpc.ProjectNameReq](s, rpc.MProjectsPyInstall, false))
+	mux.Handle("GET /api/python", get(s, rpc.MPython))
+	mux.Handle("POST /api/python/install", post[rpc.PythonVersionReq](s, rpc.MPythonInstall))
+	mux.Handle("POST /api/python/upgrade", post[rpc.PythonVersionReq](s, rpc.MPythonUpgrade))
+	mux.Handle("POST /api/python/uninstall", post[rpc.PythonVersionReq](s, rpc.MPythonUninstall))
 	mux.Handle("POST /api/projects", post[rpc.ProjectSettings](s, rpc.MProjectsCreate))
 	mux.Handle("GET /api/projects/{name}", named[rpc.ProjectNameReq](s, rpc.MProjectsGet, false))
 	mux.Handle("POST /api/projects/{name}", named[rpc.ProjectSettings](s, rpc.MProjectsUpdate, true))

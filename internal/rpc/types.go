@@ -245,7 +245,15 @@ const (
 	MProjectsFixPerms = "Projects.FixPermissions" // POST /api/projects/{name}/fix-permissions
 	MProjectsFreePort = "Projects.FreePort"       // POST /api/projects/{name}/free-port
 	MProjectsLogs     = "Projects.Logs"           // GET  /api/projects/{name}/logs?lines=&after=
+	// MProjectsPyInstall prepares a Python project's environment and
+	// installs its packages (a job).
+	MProjectsPyInstall = "Projects.PythonInstall" // POST /api/projects/{name}/python-install
 )
+
+// ProjectListReq. Runtime "" lists Go projects, "python" Python projects.
+type ProjectListReq struct {
+	Runtime string `json:"runtime"`
+}
 
 // EnvVar is one environment variable of a project.
 type EnvVar struct {
@@ -277,6 +285,23 @@ type ProjectSettings struct {
 	MemoryMaxMB int      `json:"memory_max_mb"`
 	CPUQuotaPct int      `json:"cpu_quota_pct"`
 	AllowJIT    bool     `json:"allow_jit"`
+
+	// Runtime: "" (a Go program, Exec) or "python". A Python project runs
+	// from Dir with its own environment (Dir/.venv) on Python (the minor
+	// version, "3.13"). Start: "gunicorn" (WSGI: Flask, Django) or
+	// "uvicorn" (ASGI: FastAPI), serving App ("module:object", or
+	// "module:factory()"), or "command": the environment's python runs Args
+	// (e.g. main.py). Workers 0 = from the CPU and memory. Writable lists
+	// the folders inside Dir the running app may write to (default data);
+	// the rest of Dir, its code and environment, is read-only while it
+	// runs. NoBuild installs ready-made wheels only. Exec is not used.
+	Runtime  string   `json:"runtime"`
+	Python   string   `json:"python"`
+	Start    string   `json:"start"`
+	App      string   `json:"app"`
+	Workers  int      `json:"workers"`
+	Writable []string `json:"writable"`
+	NoBuild  bool     `json:"no_build"`
 }
 
 // SetName lets the web tier fill the name from the URL path.
@@ -310,6 +335,11 @@ type Project struct {
 	User      string        `json:"user"`
 	CreatedAt int64         `json:"created_at"`
 	Status    ProjectStatus `json:"status"`
+	// Python projects: VenvPython is the version in the project's
+	// environment ("" before the first install); Job is the latest package
+	// install.
+	VenvPython string `json:"venv_python,omitempty"`
+	Job        *Job   `json:"job,omitempty"`
 }
 
 // ProjectDefaults are the values suggested for a new project on this VPS.
@@ -319,11 +349,51 @@ type ProjectDefaults struct {
 	CPUCores    int    `json:"cpu_cores"`
 	NextPort    int    `json:"next_port"`
 	Root        string `json:"root"`
+	// Pythons: the Python versions installed (minor, newest first).
+	Pythons []string `json:"pythons"`
 }
 
 type ProjectListResp struct {
 	Projects []Project       `json:"projects"`
 	Defaults ProjectDefaults `json:"defaults"`
+}
+
+// ---- Python ----
+
+const (
+	MPython          = "Python.Info"      // GET  /api/python
+	MPythonInstall   = "Python.Install"   // POST /api/python/install
+	MPythonUpgrade   = "Python.Upgrade"   // POST /api/python/upgrade
+	MPythonUninstall = "Python.Uninstall" // POST /api/python/uninstall (2FA re-check)
+)
+
+// PythonInfo. UV is the installed uv ("" = none yet; Python installs it
+// first); UVWanted the version this panel installs. Installed: newest
+// first. Available: the newest release of each version uv can install
+// here (empty until uv is there). Job: the latest install, upgrade or
+// removal.
+type PythonInfo struct {
+	UV        string          `json:"uv"`
+	UVWanted  string          `json:"uv_wanted"`
+	Dir       string          `json:"dir"`
+	Installed []PythonVersion `json:"installed"`
+	Available []string        `json:"available"`
+	Job       *Job            `json:"job"`
+}
+
+// PythonVersion is an installed Python: Version "3.13.1", Minor "3.13";
+// Upgrade is a newer release of it uv can install ("" = up to date);
+// Projects use it.
+type PythonVersion struct {
+	Version  string   `json:"version"`
+	Minor    string   `json:"minor"`
+	Upgrade  string   `json:"upgrade"`
+	Projects []string `json:"projects"`
+}
+
+// PythonVersionReq.Version is a minor version ("3.13").
+type PythonVersionReq struct {
+	Version string `json:"version"`
 }
 
 type ProjectNameReq struct {

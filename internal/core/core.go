@@ -30,6 +30,7 @@ import (
 	"vpanel/internal/jobs"
 	"vpanel/internal/mariadb"
 	"vpanel/internal/nginx"
+	"vpanel/internal/pyrt"
 	"vpanel/internal/redisd"
 	"vpanel/internal/rpc"
 	"vpanel/internal/store"
@@ -70,6 +71,7 @@ type Core struct {
 	stmtSession *sql.Stmt
 	banCap      *rateCap
 	apps        *goapp.Manager
+	py          *pyrt.Manager
 	jobs        *jobs.Manager
 	maria       *mariadb.Manager
 	redis       *redisd.Manager
@@ -130,6 +132,7 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 	// In development nothing is created in the system: no accounts, no
 	// units; only files under the development directory.
 	c.apps = goapp.NewManager(run, fsm, paths.AppEnvDir(), runtime.GOARCH, dev)
+	c.py = pyrt.New(run, runtime.GOARCH, dev)
 	c.jobs = jobs.New(ctx, log)
 	c.maria = mariadb.NewManager(run, filepath.Join(paths.DataDir, "backups", "mariadb"))
 	c.redis = redisd.NewManager(run)
@@ -371,6 +374,11 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MFirewallUnbanMany, rpc.LevelSession, c.firewallUnbanMany)
 	rpc.Register(s, rpc.MAttackers, rpc.LevelSession, c.attackers)
 	rpc.Register(s, rpc.MProjectsFreePort, rpc.LevelElevated, c.projectsFreePort)
+	rpc.Register(s, rpc.MProjectsPyInstall, rpc.LevelSession, c.projectsPyInstall)
+	rpc.Register(s, rpc.MPython, rpc.LevelSession, c.pythonInfo)
+	rpc.Register(s, rpc.MPythonInstall, rpc.LevelSession, c.pythonInstall)
+	rpc.Register(s, rpc.MPythonUpgrade, rpc.LevelSession, c.pythonUpgrade)
+	rpc.Register(s, rpc.MPythonUninstall, rpc.LevelElevated, c.pythonUninstall)
 	rpc.Register(s, rpc.MRedisUsers, rpc.LevelSession, c.redisUsers)
 	rpc.Register(s, rpc.MRedisUserSet, rpc.LevelElevated, c.redisUserSet)
 	rpc.Register(s, rpc.MRedisUserDelete, rpc.LevelElevated, c.redisUserDelete)

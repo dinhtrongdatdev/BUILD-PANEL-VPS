@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"vpanel/internal/goapp"
+	"vpanel/internal/pyrt"
 	"vpanel/internal/rpc"
 	"vpanel/internal/store"
 	"vpanel/internal/validate"
@@ -120,6 +121,13 @@ func (c *Core) view(ctx context.Context, s rpc.ProjectSettings, created int64, f
 	if p.Args == nil {
 		p.Args = []string{}
 	}
+	if s.Runtime == goapp.RuntimePython {
+		p.VenvPython = pyrt.VenvVersion(c.apps.ExecPath(s.Dir))
+		p.Job = c.jobs.Latest(pyInstallKey + s.Name)
+		if p.Writable == nil {
+			p.Writable = []string{}
+		}
+	}
 	if !full || p.Env == nil {
 		p.Env = []rpc.EnvVar{}
 	}
@@ -149,7 +157,14 @@ func (c *Core) checkConflicts(ctx context.Context, s rpc.ProjectSettings) error 
 	return nil
 }
 
-func (c *Core) projectsList(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.ProjectListResp, error) {
+// projectsList lists the Go projects, the Python ones (Runtime "python")
+// or all of them ("all").
+func (c *Core) projectsList(ctx context.Context, _ *rpc.Call, req *rpc.ProjectListReq) (*rpc.ProjectListResp, error) {
+	switch req.Runtime {
+	case "", goapp.RuntimePython, "all":
+	default:
+		return nil, rpc.Invalid("Loại project không hợp lệ")
+	}
 	all, err := c.allProjects(ctx)
 	if err != nil {
 		return nil, err
@@ -158,7 +173,9 @@ func (c *Core) projectsList(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rp
 	used := map[int]bool{}
 	for _, r := range all {
 		used[r.s.Port] = true
-		out.Projects = append(out.Projects, c.view(ctx, r.s, r.created, false))
+		if req.Runtime == "all" || r.s.Runtime == req.Runtime {
+			out.Projects = append(out.Projects, c.view(ctx, r.s, r.created, false))
+		}
 	}
 	if v, ok, _ := c.db.Setting(ctx, store.KeyPanelPort); ok {
 		if p, err := strconv.Atoi(v); err == nil {
@@ -172,6 +189,10 @@ func (c *Core) projectsList(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rp
 	c.mu.RLock()
 	out.Defaults = rpc.ProjectDefaults{MemoryMaxMB: c.plan.GoApp.MemoryMaxMB, CPUCores: max(c.hw.Cores, 1), NextPort: next, Root: goapp.Root}
 	c.mu.RUnlock()
+	out.Defaults.Pythons = []string{}
+	for _, v := range c.py.Installed() {
+		out.Defaults.Pythons = append(out.Defaults.Pythons, v.Minor)
+	}
 	return out, nil
 }
 
@@ -185,6 +206,13 @@ func (c *Core) projectsGet(ctx context.Context, _ *rpc.Call, req *rpc.ProjectNam
 }
 
 func describe(s rpc.ProjectSettings) string {
+	if s.Runtime == goapp.RuntimePython {
+		what := s.Start + " " + s.App
+		if s.Start == goapp.StartCommand {
+			what = "python " + strings.Join(s.Args, " ")
+		}
+		return "Python " + s.Python + ", " + what + " trong " + s.Dir + ", port " + strconv.Itoa(s.Port) + ", sandbox " + s.Sandbox
+	}
 	return "chạy " + s.Exec + " trong " + s.Dir + ", port " + strconv.Itoa(s.Port) + ", sandbox " + s.Sandbox
 }
 

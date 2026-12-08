@@ -658,7 +658,27 @@ export interface ProjectSettings {
   /** 100 = one core, 0 = no limit */
   cpu_quota_pct: number
   allow_jit: boolean
+  /**
+   * "" = a Go program (`exec`); "python" = runs from `dir` with its own environment (dir/.venv).
+   * The fields below are for Python projects only.
+   */
+  runtime?: ProjectRuntime | (string & {})
+  /** minor version, "3.13" */
+  python?: string
+  /** gunicorn (WSGI: Flask, Django), uvicorn (ASGI: FastAPI), or command: python runs `args` */
+  start?: PythonStart | (string & {})
+  /** "module:object" or "module:factory()", for gunicorn/uvicorn */
+  app?: string
+  /** 0 = from the CPU and memory */
+  workers?: number
+  /** folders inside `dir` the running app may write (the rest is read-only); default ["data"] */
+  writable?: string[]
+  /** install ready-made wheels only */
+  no_build?: boolean
 }
+
+export type ProjectRuntime = '' | 'python'
+export type PythonStart = 'gunicorn' | 'uvicorn' | 'command'
 
 /** no_binary: the file `exec` names does not exist, or is not a Linux program for this machine. */
 export type ProjectState = 'running' | 'starting' | 'stopped' | 'failed' | 'no_binary'
@@ -685,6 +705,10 @@ export interface Project extends ProjectSettings {
   user: string
   created_at: number
   status: ProjectStatus
+  /** Python projects: the version in its environment ("" before the first install) */
+  venv_python?: string
+  /** Python projects: the latest package install */
+  job?: Job | null
 }
 
 export interface ProjectDefaults {
@@ -693,6 +717,30 @@ export interface ProjectDefaults {
   next_port: number
   /** the only directory projects (and the file manager) live in */
   root: string
+  /** installed Python versions (minor, newest first) */
+  pythons?: string[]
+}
+
+/** An installed Python: `upgrade` is a newer release of it ("" = up to date); `projects` use it. */
+export interface PythonVersion {
+  version: string
+  minor: string
+  upgrade: string
+  projects: string[]
+}
+
+/**
+ * Python for Python projects. `uv`: the installed uv ("" = none yet, installing a Python
+ * installs it first). `available`: the newest release of each version (or just minor
+ * versions before uv is there).
+ */
+export interface PythonInfo {
+  uv: string
+  uv_wanted: string
+  dir: string
+  installed: PythonVersion[]
+  available: string[]
+  job: Job | null
 }
 
 export interface ProjectListResp {

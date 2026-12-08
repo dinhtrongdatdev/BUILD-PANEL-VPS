@@ -36,8 +36,8 @@ export const KINDS: KindInfo[] = [
   },
   {
     value: 'project',
-    label: 'Go project',
-    desc: 'Tới một Go project của panel; website tự theo port của project.',
+    label: 'Project',
+    desc: 'Tới một Go project hoặc Python project của panel; website tự theo port của project.',
     icon: 'box',
   },
 ]
@@ -50,7 +50,7 @@ export function kindText(s: Pick<SiteSettings, 'kind' | 'project'>): string {
     case 'proxy':
       return 'Proxy'
     case 'project':
-      return s.project ? `Go project ${s.project}` : 'Go project'
+      return s.project ? `Project ${s.project}` : 'Project'
     default:
       return s.kind || 'Không rõ'
   }

@@ -13,6 +13,7 @@ import (
 
 	"vpanel/internal/goapp"
 	"vpanel/internal/procwatch"
+	"vpanel/internal/pyrt"
 	"vpanel/internal/rpc"
 )
 
@@ -69,9 +70,17 @@ func (c *Core) portHolders(s rpc.ProjectSettings) []procwatch.Holder {
 	return out
 }
 
-// leftover: the project's program, or running as the project's user.
+// leftover: the project's program, or running as the project's user. A
+// Python project's program is the shared interpreter: the process must
+// also work in the project's folder and not be another project's service.
 func (c *Core) leftover(h procwatch.Holder, s rpc.ProjectSettings) bool {
-	if strings.TrimSuffix(h.Exe, " (deleted)") == c.apps.ExecPath(s.Exec) {
+	exe := strings.TrimSuffix(h.Exe, " (deleted)")
+	if s.Runtime == goapp.RuntimePython {
+		if strings.HasPrefix(exe, pyrt.PythonDir+"/") && !strings.HasPrefix(h.Unit, "vpanel-app-") &&
+			h.Cwd != "" && goapp.Contains(c.apps.ExecPath(s.Dir), h.Cwd) {
+			return true
+		}
+	} else if exe == c.apps.ExecPath(s.Exec) {
 		return true
 	}
 	if u, err := user.Lookup(goapp.UserName(s.Name)); err == nil {

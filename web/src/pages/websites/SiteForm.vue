@@ -74,7 +74,7 @@ async function loadProjects(): Promise<void> {
   loadingProjects = true
   projectsError.value = ''
   try {
-    projects.value = (await api.projects()).projects
+    projects.value = (await api.projects(undefined, 'all')).projects
   } catch (e) {
     if (!isHandled(e)) projectsError.value = errorMessage(e)
   } finally {
@@ -97,7 +97,8 @@ const projectMissing = computed(
 const chosenProject = computed(() => projects.value?.find((p) => p.name === props.form.project) ?? null)
 
 function projectLabel(p: Project): string {
-  return `${p.name} · port ${p.port} · ${stateInfo(p.status.state).label}`
+  const kind = p.runtime === 'python' ? `Python ${p.python}` : 'Go'
+  return `${p.name} (${kind}) · port ${p.port} · ${stateInfo(p.status.state).label}`
 }
 
 // ---- advanced settings: opened by themselves when one of them is wrong ----
@@ -199,8 +200,8 @@ function onAdvToggle(e: Event): void {
       <FormField
         v-if="!projects || projects.length > 0 || form.project"
         v-slot="f"
-        label="Go project"
-        :error="errors.project || (projectMissing ? `Không còn Go project nào tên “${form.project}”.` : '')"
+        label="Project (Go hoặc Python)"
+        :error="errors.project || (projectMissing ? `Không còn project nào tên “${form.project}”.` : '')"
         :hint="
           chosenProject
             ? `Website gửi truy cập tới 127.0.0.1:${chosenProject.port}; đổi port của project thì website tự theo.`
@@ -226,8 +227,9 @@ function onAdvToggle(e: Event): void {
       </FormField>
       <div v-else class="noproj">
         <p>
-          Chưa có Go project nào. Tạo project ở trang
-          <RouterLink :to="{ name: 'projects' }">Go Project</RouterLink> trước, rồi quay lại đây.
+          Chưa có project nào. Tạo project ở trang
+          <RouterLink :to="{ name: 'projects' }">Go Project</RouterLink> hoặc
+          <RouterLink :to="{ name: 'python-projects' }">Python Project</RouterLink> trước, rồi quay lại đây.
         </p>
       </div>
       <p v-if="projectsError" class="field-error" role="alert">

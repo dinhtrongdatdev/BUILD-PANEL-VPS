@@ -55,6 +55,7 @@ import type {
   ProjectLogsResp,
   ProjectSettings,
   ProjectStatus,
+  PythonInfo,
   RecoveryCodesResp,
   RedisSettingsReq,
   RedisStatus,
@@ -116,6 +117,11 @@ function project(p: Project): Project {
   p.env = list(p.env)
   p.exec = p.exec || ''
   p.dir = p.dir || ''
+  if (p.runtime === 'python') {
+    p.writable = list(p.writable)
+    p.venv_python = p.venv_python || ''
+    p.job = p.job ?? null
+  }
   return p
 }
 
@@ -576,12 +582,30 @@ export const api = {
   firewallRollback: async () => firewallRules(await post<FirewallRules>('/api/firewall/rollback', {})),
 
   // ---- Go projects ----
-  /** In the list, `env` is not filled (it arrives as []). */
-  projects: async (opts?: RequestOptions): Promise<ProjectListResp> => {
-    const r = await get<ProjectListResp>('/api/projects', undefined, opts)
+  /** In the list, `env` is not filled (it arrives as []). Go projects by default; `runtime` "python" or "all". */
+  projects: async (opts?: RequestOptions, runtime?: 'python' | 'all'): Promise<ProjectListResp> => {
+    const r = await get<ProjectListResp>('/api/projects', runtime ? { runtime } : undefined, opts)
     r.projects = list(r.projects).map(project)
+    r.defaults.pythons = list(r.defaults.pythons)
     return r
   },
+  /** Python projects: makes the environment and installs the packages (a job), then restarts it. */
+  projectPythonInstall: (name: string) => post<JobStartResp>(projectUrl(name, '/python-install')),
+  python: async (opts?: RequestOptions): Promise<PythonInfo> => {
+    const r = await get<PythonInfo>('/api/python', undefined, opts)
+    return {
+      uv: r.uv || '',
+      uv_wanted: r.uv_wanted || '',
+      dir: r.dir || '',
+      installed: list(r.installed).map((v) => ({ ...v, upgrade: v.upgrade || '', projects: list(v.projects) })),
+      available: list(r.available),
+      job: r.job ?? null,
+    }
+  },
+  /** `version` is a minor version ("3.13"); each answers with a job. Uninstalling needs 2FA. */
+  installPython: (version: string) => post<JobStartResp>('/api/python/install', { version }),
+  upgradePython: (version: string) => post<JobStartResp>('/api/python/upgrade', { version }),
+  uninstallPython: (version: string) => post<JobStartResp>('/api/python/uninstall', { version }),
   project: async (name: string, opts?: RequestOptions) => project(await get<Project>(projectUrl(name), undefined, opts)),
   createProject: async (settings: ProjectSettings) => project(await post<Project>('/api/projects', settings)),
   updateProject: async (name: string, settings: ProjectSettings) => project(await post<Project>(projectUrl(name), settings)),
