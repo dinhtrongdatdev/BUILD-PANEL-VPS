@@ -10,7 +10,12 @@ import FormField from '../../components/ui/FormField.vue'
 
 // "Phân quyền": the octal mode and the rwx boxes show the same nine bits and
 // follow each other; the owner is one of the names the server offers.
-const props = defineProps<{ open: boolean; entry: FileEntry | null }>()
+const props = defineProps<{
+  open: boolean
+  entry: FileEntry | null
+  /** opened as "Chủ sở hữu": start on the owner instead of the mode */
+  focusOwner?: boolean
+}>()
 const emit = defineEmits<{ close: []; done: [] }>()
 
 const WHO = ['Chủ sở hữu', 'Nhóm', 'Người khác']
@@ -133,7 +138,13 @@ function close(): void {
           />
         </FormField>
         <FormField v-slot="f" label="Chủ sở hữu" hint="Nhóm đổi theo nhóm riêng của user này.">
-          <select :id="f.id" v-model="owner" class="input" :aria-describedby="f.describedby">
+          <select
+            :id="f.id"
+            v-model="owner"
+            class="input"
+            :aria-describedby="f.describedby"
+            :data-autofocus="focusOwner || undefined"
+          >
             <option v-for="o in owners" :key="o" :value="o">{{ o }}</option>
           </select>
         </FormField>

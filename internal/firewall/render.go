@@ -26,6 +26,7 @@ type Config struct {
 	WebPorts     []int    `json:"web_ports"`
 	PanelPort    int      `json:"panel_port"`
 	PanelAllow   []string `json:"panel_allow"` // addresses/CIDRs allowed to reach the panel; empty = anyone
+	Deny         []string `json:"deny"`        // addresses/CIDRs dropped on every port
 	Extra        []Rule   `json:"extra"`
 	SSHRateLimit bool     `json:"ssh_rate_limit"`
 }
@@ -77,6 +78,21 @@ func (c Config) Normalize() (Config, error) {
 			return out, err
 		}
 		out.PanelAllow = append(out.PanelAllow, p.String())
+	}
+	out.Deny = nil
+	seenDeny := map[string]bool{}
+	for _, s := range c.Deny {
+		p, err := validate.Prefix(s)
+		if err != nil {
+			return out, err
+		}
+		if p.Bits() == 0 {
+			return out, errors.New("firewall: không thể chặn toàn bộ Internet (/0)")
+		}
+		if !seenDeny[p.String()] {
+			seenDeny[p.String()] = true
+			out.Deny = append(out.Deny, p.String())
+		}
 	}
 	out.Extra = nil
 	for _, r := range c.Extra {
@@ -186,11 +202,34 @@ func Render(c Config) (string, error) {
 		}
 		w("\t}")
 	}
+	d4, d6 := splitFamilies(c.Deny)
+	if len(c.Deny) > 0 {
+		w("\tset deny4 {")
+		w("\t\ttype ipv4_addr")
+		w("\t\tflags interval")
+		if len(d4) > 0 {
+			w("\t\telements = { %s }", strings.Join(d4, ", "))
+		}
+		w("\t}")
+		w("\tset deny6 {")
+		w("\t\ttype ipv6_addr")
+		w("\t\tflags interval")
+		if len(d6) > 0 {
+			w("\t\telements = { %s }", strings.Join(d6, ", "))
+		}
+		w("\t}")
+	}
 	w("")
 	w("\tchain input {")
 	w("\t\ttype filter hook input priority filter; policy drop;")
 	w("")
 	w("\t\tiif \"lo\" accept")
+	if len(c.Deny) > 0 {
+		// Before the established rule: a denied address loses its open
+		// connections too.
+		w("\t\tip saddr @deny4 drop")
+		w("\t\tip6 saddr @deny6 drop")
+	}
 	w("\t\tct state established,related accept")
 	w("\t\tct state invalid drop")
 	w("")

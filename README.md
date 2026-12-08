@@ -20,6 +20,11 @@ Hệ điều hành hỗ trợ: **Ubuntu 24.04 / 26.04 LTS**.
 
 - **Tự cập nhật panel**: Cài đặt → Cập nhật panel hiện bản mới trên GitHub, cập nhật bằng một nút (cần nhập lại mã 2FA). Panel tải bản phát hành, kiểm tra SHA-256, giữ bản cũ ở `/usr/local/bin/vpanel.prev`, sao lưu cơ sở dữ liệu panel rồi khởi động lại; nếu bản mới không chạy ổn định thì tự quay lại bản cũ. Có thể bật tự động cập nhật mỗi ngày vào một giờ chọn trước (mặc định tắt). Nhật ký lần cập nhật gần nhất: `/var/lib/vpanel/update/update.log`.
 
+- **Nhật ký**: thao tác trên panel, lịch sử đăng nhập, nhật ký hệ thống (toàn bộ journal; lọc theo dịch vụ, mức độ, từ khóa; kernel; đăng nhập & quyền) và request tới panel, theo dõi trực tiếp.
+- **Bảo mật**: thêm/sửa/xóa luật mở port, giới hạn IP được vào panel, chặn IP vĩnh viễn, chặn IP có thời hạn. Mỗi thay đổi tường lửa có hiệu lực ngay và tự hoàn tác sau 2 phút nếu không bấm Xác nhận; thay đổi khiến chính bạn bị khóa ngoài sẽ bị từ chối.
+- **Mật khẩu root** của VPS đổi được trong Cài đặt (cần 2FA; tự đặt hoặc tạo ngẫu nhiên).
+- **Quản lý file**: menu chuột phải (nhấn giữ trên điện thoại) và phím tắt Delete, F2, Ctrl+C/X/V/A.
+
 Chưa có (theo thứ tự sẽ làm): phpMyAdmin, gắn domain + nginx + SSL tự gia hạn, báo cáo ngày/tuần.
 
 Go app nghe ở `127.0.0.1:$PORT` (panel đặt biến `PORT`). Cho tới khi có phần gắn domain, app chưa truy cập được từ Internet.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { ApiError, errorMessage, isHandled } from '../api/http'
@@ -7,6 +7,7 @@ import type { FileEntry, Project } from '../api/types'
 import AlertBox from '../components/ui/AlertBox.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
+import ContextMenu, { type MenuAt } from '../components/ui/ContextMenu.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import SkeletonRows from '../components/ui/SkeletonRows.vue'
@@ -20,9 +21,17 @@ import FileDeleteDialog from './files/FileDeleteDialog.vue'
 import FileEditor from './files/FileEditor.vue'
 import FileNameDialog, { type NameKind } from './files/FileNameDialog.vue'
 import FilePermDialog from './files/FilePermDialog.vue'
-import FileRowMenu, { type RowAction } from './files/FileRowMenu.vue'
 import FileTrashDialog from './files/FileTrashDialog.vue'
 import {
+  entryMenu,
+  type FileAction,
+  folderMenu,
+  hasTextSelection,
+  isTypingTarget,
+  keyCommand,
+} from './files/menu'
+import {
+  baseName,
   cleanPath,
   crumbs,
   entryIcon,
@@ -137,9 +146,13 @@ let anchorIndex = -1
 const chosen = computed(() => sorted.value.filter((e) => selected.value.has(e.path)))
 const allSelected = computed(() => sorted.value.length > 0 && chosen.value.length === sorted.value.length)
 
+function selectAll(): void {
+  for (const e of sorted.value) selected.value.add(e.path)
+}
+
 function toggleAll(): void {
   if (allSelected.value) selected.value.clear()
-  else for (const e of sorted.value) selected.value.add(e.path)
+  else selectAll()
 }
 
 function toggle(index: number, ev: MouseEvent): void {
@@ -187,7 +200,8 @@ function onSaved(saved: string): void {
 const naming = reactive({ open: false, kind: 'mkdir' as NameKind, entry: null as FileEntry | null })
 const deleting = reactive({ open: false, entries: [] as FileEntry[], permanent: false })
 const archiving = reactive({ open: false, mode: 'compress' as 'compress' | 'extract', entries: [] as FileEntry[] })
-const perms = reactive({ open: false, entry: null as FileEntry | null })
+/** owner: opened as "Chủ sở hữu" (same dialog, the owner field first) */
+const perms = reactive({ open: false, entry: null as FileEntry | null, owner: false })
 const trashOpen = ref(false)
 
 function startNaming(kind: NameKind, entry: FileEntry | null = null): void {
@@ -233,8 +247,8 @@ function onPermsDone(): void {
 
 // ---- copy / cut / paste ----
 
-function pickUp(mode: 'copy' | 'cut'): void {
-  const paths = chosen.value.map((e) => e.path)
+function pickUp(mode: 'copy' | 'cut', list: FileEntry[] = chosen.value): void {
+  const paths = list.map((e) => e.path)
   if (!paths.length) return
   setClipboard(mode, paths)
   selected.value.clear()
@@ -243,10 +257,10 @@ function pickUp(mode: 'copy' | 'cut'): void {
 
 const pasting = ref(false)
 
-async function paste(): Promise<void> {
+/** Into the folder being shown, or `dest` (a folder of it that was right-clicked). */
+async function paste(dest: string = path.value): Promise<void> {
   if (pasting.value || !clipboard.paths.length) return
   const { mode, paths } = clipboard
-  const dest = path.value
   const run = (overwrite: boolean): Promise<unknown> =>
     mode === 'cut' ? api.fileMove(paths, dest, overwrite) : api.fileCopy(paths, dest, overwrite)
   pasting.value = true
@@ -347,25 +361,285 @@ watch(
   },
 )
 
-// ---- the "⋮" menu of a row ----
+// ---- the menu: right-click, long press, Shift+F10 / the menu key, the "⋮" of a row ----
 
-const menuEntry = shallowRef<FileEntry | null>(null)
-const menuAnchor = shallowRef<HTMLElement | null>(null)
+interface MenuState {
+  /** what it is about; [] = the folder itself (empty space was right-clicked) */
+  entries: FileEntry[]
+  at: MenuAt
+  align: 'start' | 'end'
+  /** it closes when this moves (the list scrolled) */
+  anchor: HTMLElement
+  /** where focus goes back to */
+  returnTo: HTMLElement
+  /** the "⋮" button that opened it */
+  trigger: HTMLElement | null
+  /** "Dán" into this folder: the one right-clicked, or the one shown */
+  pasteDir: string
+}
 
-function toggleMenu(e: FileEntry, ev: MouseEvent): void {
-  if (menuEntry.value?.path === e.path) {
-    closeMenu(false)
-    return
+const menu = shallowRef<MenuState | null>(null)
+/** the list (rows and the empty space under them) */
+const listEl = ref<HTMLElement | null>(null)
+
+const menuGroups = computed(() => {
+  const m = menu.value
+  if (!m) return []
+  const clip = clipboard.paths.length
+  if (!m.entries.length) return folderMenu({ clip, canSelectAll: sorted.value.length > 0 })
+  return entryMenu(m.entries, { clip, pasteInto: m.pasteDir === path.value ? '' : baseName(m.pasteDir) })
+})
+
+const menuLabel = computed(() => {
+  const list = menu.value?.entries ?? []
+  if (!list.length) return `Thao tác trong ${shownPath(path.value)}`
+  return list.length === 1 ? `Thao tác với ${list[0].name}` : `Thao tác với ${list.length} mục đã chọn`
+})
+
+function openMenu(
+  entries: FileEntry[],
+  at: MenuAt,
+  o: { anchor: HTMLElement; returnTo?: HTMLElement; align?: 'start' | 'end'; trigger?: HTMLElement },
+): void {
+  const one = entries.length === 1 ? entries[0] : null
+  // a folder right-clicked on its own takes what is pasted (unless it is itself on the clipboard)
+  const into = one?.type === 'dir' && !clipboard.paths.includes(one.path) ? one.path : path.value
+  menu.value = {
+    entries,
+    at,
+    align: o.align ?? 'start',
+    anchor: o.anchor,
+    returnTo: o.returnTo ?? o.anchor,
+    trigger: o.trigger ?? null,
+    pasteDir: into,
   }
-  menuAnchor.value = ev.currentTarget as HTMLElement
-  menuEntry.value = e
 }
 
 function closeMenu(returnFocus: boolean): void {
-  const anchor = menuAnchor.value
-  menuEntry.value = null
-  menuAnchor.value = null
-  if (returnFocus) anchor?.focus()
+  const m = menu.value
+  if (!m) return
+  menu.value = null
+  if (returnFocus && m.returnTo.isConnected) m.returnTo.focus()
+}
+
+/** the menu is open from the "⋮" of this row */
+function menuButtonOf(p: string): boolean {
+  const m = menu.value
+  return !!m?.trigger && m.entries[0]?.path === p
+}
+
+function toggleMenu(e: FileEntry, ev: MouseEvent): void {
+  const btn = ev.currentTarget as HTMLElement
+  if (menu.value?.trigger === btn) {
+    closeMenu(false)
+    return
+  }
+  // the "⋮" of a row is about that row only, whatever is ticked
+  openMenu([e], btn.getBoundingClientRect(), { anchor: btn, trigger: btn, align: 'end' })
+}
+
+function pointAt(x: number, y: number): MenuAt {
+  return { left: x, top: y, width: 0, height: 0 }
+}
+
+/** The row an event happened in. */
+function rowOf(target: EventTarget | null): { entry: FileEntry; el: HTMLElement; index: number } | null {
+  const el = target instanceof Element ? target.closest<HTMLElement>('tr[data-path]') : null
+  if (!el) return null
+  const index = sorted.value.findIndex((e) => e.path === el.dataset.path)
+  return index < 0 ? null : { entry: sorted.value[index], el, index }
+}
+
+/** A right-clicked row joins nothing: it becomes the selection, unless it is already part of it. */
+function selectForMenu(row: { entry: FileEntry; index: number }): FileEntry[] {
+  if (!selected.value.has(row.entry.path)) {
+    selected.value.clear()
+    selected.value.add(row.entry.path)
+    anchorIndex = row.index
+  }
+  return chosen.value
+}
+
+/**
+ * Selects the row for its menu. Ticking the first row brings up the selection
+ * bar above the list, which pushes the row down: the page is scrolled by as
+ * much (as far as it can be), so the row stays where it was clicked. Resolves
+ * with the shift that is left, or null when the row has gone meanwhile.
+ */
+async function selectRowForMenu(row: { entry: FileEntry; el: HTMLElement; index: number }): Promise<{
+  entries: FileEntry[]
+  shift: number
+} | null> {
+  const before = row.el.getBoundingClientRect().top
+  const entries = selectForMenu(row)
+  await nextTick()
+  if (!row.el.isConnected) return null
+  let shift = row.el.getBoundingClientRect().top - before
+  if (Math.abs(shift) >= 1) {
+    window.scrollBy(0, shift)
+    shift = row.el.getBoundingClientRect().top - before
+  }
+  return { entries, shift }
+}
+
+/** A menu at a point of the list: for the row there, or for the folder. */
+async function openMenuAt(target: EventTarget | null, x: number, y: number): Promise<void> {
+  const list = listEl.value
+  if (!list) return
+  const row = rowOf(target)
+  if (!row) {
+    openMenu([], pointAt(x, y), { anchor: list })
+    return
+  }
+  const r = await selectRowForMenu(row)
+  if (r) openMenu(r.entries, pointAt(x, y + r.shift), { anchor: row.el })
+}
+
+/** Shift+F10 / the menu key: for the focused row, under it; else for the folder. */
+async function openMenuFromKeys(target: EventTarget | null): Promise<void> {
+  const list = listEl.value
+  if (!list) return
+  const focused = target instanceof HTMLElement && list.contains(target) ? target : list
+  const row = rowOf(focused)
+  if (row) {
+    const r = await selectRowForMenu(row)
+    if (!r) return
+    const under = focused === row.el ? (row.el.querySelector<HTMLElement>('.fname') ?? row.el) : focused
+    openMenu(r.entries, under.getBoundingClientRect(), { anchor: row.el, returnTo: focused })
+  } else if (focused === list) {
+    const r = list.getBoundingClientRect()
+    openMenu([], pointAt(r.left + 16, Math.max(r.top, 0) + 16), { anchor: list })
+  } else {
+    openMenu([], focused.getBoundingClientRect(), { anchor: list, returnTo: focused })
+  }
+}
+
+/** until then, a contextmenu event is the one of a key already handled */
+let keyMenuUntil = 0
+
+function onContextMenu(ev: MouseEvent): void {
+  ev.preventDefault()
+  if (press) {
+    // Android reports a long press as a contextmenu event too
+    firePress()
+    return
+  }
+  if (Date.now() < keyMenuUntil) return
+  // from the keyboard, in browsers that do not give the key to keydown first
+  if (ev.clientX === 0 && ev.clientY === 0) void openMenuFromKeys(ev.target)
+  else void openMenuAt(ev.target, ev.clientX, ev.clientY)
+}
+
+// ---- touch: a long press opens the menu (and the tap that ends it does nothing) ----
+
+const LONG_PRESS_MS = 500
+/** a finger that moves further than this is scrolling */
+const PRESS_SLOP = 10
+
+let press: { x: number; y: number; target: EventTarget | null; timer: number; fired: boolean } | null = null
+/** the click that follows ends a long press, or closes the menu: it must not open anything */
+let swallowClick = false
+
+function cancelPress(): void {
+  if (press) window.clearTimeout(press.timer)
+  press = null
+}
+
+function firePress(): void {
+  const p = press
+  if (!p || p.fired) return
+  window.clearTimeout(p.timer)
+  p.fired = true
+  swallowClick = true
+  void openMenuAt(p.target, p.x, p.y)
+}
+
+function onPointerDown(ev: PointerEvent): void {
+  cancelPress()
+  // a press that closes the open menu only closes it ("⋮" toggles it itself)
+  swallowClick = !!menu.value && ev.button === 0 && !menu.value.trigger?.contains(ev.target as Node)
+  if (ev.pointerType !== 'touch' || !ev.isPrimary) return
+  press = {
+    x: ev.clientX,
+    y: ev.clientY,
+    target: ev.target,
+    fired: false,
+    timer: window.setTimeout(firePress, LONG_PRESS_MS),
+  }
+}
+
+function onPointerMove(ev: PointerEvent): void {
+  if (press && !press.fired && Math.hypot(ev.clientX - press.x, ev.clientY - press.y) > PRESS_SLOP) cancelPress()
+}
+
+function onPointerUp(): void {
+  cancelPress()
+  // the click comes right after pointerup; if it does not come, forget it
+  if (swallowClick) window.setTimeout(() => (swallowClick = false), 400)
+}
+
+function onListClick(ev: MouseEvent): void {
+  if (!swallowClick) return
+  swallowClick = false
+  ev.preventDefault()
+  ev.stopPropagation()
+}
+
+onBeforeUnmount(cancelPress)
+
+// ---- keyboard, while focus is in the list ----
+
+function onListKeydown(ev: KeyboardEvent): void {
+  if (ev.defaultPrevented || ev.isComposing || isTypingTarget(ev.target)) return
+  const cmd = keyCommand(ev)
+  if (!cmd) return
+  const row = rowOf(ev.target)
+  if (cmd === 'menu') {
+    ev.preventDefault()
+    keyMenuUntil = Date.now() + 600
+    void openMenuFromKeys(ev.target)
+    return
+  }
+  if (cmd === 'open') {
+    // on the row itself; the name (a link or button) opens on Enter by itself
+    if (!row || ev.target !== row.el || (row.entry.type !== 'dir' && row.entry.type !== 'file')) return
+    ev.preventDefault()
+    openEntry(row.entry)
+    return
+  }
+  if (cmd === 'copy' && hasTextSelection()) return
+  // the focused row if it is not ticked, else what is ticked
+  const list = row && !selected.value.has(row.entry.path) ? [row.entry] : chosen.value
+  switch (cmd) {
+    case 'selectall':
+      if (!sorted.value.length) return
+      ev.preventDefault()
+      selectAll()
+      break
+    case 'paste':
+      if (!clipboard.paths.length) return
+      ev.preventDefault()
+      void paste()
+      break
+    case 'copy':
+    case 'cut':
+      if (!list.length) return
+      ev.preventDefault()
+      pickUp(cmd, list)
+      break
+    case 'rename': {
+      const one = row?.entry ?? (chosen.value.length === 1 ? chosen.value[0] : null)
+      if (!one) return
+      ev.preventDefault()
+      startNaming('rename', one)
+      break
+    }
+    case 'delete':
+      if (!list.length) return
+      ev.preventDefault()
+      startDelete(list, ev.shiftKey)
+      break
+  }
 }
 
 async function showSize(e: FileEntry): Promise<void> {
@@ -403,37 +677,70 @@ function onProjectCreated(p: Project): void {
   void router.push({ name: 'project-detail', params: { name: p.name } })
 }
 
-async function onMenuPick(action: RowAction, e: FileEntry): Promise<void> {
-  closeMenu(false)
+async function onMenuPick(action: FileAction, ev: MouseEvent): Promise<void> {
+  const m = menu.value
+  if (!m) return
+  const list = m.entries
+  const one = list.length === 1 ? list[0] : null
+  // focus back on the row first: a dialog opened next returns it there when it closes
+  closeMenu(true)
   switch (action) {
     case 'open':
-      if (e.type === 'dir') void router.push(folderRoute(e.path))
-      else editing.value = e.path
-      break
-    case 'rename':
-      startNaming('rename', e)
-      break
-    case 'copypath':
-      if (await copyText(e.path)) toast.success('Đã chép đường dẫn')
-      else toast.error('Không chép được đường dẫn')
-      break
-    case 'perms':
-      Object.assign(perms, { open: true, entry: e })
-      break
-    case 'extract':
-      startArchive('extract', [e])
-      break
-    case 'size':
-      void showSize(e)
+      if (one) openEntry(one)
       break
     case 'download':
-      download([e])
+      download(list)
+      break
+    case 'rename':
+      if (one) startNaming('rename', one)
+      break
+    case 'copy':
+    case 'cut':
+      pickUp(action, list)
+      break
+    case 'paste':
+      void paste(m.pasteDir)
+      break
+    case 'compress':
+      startArchive('compress', list)
+      break
+    case 'extract':
+      if (one) startArchive('extract', [one])
+      break
+    case 'perms':
+    case 'owner':
+      if (one) Object.assign(perms, { open: true, entry: one, owner: action === 'owner' })
+      break
+    case 'copypath': {
+      const text = list.map((e) => e.path).join('\n')
+      if (await copyText(text)) toast.success(list.length > 1 ? `Đã chép ${list.length} đường dẫn` : 'Đã chép đường dẫn')
+      else toast.error('Không chép được đường dẫn')
+      break
+    }
+    case 'size':
+      if (one) void showSize(one)
       break
     case 'project':
-      void startProject(e)
+      if (one) void startProject(one)
       break
     case 'delete':
-      startDelete([e], false)
+      // Shift: for good, as with the "Xóa" button of the selection bar
+      startDelete(list, ev.shiftKey)
+      break
+    case 'newfile':
+      startNaming('newfile')
+      break
+    case 'mkdir':
+      startNaming('mkdir')
+      break
+    case 'upload':
+      picker.value?.click()
+      break
+    case 'refresh':
+      void load()
+      break
+    case 'selectall':
+      selectAll()
       break
   }
 }
@@ -454,6 +761,7 @@ watch(
     anchorIndex = -1
     dirSizes.value = {}
     closeMenu(false)
+    cancelPress()
     searchText.value = query.value
     void load()
   },
@@ -514,7 +822,7 @@ watch(
             Làm mới
           </BaseButton>
           <template v-if="clipboard.paths.length">
-            <BaseButton :loading="pasting" @click="paste">
+            <BaseButton :loading="pasting" @click="paste()">
               <template #icon><AppIcon name="paste" :size="14" /></template>
               Dán ({{ clipboard.paths.length }})
             </BaseButton>
@@ -590,106 +898,138 @@ watch(
           <RouterLink v-if="path !== FILE_ROOT" class="btn btn-secondary btn-md" :to="folderRoute(FILE_ROOT)">Về wwwroot</RouterLink>
         </template>
       </EmptyState>
-      <EmptyState v-else-if="entries && entries.length === 0" :icon="query ? 'search' : 'folder'" :title="query ? 'Không tìm thấy mục nào' : 'Thư mục trống'">
-        {{
-          query
-            ? `Không có tệp hay thư mục nào có tên chứa “${query}”.`
-            : 'Kéo thả tệp vào đây, hoặc dùng “Tải lên”, “Thư mục mới”, “File mới”.'
-        }}
-      </EmptyState>
+      <!-- the list: right-click (long press) for the menu, keyboard shortcuts while focus is in it -->
+      <div
+        v-else
+        ref="listEl"
+        class="flist"
+        role="group"
+        aria-label="Danh sách tệp"
+        aria-describedby="flist-keys"
+        tabindex="-1"
+        @contextmenu="onContextMenu"
+        @keydown="onListKeydown"
+        @pointerdown="onPointerDown"
+        @pointermove="onPointerMove"
+        @pointerup="onPointerUp"
+        @pointercancel="onPointerUp"
+        @click.capture="onListClick"
+      >
+        <p id="flist-keys" class="sr-only">
+          Shift+F10 hoặc phím menu mở menu thao tác. Enter mở, F2 đổi tên, Delete xóa, Ctrl+C sao chép, Ctrl+X cắt,
+          Ctrl+V dán, Ctrl+A chọn tất cả.
+        </p>
+        <EmptyState
+          v-if="entries && entries.length === 0"
+          :icon="query ? 'search' : 'folder'"
+          :title="query ? 'Không tìm thấy mục nào' : 'Thư mục trống'"
+        >
+          {{
+            query
+              ? `Không có tệp hay thư mục nào có tên chứa “${query}”.`
+              : 'Kéo thả tệp vào đây, hoặc dùng “Tải lên”, “Thư mục mới”, “File mới”.'
+          }}
+        </EmptyState>
 
-      <div v-else class="table-wrap" :class="{ 'is-refreshing': loading && !!entries }" :aria-busy="loading">
-        <table class="table ftable">
-          <thead>
-            <tr>
-              <th scope="col" class="col-check">
-                <input
-                  type="checkbox"
-                  aria-label="Chọn tất cả"
-                  :checked="allSelected"
-                  :indeterminate.prop="chosen.length > 0 && !allSelected"
-                  :disabled="!entries"
-                  @change="toggleAll"
-                />
-              </th>
-              <th scope="col" :aria-sort="ariaSort('name')">
-                <button type="button" class="sort" @click="sortBy('name')">
-                  Tên
-                  <AppIcon v-if="sort.key === 'name'" :name="sort.asc ? 'arrow-up' : 'arrow-down'" :size="12" />
-                </button>
-              </th>
-              <th scope="col" class="is-num" :aria-sort="ariaSort('size')">
-                <button type="button" class="sort" @click="sortBy('size')">
-                  Kích thước
-                  <AppIcon v-if="sort.key === 'size'" :name="sort.asc ? 'arrow-up' : 'arrow-down'" :size="12" />
-                </button>
-              </th>
-              <th scope="col" class="col-perm" :aria-sort="ariaSort('mode')">
-                <button type="button" class="sort" @click="sortBy('mode')">
-                  Quyền
-                  <AppIcon v-if="sort.key === 'mode'" :name="sort.asc ? 'arrow-up' : 'arrow-down'" :size="12" />
-                </button>
-              </th>
-              <th scope="col" class="col-time" :aria-sort="ariaSort('mtime')">
-                <button type="button" class="sort" @click="sortBy('mtime')">
-                  Sửa lúc
-                  <AppIcon v-if="sort.key === 'mtime'" :name="sort.asc ? 'arrow-up' : 'arrow-down'" :size="12" />
-                </button>
-              </th>
-              <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            <template v-if="entries">
-              <tr
-                v-for="(e, i) in sorted"
-                :key="e.path"
-                :class="{ 'is-selected': selected.has(e.path), 'is-cut': cutPaths.has(e.path) }"
-              >
-                <td class="col-check">
+        <div v-else class="table-wrap" :class="{ 'is-refreshing': loading && !!entries }" :aria-busy="loading">
+          <table class="table ftable">
+            <thead>
+              <tr>
+                <th scope="col" class="col-check">
                   <input
                     type="checkbox"
-                    :aria-label="`Chọn ${e.name}`"
-                    :checked="selected.has(e.path)"
-                    @click="toggle(i, $event)"
+                    aria-label="Chọn tất cả"
+                    :checked="allSelected"
+                    :indeterminate.prop="chosen.length > 0 && !allSelected"
+                    :disabled="!entries"
+                    @change="toggleAll"
                   />
-                </td>
-                <td class="col-name">
-                  <span class="fname-row">
-                    <AppIcon :name="entryIcon(e)" :size="16" :class="`ficon is-${e.type}`" />
-                    <span class="sr-only">{{ typeLabel(e) }}:</span>
-                    <RouterLink v-if="e.type === 'dir'" class="fname" :to="folderRoute(e.path)">{{ e.name }}</RouterLink>
-                    <button v-else-if="e.type === 'file'" type="button" class="fname" @click="openEntry(e)">
-                      {{ e.name }}
-                    </button>
-                    <span v-else class="fname is-plain">{{ e.name }}</span>
-                  </span>
-                  <span v-if="e.link_target" class="cell-sub fsub">→ {{ e.link_target }}</span>
-                  <span v-if="query" class="cell-sub fsub">{{ shownPath(parentDir(e.path)) }}</span>
-                </td>
-                <td class="is-num">{{ sizeOf(e) }}</td>
-                <td class="col-perm" :title="e.mode">
-                  <span class="fperm">{{ e.perm }}</span>
-                  <span class="cell-sub">{{ e.owner }}:{{ e.group }}</span>
-                </td>
-                <td class="col-time is-nowrap is-num-left">{{ dateTime(e.mtime) }}</td>
-                <td class="is-action">
-                  <button
-                    type="button"
-                    class="icon-btn icon-btn-sm"
-                    aria-haspopup="menu"
-                    :aria-expanded="menuEntry?.path === e.path"
-                    :aria-label="`Thao tác với ${e.name}`"
-                    @click="toggleMenu(e, $event)"
-                  >
-                    <AppIcon name="more" />
+                </th>
+                <th scope="col" :aria-sort="ariaSort('name')">
+                  <button type="button" class="sort" @click="sortBy('name')">
+                    Tên
+                    <AppIcon v-if="sort.key === 'name'" :name="sort.asc ? 'arrow-up' : 'arrow-down'" :size="12" />
                   </button>
-                </td>
+                </th>
+                <th scope="col" class="is-num" :aria-sort="ariaSort('size')">
+                  <button type="button" class="sort" @click="sortBy('size')">
+                    Kích thước
+                    <AppIcon v-if="sort.key === 'size'" :name="sort.asc ? 'arrow-up' : 'arrow-down'" :size="12" />
+                  </button>
+                </th>
+                <th scope="col" class="col-perm" :aria-sort="ariaSort('mode')">
+                  <button type="button" class="sort" @click="sortBy('mode')">
+                    Quyền
+                    <AppIcon v-if="sort.key === 'mode'" :name="sort.asc ? 'arrow-up' : 'arrow-down'" :size="12" />
+                  </button>
+                </th>
+                <th scope="col" class="col-time" :aria-sort="ariaSort('mtime')">
+                  <button type="button" class="sort" @click="sortBy('mtime')">
+                    Sửa lúc
+                    <AppIcon v-if="sort.key === 'mtime'" :name="sort.asc ? 'arrow-up' : 'arrow-down'" :size="12" />
+                  </button>
+                </th>
+                <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
               </tr>
-            </template>
-            <SkeletonRows v-else :cols="6" :rows="8" />
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              <template v-if="entries">
+                <tr
+                  v-for="(e, i) in sorted"
+                  :key="e.path"
+                  :data-path="e.path"
+                  tabindex="-1"
+                  :class="{
+                    'is-selected': selected.has(e.path),
+                    'is-cut': cutPaths.has(e.path),
+                    'is-menu': menuButtonOf(e.path),
+                  }"
+                >
+                  <td class="col-check">
+                    <input
+                      type="checkbox"
+                      :aria-label="`Chọn ${e.name}`"
+                      :checked="selected.has(e.path)"
+                      @click="toggle(i, $event)"
+                    />
+                  </td>
+                  <td class="col-name">
+                    <span class="fname-row">
+                      <AppIcon :name="entryIcon(e)" :size="16" :class="`ficon is-${e.type}`" />
+                      <span class="sr-only">{{ typeLabel(e) }}:</span>
+                      <RouterLink v-if="e.type === 'dir'" class="fname" :to="folderRoute(e.path)">{{ e.name }}</RouterLink>
+                      <button v-else-if="e.type === 'file'" type="button" class="fname" @click="openEntry(e)">
+                        {{ e.name }}
+                      </button>
+                      <span v-else class="fname is-plain">{{ e.name }}</span>
+                    </span>
+                    <span v-if="e.link_target" class="cell-sub fsub">→ {{ e.link_target }}</span>
+                    <span v-if="query" class="cell-sub fsub">{{ shownPath(parentDir(e.path)) }}</span>
+                  </td>
+                  <td class="is-num">{{ sizeOf(e) }}</td>
+                  <td class="col-perm" :title="e.mode">
+                    <span class="fperm">{{ e.perm }}</span>
+                    <span class="cell-sub">{{ e.owner }}:{{ e.group }}</span>
+                  </td>
+                  <td class="col-time is-nowrap is-num-left">{{ dateTime(e.mtime) }}</td>
+                  <td class="is-action">
+                    <button
+                      type="button"
+                      class="icon-btn icon-btn-sm"
+                      aria-haspopup="menu"
+                      :aria-expanded="menuButtonOf(e.path)"
+                      :aria-label="`Thao tác với ${e.name}`"
+                      @click="toggleMenu(e, $event)"
+                    >
+                      <AppIcon name="more" />
+                    </button>
+                  </td>
+                </tr>
+              </template>
+              <SkeletonRows v-else :cols="6" :rows="8" />
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div v-if="dropping" class="drop-veil" aria-hidden="true">
@@ -698,7 +1038,17 @@ watch(
       </div>
     </section>
 
-    <FileRowMenu :entry="menuEntry" :anchor="menuAnchor" @close="closeMenu" @pick="onMenuPick" />
+    <ContextMenu
+      :groups="menuGroups"
+      :at="menu?.at ?? null"
+      :align="menu?.align"
+      :label="menuLabel"
+      :header="menu && menu.entries.length > 1 ? `${menu.entries.length} mục đã chọn` : ''"
+      :anchor="menu?.anchor"
+      :trigger="menu?.trigger"
+      @close="closeMenu"
+      @pick="onMenuPick"
+    />
 
     <FileNameDialog
       :open="naming.open"
@@ -723,7 +1073,13 @@ watch(
       @close="archiving.open = false"
       @done="onArchived"
     />
-    <FilePermDialog :open="perms.open" :entry="perms.entry" @close="perms.open = false" @done="onPermsDone" />
+    <FilePermDialog
+      :open="perms.open"
+      :entry="perms.entry"
+      :focus-owner="perms.owner"
+      @close="perms.open = false"
+      @done="onPermsDone"
+    />
     <FileTrashDialog :open="trashOpen" @close="trashOpen = false" @restored="load" />
     <FileEditor :path="editing" @close="editing = ''" @saved="onSaved" />
     <ProjectCreateDialog
@@ -847,6 +1203,53 @@ watch(
 }
 .ftable tr.is-selected td {
   background: var(--accent-soft);
+}
+/* the list reaches down to about the bottom of the window, so there is empty
+   space under the rows: right-click there for "Tạo file", "Dán"… */
+.flist {
+  position: relative;
+  min-height: max(200px, calc(100vh - 340px));
+  min-height: max(200px, calc(100dvh - 340px));
+  /* iOS: a long press opens our menu, not the link preview */
+  -webkit-touch-callout: none;
+}
+.flist:focus {
+  outline: none;
+}
+.flist:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+/* touch: a long press must not start selecting text */
+@media (hover: none) and (pointer: coarse) {
+  .flist {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+.ftable tbody tr:focus {
+  outline: none;
+}
+.ftable tbody tr:focus-visible td {
+  box-shadow:
+    inset 0 2px var(--focus),
+    inset 0 -2px var(--focus);
+}
+.ftable tbody tr:focus-visible td:first-child {
+  box-shadow:
+    inset 2px 0 var(--focus),
+    inset 0 2px var(--focus),
+    inset 0 -2px var(--focus);
+}
+.ftable tbody tr:focus-visible td:last-child {
+  box-shadow:
+    inset -2px 0 var(--focus),
+    inset 0 2px var(--focus),
+    inset 0 -2px var(--focus);
+}
+.ftable tr.is-menu td {
+  background: var(--surface-2);
 }
 .ftable tr.is-cut .col-name {
   opacity: 0.5;

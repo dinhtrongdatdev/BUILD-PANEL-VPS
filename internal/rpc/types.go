@@ -1026,3 +1026,166 @@ type UpdateStatus struct {
 type UpdateApplyReq struct {
 	Version string `json:"version"`
 }
+
+// ---- logs: the system journal and the panel's own requests ----
+
+const (
+	MLogsSystem   = "Logs.System"   // GET /api/logs/system?source=&unit=&priority=&q=&lines=&after=
+	MLogsUnits    = "Logs.Units"    // GET /api/logs/units
+	MLogsRequests = "Logs.Requests" // GET /api/logs/requests?q=&lines=&after=
+)
+
+// SystemLogsReq. Source: "all" (default), "kernel", "auth" (SSH, sudo, su,
+// logins) or "unit" (with Unit, one of Logs.Units). Priority "" = every
+// level, "0".."7" = that level and more severe (3 = errors, 4 = warnings).
+// Query is plain text (not a pattern), matched without case. After is the
+// cursor of a previous answer: only newer lines.
+type SystemLogsReq struct {
+	Source   string `json:"source"`
+	Unit     string `json:"unit"`
+	Priority string `json:"priority"`
+	Query    string `json:"q"`
+	Lines    int    `json:"lines"`
+	After    string `json:"after"`
+}
+
+// SystemLogEntry. Time is in milliseconds. Unit is the systemd unit when
+// known; Ident the program that wrote the line.
+type SystemLogEntry struct {
+	Time     int64  `json:"time"`
+	Priority int    `json:"priority"`
+	Unit     string `json:"unit"`
+	Ident    string `json:"ident"`
+	PID      int    `json:"pid"`
+	Message  string `json:"message"`
+}
+
+type SystemLogsResp struct {
+	Entries []SystemLogEntry `json:"entries"`
+	Cursor  string           `json:"cursor"`
+}
+
+// LogUnit is a unit offered in the filter. Group: "Panel", "Ứng dụng",
+// "Project", "Hệ thống".
+type LogUnit struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	Group string `json:"group"`
+}
+
+type LogUnitsResp struct {
+	Units []LogUnit `json:"units"`
+}
+
+// RequestLogsReq. Query matches the path, the address or the status.
+type RequestLogsReq struct {
+	Query string `json:"q"`
+	Lines int    `json:"lines"`
+	After string `json:"after"`
+}
+
+// RequestLogEntry is one request to the panel. Only changes (POST, PUT…)
+// and failed requests are logged; successful page and data loads are not.
+type RequestLogEntry struct {
+	Time   int64  `json:"time"` // milliseconds
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Status int    `json:"status"`
+	IP     string `json:"ip"`
+	Ms     int64  `json:"ms"`
+}
+
+type RequestLogsResp struct {
+	Entries []RequestLogEntry `json:"entries"`
+	Cursor  string            `json:"cursor"`
+}
+
+// ---- the root account ----
+
+const (
+	MRootInfo     = "System.RootInfo"     // GET  /api/system/root
+	MRootPassword = "System.RootPassword" // POST /api/system/root/password
+)
+
+// RootInfo. Status: "P" usable password, "L" locked, "NP" no password.
+// Changed: day of the last change (unix s at midnight, 0 = unknown).
+// SSHRootLogin is sshd's PermitRootLogin (yes, prohibit-password, no…);
+// SSHPasswordAuth whether sshd accepts passwords at all.
+type RootInfo struct {
+	Status          string `json:"status"`
+	Changed         int64  `json:"changed"`
+	SSHRootLogin    string `json:"ssh_root_login"`
+	SSHPasswordAuth bool   `json:"ssh_password_auth"`
+}
+
+// RootPasswordReq: either a Password (12-128 characters, no control
+// characters; under 20 characters it needs three of lower case, upper case,
+// digits, symbols) or Generate.
+type RootPasswordReq struct {
+	Password string `json:"password"`
+	Generate bool   `json:"generate"`
+}
+
+// RootPasswordResp.Password is filled only when generated: shown once.
+type RootPasswordResp struct {
+	Password string   `json:"password"`
+	Info     RootInfo `json:"info"`
+}
+
+// ---- firewall rules ----
+
+const (
+	MFirewallRules    = "Firewall.Rules"    // GET  /api/firewall/rules
+	MFirewallApply    = "Firewall.Apply"    // POST /api/firewall/rules
+	MFirewallConfirm  = "Firewall.Confirm"  // POST /api/firewall/confirm
+	MFirewallRollback = "Firewall.Rollback" // POST /api/firewall/rollback
+	MFirewallBan      = "Firewall.Ban"      // POST /api/firewall/ban
+)
+
+// FirewallRule is an extra inbound rule: allow Proto Port[-PortEnd] from
+// Source (address or CIDR; "" = anyone).
+type FirewallRule struct {
+	Proto   string `json:"proto"` // tcp, udp
+	Port    int    `json:"port"`
+	PortEnd int    `json:"port_end"` // 0 = single port
+	Source  string `json:"source"`
+	Comment string `json:"comment"`
+}
+
+// FirewallRules is the editable policy. SSHPorts and PanelPort are shown but
+// not changed here (vpanel set-port and the SSH settings do that). PanelAllow:
+// addresses allowed to reach the panel ([] = everyone). Deny: addresses
+// dropped on every port, permanently. YourIP is the caller's address, so
+// the page can warn before a change would lock it out. Pending: the last
+// change is live but rolls back by itself at PendingUntil unless confirmed.
+type FirewallRules struct {
+	Active       bool           `json:"active"`
+	SSHPorts     []int          `json:"ssh_ports"`
+	PanelPort    int            `json:"panel_port"`
+	WebPorts     []int          `json:"web_ports"`
+	SSHRateLimit bool           `json:"ssh_rate_limit"`
+	PanelAllow   []string       `json:"panel_allow"`
+	Deny         []string       `json:"deny"`
+	Extra        []FirewallRule `json:"extra"`
+	YourIP       string         `json:"your_ip"`
+	Pending      bool           `json:"pending"`
+	PendingUntil int64          `json:"pending_until"`
+}
+
+// FirewallApplyReq replaces the editable part. The change applies at once
+// and must be confirmed (Firewall.Confirm) within ConfirmSeconds, or it rolls
+// back. Changes that would cut the caller off are refused.
+type FirewallApplyReq struct {
+	WebPorts     []int          `json:"web_ports"`
+	SSHRateLimit bool           `json:"ssh_rate_limit"`
+	PanelAllow   []string       `json:"panel_allow"`
+	Deny         []string       `json:"deny"`
+	Extra        []FirewallRule `json:"extra"`
+}
+
+// BanReq bans an address on every port for Hours (1-8760).
+type BanReq struct {
+	IP     string `json:"ip"`
+	Hours  int    `json:"hours"`
+	Reason string `json:"reason"`
+}

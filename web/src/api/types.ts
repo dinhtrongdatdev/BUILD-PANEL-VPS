@@ -384,6 +384,146 @@ export interface FirewallStatus {
   bans: Ban[]
 }
 
+export type FirewallProto = 'tcp' | 'udp'
+
+/** An extra inbound allow rule: `proto` port[-port_end] from `source`. */
+export interface FirewallRule {
+  proto: FirewallProto | (string & {})
+  port: number
+  /** last port of a range; 0 = a single port */
+  port_end: number
+  /** address or CIDR; "" = anyone */
+  source: string
+  /** shown in the panel only (at most 80 characters) */
+  comment: string
+}
+
+/** The editable part of the firewall policy (body of POST /api/firewall/rules). */
+export interface FirewallRulesSet {
+  web_ports: number[]
+  /** at most 12 new SSH connections a minute per address */
+  ssh_rate_limit: boolean
+  /** addresses/CIDRs allowed to reach the panel port; [] = everyone */
+  panel_allow: string[]
+  /** addresses/CIDRs dropped on every port, permanently */
+  deny: string[]
+  extra: FirewallRule[]
+}
+
+/**
+ * The whole policy. `ssh_ports` and `panel_port` are shown, not edited here.
+ * With `pending` the last change is live but rolls back by itself at
+ * `pending_until` unless it is confirmed.
+ */
+export interface FirewallRules extends FirewallRulesSet {
+  active: boolean
+  ssh_ports: number[]
+  panel_port: number
+  /** the caller's address as the server sees it */
+  your_ip: string
+  pending: boolean
+  pending_until: number
+}
+
+/** Bans one address on every port for `hours` (1-8760). */
+export interface FirewallBanReq {
+  ip: string
+  hours: number
+  reason: string
+}
+
+// ---- system journal and the panel's request log (Logs page) ----
+
+/** all: the whole journal; auth: SSH, sudo, su, logins; unit: one service (`unit`). */
+export type SystemLogSource = 'all' | 'kernel' | 'auth' | 'unit'
+
+export interface SystemLogParams {
+  source: SystemLogSource
+  /** a name from /api/logs/units, with source "unit" */
+  unit?: string
+  /** "" = every level; "0".."7" = that level and more severe */
+  priority?: string
+  /** plain text, case-insensitive, at most 100 characters */
+  q?: string
+  /** 1-2000 */
+  lines: number
+  after?: string
+}
+
+/** `time` is unix MILLIseconds. Priority follows syslog (0 emerg … 3 err, 4 warning … 7 debug). */
+export interface SystemLogEntry {
+  time: number
+  priority: number
+  /** the systemd unit, when known */
+  unit: string
+  /** the program that wrote the line */
+  ident: string
+  pid: number
+  message: string
+}
+
+export interface SystemLogResp {
+  entries: SystemLogEntry[]
+  /** pass back as `after` to get only newer lines */
+  cursor: string
+}
+
+export type LogUnitGroup = 'Panel' | 'Ứng dụng' | 'Project' | 'Hệ thống'
+
+/** A unit offered in the service filter of the system log. */
+export interface LogUnit {
+  name: string
+  label: string
+  group: LogUnitGroup | (string & {})
+}
+
+export interface LogUnitsResp {
+  units: LogUnit[]
+}
+
+/** One request to the panel; only changes (POST, PUT, DELETE…) and failed requests are logged. `time` in ms. */
+export interface RequestLogEntry {
+  time: number
+  method: string
+  path: string
+  status: number
+  ip: string
+  /** how long the panel took, in milliseconds */
+  ms: number
+}
+
+export interface RequestLogResp {
+  entries: RequestLogEntry[]
+  cursor: string
+}
+
+// ---- the server's root account ----
+
+/** P: a usable password; L: locked; NP: no password; "": unknown. */
+export type RootStatus = 'P' | 'L' | 'NP' | ''
+
+export interface RootInfo {
+  status: RootStatus | (string & {})
+  /** day of the last change (unix s); 0 = unknown */
+  changed: number
+  /** sshd's PermitRootLogin: yes, prohibit-password, without-password, forced-commands-only, no; "" = unknown */
+  ssh_root_login: string
+  /** sshd accepts passwords at all */
+  ssh_password_auth: boolean
+}
+
+/** Either a `password` (12-128 characters) or `generate`. */
+export interface RootPasswordReq {
+  password?: string
+  generate?: boolean
+}
+
+/** `password` is filled only when generated, and shown once. */
+export interface RootPasswordResp {
+  password: string
+  info: RootInfo
+}
+
 // ---- Go projects ----
 
 export interface EnvVar {

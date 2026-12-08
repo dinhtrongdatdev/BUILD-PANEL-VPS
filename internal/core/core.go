@@ -86,7 +86,8 @@ type Core struct {
 func NewRunner() *execx.Runner {
 	return execx.New("nft", "systemctl", "systemd-run", "sshd", "ss", "sysctl",
 		"useradd", "userdel", "usermod", "ufw", "swapon", "mkswap", "fallocate", "journalctl",
-		"apt-get", "apt-cache", "dpkg-query", "gpg", "chown", "mariadb", "mariadb-dump", "mariadb-upgrade")
+		"apt-get", "apt-cache", "dpkg-query", "gpg", "chown", "mariadb", "mariadb-dump", "mariadb-upgrade",
+		"passwd", "chpasswd")
 }
 
 // New builds a Core on an open database.
@@ -345,6 +346,16 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MServiceLogs, rpc.LevelSession, c.serviceLogs)
 	rpc.Register(s, rpc.MHealth, rpc.LevelSession, c.healthStatus)
 	rpc.Register(s, rpc.MUpdateStatus, rpc.LevelSession, c.updateStatus)
+	rpc.Register(s, rpc.MLogsSystem, rpc.LevelSession, c.logsSystem)
+	rpc.Register(s, rpc.MLogsUnits, rpc.LevelSession, c.logsUnits)
+	rpc.Register(s, rpc.MLogsRequests, rpc.LevelSession, c.logsRequests)
+	rpc.Register(s, rpc.MRootInfo, rpc.LevelSession, c.rootInfoGet)
+	rpc.Register(s, rpc.MRootPassword, rpc.LevelElevated, c.rootPassword)
+	rpc.Register(s, rpc.MFirewallRules, rpc.LevelSession, c.firewallRules)
+	rpc.Register(s, rpc.MFirewallApply, rpc.LevelElevated, c.firewallApply)
+	rpc.Register(s, rpc.MFirewallConfirm, rpc.LevelSession, c.firewallConfirm)
+	rpc.Register(s, rpc.MFirewallRollback, rpc.LevelSession, c.firewallRollback)
+	rpc.Register(s, rpc.MFirewallBan, rpc.LevelElevated, c.firewallBan)
 	rpc.Register(s, rpc.MUpdateApply, rpc.LevelElevated, c.updateApply)
 	rpc.Register(s, rpc.MUpdateSettings, rpc.LevelElevated, c.updateSettingsSet)
 	rpc.Register(s, rpc.MHealthIncidents, rpc.LevelSession, c.healthIncidents)

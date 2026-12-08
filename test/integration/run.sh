@@ -589,6 +589,50 @@ check  "its files are kept"                         vps test -f /www/wwwroot/dem
 expect "and handed to root"                         "root" "$(vps stat -c %U /www/wwwroot/demo)"
 
 # ---------------------------------------------------------------------------
+step "System logs, root password, firewall editing"
+expect "the unit list has the panel"               '"name":"vpanel-core.service"' "$(papi GET /api/logs/units)"
+expect "a unit's journal can be read"              '"unit":"vpanel-core.service"' "$(papi GET '/api/logs/system?source=unit&unit=vpanel-core.service&lines=20')"
+obs "ssh -n -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=4 logcheck@$IP true >/dev/null 2>&1; true"
+sleep 1
+expect "the auth log has the SSH attempt"          'logcheck' "$(papi GET '/api/logs/system?source=auth&q=logcheck&lines=50')"
+expect "errors only"                               '"entries":' "$(papi GET '/api/logs/system?priority=3&lines=20')"
+expect "an unknown unit is refused"                '"code":"invalid"' "$(papi GET '/api/logs/system?source=unit&unit=../../etc.service')"
+expect "the request log shows panel changes"       '"method":"POST"' "$(papi GET '/api/logs/requests?lines=200')"
+expect "and can be searched"                       '/api/auth/elevate' "$(papi GET '/api/logs/requests?q=elevate')"
+before="$(vsh 'grep ^root: /etc/shadow | cut -d: -f2')"
+papi elevate >/dev/null
+expect "a weak root password is refused"           '"code":"invalid"' "$(papi POST /api/system/root/password '{"password":"short"}')"
+R="$(papi POST /api/system/root/password '{"generate":true}')"
+RPW2="$(grep -oE '"password":"[A-Za-z0-9]{24}"' <<<"$R" | cut -d'"' -f4)"
+[[ -n "$RPW2" ]] && ok "a generated root password is shown once" || bad "no generated root password ($R)"
+[[ "$(vsh 'grep ^root: /etc/shadow | cut -d: -f2')" != "$before" ]] && ok "the root password changed" || bad "the root password did not change"
+expect "root's password is usable"                 '"status":"P"' "$(papi GET /api/system/root)"
+absent "the password is not in the audit log"      "$RPW2" "$(api '/api/audit?q=root')"
+FW="$(papi GET /api/firewall/rules)"
+expect "the firewall rules can be read"            '"ssh_ports":[22]' "$FW"
+OIP="$(ip_of "$OBS")"
+papi elevate >/dev/null
+expect "a rule change goes live, pending"          '"pending":true' \
+  "$(papi POST /api/firewall/rules "{\"web_ports\":[80,443],\"ssh_rate_limit\":true,\"panel_allow\":[],\"deny\":[\"$OIP\"],\"extra\":[{\"proto\":\"tcp\",\"port\":7443,\"port_end\":0,\"source\":\"\",\"comment\":\"thử\"}]}")"
+expect "the new port is in the ruleset"            "7443" "$(vps nft list table inet vpanel)"
+refute "a denied address is cut off"               obs "nc -z -w 3 $IP 22"
+expect "undo puts the old rules back"              '"pending":false' "$(papi POST /api/firewall/rollback)"
+check  "and the address is let in again"           obs "nc -z -w 3 $IP 22"
+absent "the extra port is gone"                    "7443" "$(vps nft list table inet vpanel)"
+papi POST /api/firewall/rules '{"web_ports":[80,443],"ssh_rate_limit":true,"panel_allow":[],"deny":[],"extra":[{"proto":"tcp","port":7443,"port_end":0,"source":"","comment":"thử"}]}' >/dev/null
+expect "a confirmed change stays"                  '"pending":false' "$(papi POST /api/firewall/confirm)"
+expect "and is kept"                               '"port":7443' "$(papi GET /api/firewall/rules)"
+check  "no rollback timer is left"                 vsh '! systemctl list-timers --all --no-legend | grep -q vpanel-fw-rollback'
+expect "/0 cannot be denied"                       '"code":"invalid"' \
+  "$(papi POST /api/firewall/rules '{"web_ports":[80,443],"ssh_rate_limit":true,"panel_allow":[],"deny":["0.0.0.0/0"],"extra":[]}')"
+expect "an address can be banned by hand"         '{}' "$(papi POST /api/firewall/ban "{\"ip\":\"$OIP\",\"hours\":1,\"reason\":\"thử chặn\"}")"
+refute "the banned address is cut off"             obs "nc -z -w 3 $IP 22"
+papi POST /api/firewall/unban "{\"ip\":\"$OIP\"}" >/dev/null
+check  "and let in again after unban"              obs "nc -z -w 3 $IP 22"
+papi POST /api/firewall/rules '{"web_ports":[80,443],"ssh_rate_limit":true,"panel_allow":[],"deny":[],"extra":[]}' >/dev/null
+papi POST /api/firewall/confirm >/dev/null
+
+# ---------------------------------------------------------------------------
 step "Updating the panel from the panel"
 # A local folder stands in for GitHub: the core reads releases from it when
 # VPANEL_UPDATE_DIR is set in its unit (which only root can do).

@@ -165,3 +165,44 @@ func signalName(n string) string {
 	}
 	return n
 }
+
+// ParseJournalSystem is ParseJournal for the whole journal: each line also
+// says which unit and program wrote it.
+func ParseJournalSystem(out string) (entries []rpc.SystemLogEntry, cursor string) {
+	entries = []rpc.SystemLogEntry{}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] != '{' {
+			continue
+		}
+		var f map[string]json.RawMessage
+		if json.Unmarshal([]byte(line), &f) != nil {
+			continue
+		}
+		e := rpc.SystemLogEntry{Priority: 6}
+		if us, err := strconv.ParseInt(journalText(f["__REALTIME_TIMESTAMP"]), 10, 64); err == nil {
+			e.Time = us / 1000
+		}
+		if p, err := strconv.Atoi(journalText(f["PRIORITY"])); err == nil && p >= 0 && p <= 7 {
+			e.Priority = p
+		}
+		e.PID, _ = strconv.Atoi(journalText(f["_PID"]))
+		e.Unit = journalText(f["_SYSTEMD_UNIT"])
+		if e.Unit == "" {
+			e.Unit = journalText(f["UNIT"]) // lines systemd writes about a unit
+		}
+		e.Ident = journalText(f["SYSLOG_IDENTIFIER"])
+		if e.Ident == "" {
+			e.Ident = journalText(f["_COMM"])
+		}
+		e.Message = journalText(f["MESSAGE"])
+		if len(e.Message) > maxMessage {
+			e.Message = e.Message[:maxMessage] + "…"
+		}
+		if c := journalText(f["__CURSOR"]); c != "" {
+			cursor = c
+		}
+		entries = append(entries, e)
+	}
+	return entries, cursor
+}

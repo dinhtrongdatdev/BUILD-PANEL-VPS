@@ -21,6 +21,7 @@ import { refreshSession, session } from '../state/session'
 import { toast, toastError } from '../state/toast'
 import { dateTime, timeAgo, userAgentShort } from '../utils/format'
 import PanelUpdate from './settings/PanelUpdate.vue'
+import RootPassword from './settings/RootPassword.vue'
 
 const MIN_PASSWORD = 12
 const now = useNow()
@@ -158,7 +159,7 @@ onMounted(() => {
   <div class="page">
     <PageHeader
       title="Cài đặt"
-      description="Cập nhật panel; mật khẩu, mã khôi phục và các phiên đăng nhập của tài khoản quản trị."
+      description="Cập nhật panel; mật khẩu, mã khôi phục và các phiên đăng nhập của tài khoản quản trị; mật khẩu root của máy chủ."
     />
 
     <div class="grid">
@@ -293,6 +294,9 @@ onMounted(() => {
           </table>
         </div>
       </BaseCard>
+
+      <!-- The server's root account (not the panel's) -->
+      <RootPassword id="mat-khau-root" class="span-12" />
     </div>
 
     <!-- Regenerate recovery codes -->

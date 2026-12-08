@@ -405,6 +405,22 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/logins", list(s, rpc.MLoginsList))
 
 	mux.Handle("GET /api/firewall/status", get(s, rpc.MFirewallStatus))
+	mux.Handle("GET /api/firewall/rules", get(s, rpc.MFirewallRules))
+	mux.Handle("POST /api/firewall/rules", post[rpc.FirewallApplyReq](s, rpc.MFirewallApply))
+	mux.Handle("POST /api/firewall/confirm", post[rpc.Empty](s, rpc.MFirewallConfirm))
+	mux.Handle("POST /api/firewall/rollback", post[rpc.Empty](s, rpc.MFirewallRollback))
+	mux.Handle("POST /api/firewall/ban", post[rpc.BanReq](s, rpc.MFirewallBan))
+	mux.Handle("GET /api/system/root", get(s, rpc.MRootInfo))
+	mux.Handle("POST /api/system/root/password", post[rpc.RootPasswordReq](s, rpc.MRootPassword))
+	mux.Handle("GET /api/logs/units", get(s, rpc.MLogsUnits))
+	mux.Handle("GET /api/logs/system", query(s, rpc.MLogsSystem, func(q url.Values, r *rpc.SystemLogsReq) {
+		r.Source, r.Unit, r.Priority, r.Query, r.After = q.Get("source"), q.Get("unit"), q.Get("priority"), q.Get("q"), q.Get("after")
+		r.Lines, _ = strconv.Atoi(q.Get("lines"))
+	}))
+	mux.Handle("GET /api/logs/requests", query(s, rpc.MLogsRequests, func(q url.Values, r *rpc.RequestLogsReq) {
+		r.Query, r.After = q.Get("q"), q.Get("after")
+		r.Lines, _ = strconv.Atoi(q.Get("lines"))
+	}))
 	mux.Handle("POST /api/firewall/unban", post[rpc.UnbanReq](s, rpc.MFirewallUnban))
 
 	// Go projects. {name} travels in the URL and is copied into the request.

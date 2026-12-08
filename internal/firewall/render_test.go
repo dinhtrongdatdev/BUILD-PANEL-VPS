@@ -101,3 +101,28 @@ func TestRenderRejectsInjection(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderDeny(t *testing.T) {
+	c := Default([]int{22}, 23456)
+	c.Deny = []string{"198.51.100.0/24", "2001:db8::/32", "198.51.100.0/24"}
+	n, err := c.Normalize()
+	if err != nil || len(n.Deny) != 2 {
+		t.Fatalf("normalize: %v %v", n.Deny, err)
+	}
+	out, err := Render(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"set deny4", "198.51.100.0/24", "2001:db8::/32", "ip saddr @deny4 drop", "ip6 saddr @deny6 drop"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Index(out, "@deny4 drop") > strings.Index(out, "ct state established") {
+		t.Error("deny must come before established connections are accepted")
+	}
+	c.Deny = []string{"0.0.0.0/0"}
+	if _, err := c.Normalize(); err == nil {
+		t.Error("denying everyone was accepted")
+	}
+}

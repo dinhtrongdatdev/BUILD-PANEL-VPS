@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { api } from '../api'
 import { errorMessage, isHandled } from '../api/http'
-import type { Ban, FirewallStatus } from '../api/types'
+import type { Ban, FirewallRules as FirewallRulesData, FirewallStatus } from '../api/types'
 import AppIcon from '../components/ui/AppIcon.vue'
 import BaseBadge from '../components/ui/BaseBadge.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
@@ -15,12 +15,17 @@ import { useNow } from '../composables/useNow'
 import { confirmDialog } from '../state/confirm'
 import { toast, toastError } from '../state/toast'
 import { dateTime, timeLeft } from '../utils/format'
+import BanDialog from './security/BanDialog.vue'
+import FirewallRules from './security/FirewallRules.vue'
 
 const status = shallowRef<FirewallStatus | null>(null)
 const loading = ref(false)
 const error = ref('')
 const unbanning = ref('')
 const now = useNow()
+/** the caller's address, from the firewall rules: never offered for a ban */
+const yourIp = ref('')
+const banOpen = ref(false)
 
 async function load(): Promise<void> {
   if (loading.value) return
@@ -49,6 +54,15 @@ const ports = computed(() => {
   ]
 })
 
+function onRules(r: FirewallRulesData): void {
+  yourIp.value = r.your_ip
+}
+
+async function onBanned(): Promise<void> {
+  banOpen.value = false
+  await load()
+}
+
 async function unban(ban: Ban): Promise<void> {
   const ok = await confirmDialog({
     title: 'Gỡ chặn địa chỉ IP',
@@ -71,7 +85,7 @@ async function unban(ban: Ban): Promise<void> {
 
 <template>
   <div class="page">
-    <PageHeader title="Bảo mật" description="Tường lửa của máy chủ và các địa chỉ IP đang bị chặn.">
+    <PageHeader title="Bảo mật" description="Tường lửa của máy chủ: port mở, ai được vào, và các địa chỉ IP đang bị chặn.">
       <BaseButton :loading="loading && !!status" @click="load">
         <template #icon><AppIcon name="refresh" :size="14" /></template>
         Làm mới
@@ -119,7 +133,15 @@ async function unban(ban: Ban): Promise<void> {
         </div>
       </BaseCard>
 
+      <FirewallRules @changed="load" @loaded="onRules" />
+
       <BaseCard title="IP đang bị chặn" :subtitle="status ? `${status.bans.length} địa chỉ` : undefined" flush>
+        <template #actions>
+          <BaseButton size="sm" @click="banOpen = true">
+            <template #icon><AppIcon name="ban" :size="14" /></template>
+            Chặn IP
+          </BaseButton>
+        </template>
         <div v-if="!status || status.bans.length" class="table-wrap">
           <table class="table">
             <thead>
@@ -160,6 +182,8 @@ async function unban(ban: Ban): Promise<void> {
         </EmptyState>
       </BaseCard>
     </div>
+
+    <BanDialog :open="banOpen" :your-ip="yourIp" @close="banOpen = false" @banned="onBanned" />
   </div>
 </template>
 

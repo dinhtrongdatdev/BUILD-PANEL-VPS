@@ -16,6 +16,9 @@ import type {
   FileSearchResp,
   FileSizeResp,
   FileWriteReq,
+  FirewallBanReq,
+  FirewallRules,
+  FirewallRulesSet,
   FirewallStatus,
   HealthHistory,
   HealthRange,
@@ -26,6 +29,8 @@ import type {
   JobResp,
   JobStartResp,
   ListParams,
+  LogUnit,
+  LogUnitsResp,
   LoginAttempt,
   MariaDBBackupsResp,
   MariaDBCreateReq,
@@ -44,6 +49,10 @@ import type {
   RecoveryCodesResp,
   RedisSettingsReq,
   RedisStatus,
+  RequestLogResp,
+  RootInfo,
+  RootPasswordReq,
+  RootPasswordResp,
   ServiceAction,
   ServiceConfig,
   ServiceConfigSetReq,
@@ -52,6 +61,8 @@ import type {
   SessionInfo,
   SessionsResp,
   StageResp,
+  SystemLogParams,
+  SystemLogResp,
   TrashItem,
   TuningResp,
   UpdateSettings,
@@ -122,6 +133,37 @@ function updateStatus(s: UpdateStatus): UpdateStatus {
   }
 }
 
+function firewallRules(r: FirewallRules): FirewallRules {
+  return {
+    active: !!r.active,
+    ssh_ports: list(r.ssh_ports),
+    panel_port: r.panel_port || 0,
+    web_ports: list(r.web_ports),
+    ssh_rate_limit: !!r.ssh_rate_limit,
+    panel_allow: list(r.panel_allow),
+    deny: list(r.deny),
+    extra: list(r.extra).map((x) => ({
+      proto: x.proto || 'tcp',
+      port: x.port || 0,
+      port_end: x.port_end || 0,
+      source: x.source || '',
+      comment: x.comment || '',
+    })),
+    your_ip: r.your_ip || '',
+    pending: !!r.pending,
+    pending_until: r.pending_until || 0,
+  }
+}
+
+function rootInfo(r: RootInfo | null | undefined): RootInfo {
+  return {
+    status: r?.status || '',
+    changed: r?.changed || 0,
+    ssh_root_login: r?.ssh_root_login || '',
+    ssh_password_auth: !!r?.ssh_password_auth,
+  }
+}
+
 const serviceUrl = (name: string, rest: string): string => `/api/services/${encodeURIComponent(name)}${rest}`
 
 const projectUrl =(name: string, rest = ''): string => `/api/projects/${encodeURIComponent(name)}${rest}`
@@ -167,6 +209,13 @@ export const api = {
     return h
   },
   tuning: () => get<TuningResp>('/api/system/tuning'),
+  /** The Linux root account: password status and what sshd allows for root. */
+  rootInfo: async (opts?: RequestOptions) => rootInfo(await get<RootInfo>('/api/system/root', undefined, opts)),
+  /** Sets root's password (needs 2FA); with `generate` the server makes one and returns it once. */
+  rootPassword: async (req: RootPasswordReq): Promise<RootPasswordResp> => {
+    const r = await post<RootPasswordResp>('/api/system/root/password', req)
+    return { password: r.password || '', info: rootInfo(r.info) }
+  },
 
   // ---- updating the panel itself ----
   /** `refresh` asks the release source now; otherwise the server reuses its answer for up to 6 hours. */
@@ -229,6 +278,55 @@ export const api = {
   auditVerify: () => get<AuditVerifyResp>('/api/audit/verify'),
   logins: async (p: ListParams) => page(await get<Page<LoginAttempt>>('/api/logins', listQuery(p))),
 
+  // ---- system journal, the panel's request log ----
+  /** Without `after`: the last `lines` lines (oldest first). With it: only lines newer than that cursor. */
+  systemLogs: async (p: SystemLogParams, opts?: RequestOptions): Promise<SystemLogResp> => {
+    const r = await get<SystemLogResp>(
+      '/api/logs/system',
+      {
+        source: p.source,
+        unit: p.source === 'unit' ? p.unit : undefined,
+        priority: p.priority || undefined,
+        q: p.q?.trim() || undefined,
+        lines: p.lines,
+        after: p.after || undefined,
+      },
+      opts,
+    )
+    return {
+      entries: list(r.entries).map((e) => ({
+        time: e.time || 0,
+        priority: Number.isFinite(e.priority) ? e.priority : 6,
+        unit: e.unit || '',
+        ident: e.ident || '',
+        pid: e.pid || 0,
+        message: e.message || '',
+      })),
+      cursor: r.cursor || '',
+    }
+  },
+  logUnits: async (opts?: RequestOptions): Promise<LogUnit[]> =>
+    list((await get<LogUnitsResp>('/api/logs/units', undefined, opts)).units),
+  /** Same cursor rules as systemLogs; `q` matches the path, the address or the status. */
+  requestLogs: async (p: { q?: string; lines: number; after?: string }, opts?: RequestOptions): Promise<RequestLogResp> => {
+    const r = await get<RequestLogResp>(
+      '/api/logs/requests',
+      { q: p.q?.trim() || undefined, lines: p.lines, after: p.after || undefined },
+      opts,
+    )
+    return {
+      entries: list(r.entries).map((e) => ({
+        time: e.time || 0,
+        method: e.method || '',
+        path: e.path || '',
+        status: e.status || 0,
+        ip: e.ip || '',
+        ms: e.ms || 0,
+      })),
+      cursor: r.cursor || '',
+    }
+  },
+
   // ---- firewall ----
   firewallStatus: async (): Promise<FirewallStatus> => {
     const s = await get<FirewallStatus>('/api/firewall/status')
@@ -238,6 +336,15 @@ export const api = {
     return s
   },
   firewallUnban: (ip: string) => post<unknown>('/api/firewall/unban', { ip }),
+  /** Bans one address on every port for a while (needs 2FA). */
+  firewallBan: (req: FirewallBanReq) => post<unknown>('/api/firewall/ban', req),
+  firewallRules: async (opts?: RequestOptions) =>
+    firewallRules(await get<FirewallRules>('/api/firewall/rules', undefined, opts)),
+  /** Live at once (needs 2FA), but rolls back by itself at `pending_until` unless confirmed. */
+  firewallApply: async (set: FirewallRulesSet) => firewallRules(await post<FirewallRules>('/api/firewall/rules', set)),
+  firewallConfirm: async () => firewallRules(await post<FirewallRules>('/api/firewall/confirm', {})),
+  /** Back to the rules from before the pending change. */
+  firewallRollback: async () => firewallRules(await post<FirewallRules>('/api/firewall/rollback', {})),
 
   // ---- Go projects ----
   /** In the list, `env` is not filled (it arrives as []). */
