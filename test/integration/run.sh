@@ -552,6 +552,27 @@ audit="$(api '/api/audit?q=site')"
 expect "website changes are audited"               'site.create' "$audit"
 expect "certificates are audited"                  'site.ssl' "$audit"
 
+# A website's own nginx configuration: snippets, then a whole file.
+papi elevate >/dev/null
+NG="$(papi POST /api/sites/app/nginx '{"mode":"panel","server":"location = /custom-ping {\n\treturn 200 \"custom-pong\";\n}","location":"add_header X-From-Panel snippet always;"}')"
+expect "a snippet is saved"                        '"mode":"panel"' "$NG"
+expect "nginx serves what it adds"                 "custom-pong" "$(vsh "curl -s -m 5 -H 'Host: app.vpanel.test' http://127.0.0.1/custom-ping")"
+expect "the location snippet applies to the app"   "x-from-panel: snippet" "$(vsh "curl -sI -m 5 -H 'Host: app.vpanel.test' http://127.0.0.1/" | tr 'A-Z' 'a-z')"
+expect "a log file outside nginx's folder is refused" '"code":"invalid"' "$(papi POST /api/sites/app/nginx '{"mode":"panel","server":"access_log /etc/cron.d/vpanel-x;"}')"
+refute "and nothing is written there"              vps test -e /etc/cron.d/vpanel-x
+expect "what nginx -t refuses is refused"          'no_such_directive' "$(papi POST /api/sites/app/nginx '{"mode":"panel","server":"no_such_directive on;"}')"
+expect "and the site keeps working"                "custom-pong" "$(vsh "curl -s -m 5 -H 'Host: app.vpanel.test' http://127.0.0.1/custom-ping")"
+NG="$(papi POST /api/sites/app/nginx '{"mode":"full","full":"server {\n\tlisten 80;\n\tserver_name app.vpanel.test;\n\tlocation ^~ /.well-known/acme-challenge/ {\n\t\troot /var/lib/vpanel-acme;\n\t}\n\tlocation / {\n\t\treturn 200 \"full-file\";\n\t}\n}"}')"
+expect "a whole file can be written"               '"mode":"full"' "$NG"
+expect "nginx uses it"                             "full-file" "$(vsh "curl -s -m 5 -H 'Host: app.vpanel.test' http://127.0.0.1/")"
+expect "and is told the project is not reached"    '127.0.0.1:8090' "$NG"
+expect "listening on another port is refused"      '"code":"invalid"' "$(papi POST /api/sites/app/nginx '{"mode":"full","full":"server {\n\tlisten 8091;\n\tserver_name app.vpanel.test;\n}"}')"
+papi POST /api/sites/app/nginx '{"mode":"panel"}' >/dev/null
+expect "back to the panel's file"                  "testapp v2" "$(vsh "curl -s -m 5 -H 'Host: app.vpanel.test' http://127.0.0.1/")"
+expect "earlier versions are kept"                 '"history":[{"id":' "$(papi GET /api/sites/app/nginx)"
+expect "nginx changes are audited"                 'site.nginx' "$(api '/api/audit?q=site.nginx')"
+check  "and nginx -t still passes"                 vps nginx -t -q
+
 # ---------------------------------------------------------------------------
 step "A project that gets hacked"
 # Its own Redis user: only its own keys, no wiping, no listing.

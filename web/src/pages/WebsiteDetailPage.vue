@@ -16,19 +16,21 @@ import { usePolling } from '../composables/usePolling'
 import { toast } from '../state/toast'
 import { dateTime } from '../utils/format'
 import SiteDanger from './websites/SiteDanger.vue'
+import SiteNginx from './websites/SiteNginx.vue'
 import SiteSettingsCard from './websites/SiteSettingsCard.vue'
 import SiteSsl from './websites/SiteSsl.vue'
 import SiteSslBadge from './websites/SiteSslBadge.vue'
 import { KINDS, siteLink } from './websites/shared'
 
-// One website (/websites/<name>): tabs Tổng quan, SSL and Nhật ký
-// (?tab=ssl|logs). ?issue=1 with the SSL tab opens the Let's Encrypt dialog
+// One website (/websites/<name>): tabs Tổng quan, SSL, Cấu hình nginx and
+// Nhật ký (?tab=ssl|nginx|logs). ?issue=1 with the SSL tab opens the Let's Encrypt dialog
 // once (from "Xin SSL miễn phí ngay" after creating the site).
 
-type TabId = 'overview' | 'ssl' | 'logs'
+type TabId = 'overview' | 'ssl' | 'nginx' | 'logs'
 const TABS: { id: TabId; label: string }[] = [
   { id: 'overview', label: 'Tổng quan' },
   { id: 'ssl', label: 'SSL' },
+  { id: 'nginx', label: 'Cấu hình nginx' },
   { id: 'logs', label: 'Nhật ký' },
 ]
 
@@ -135,10 +137,10 @@ const tab = computed<TabId>(() => {
   return TABS.find((t) => t.id === q)?.id ?? 'overview'
 })
 
-function select(id: TabId): void {
+async function select(id: TabId): Promise<void> {
   if (id === tab.value) return
   const { issue: _issue, ...rest } = route.query
-  void router.replace({ query: { ...rest, tab: id === 'overview' ? undefined : id } })
+  await router.replace({ query: { ...rest, tab: id === 'overview' ? undefined : id } })
 }
 
 const tablist = ref<HTMLElement | null>(null)
@@ -153,7 +155,8 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   else if (e.key === 'End') next = TABS.length - 1
   else return
   e.preventDefault()
-  select(TABS[next].id)
+  // the tab is only selected once the router has moved on: wait for it, then for the DOM
+  await select(TABS[next].id)
   await nextTick()
   tablist.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
 }
@@ -360,6 +363,10 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
           @refresh="refresh"
           @consumed="onAutoIssueConsumed"
         />
+      </div>
+
+      <div v-if="tab === 'nginx'" id="sitepanel-nginx" role="tabpanel" aria-labelledby="sitetab-nginx">
+        <SiteNginx :key="`nginx-${site.name}`" :site="site" />
       </div>
 
       <div v-if="tab === 'logs'" id="sitepanel-logs" role="tabpanel" aria-labelledby="sitetab-logs">

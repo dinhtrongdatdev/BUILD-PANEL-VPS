@@ -1427,6 +1427,62 @@ type SiteSSLResp struct {
 	Site *Site `json:"site"`
 }
 
+// ---- a website's own nginx configuration ----
+
+const (
+	MSitesNginx        = "Sites.Nginx"        // GET  /api/sites/{name}/nginx
+	MSitesNginxSet     = "Sites.NginxSet"     // POST /api/sites/{name}/nginx (2FA re-check)
+	MSitesNginxPreview = "Sites.NginxPreview" // POST /api/sites/{name}/nginx/preview
+	MSitesNginxVersion = "Sites.NginxVersion" // GET  /api/sites/{name}/nginx/history/{id}
+)
+
+// SiteNginx is what the administrator wrote for a website. Mode "panel"
+// (default): the panel writes the file from the website's settings and
+// adds Server inside each server block that serves the site, Location
+// inside its "location /". Mode "full": Full is the whole file, which the
+// panel no longer rewrites (Server and Location are kept for going back).
+type SiteNginx struct {
+	Mode     string `json:"mode"`
+	Server   string `json:"server"`
+	Location string `json:"location"`
+	Full     string `json:"full"`
+}
+
+type SiteNginxSetReq struct {
+	Name string `json:"name"`
+	SiteNginx
+}
+
+func (r *SiteNginxSetReq) SetName(n string) { r.Name = n }
+
+// SiteNginxResp. Path: the site's file; File: what is in it now.
+// Generated: the file the panel writes in mode "panel" (with the snippets).
+// Warnings: what a full file breaks (certificate renewal, HTTPS, where
+// requests go). History: the last saved versions, newest first.
+type SiteNginxResp struct {
+	SiteNginx
+	Path      string             `json:"path"`
+	File      string             `json:"file"`
+	Generated string             `json:"generated"`
+	Warnings  []string           `json:"warnings"`
+	History   []SiteNginxVersion `json:"history"`
+}
+
+type SiteNginxVersion struct {
+	ID   int64  `json:"id"`
+	Time int64  `json:"time"`
+	Mode string `json:"mode"`
+}
+
+type SiteNginxVersionReq struct {
+	Name string `json:"name"`
+	ID   int64  `json:"id"`
+}
+
+type SiteNginxPreviewResp struct {
+	File string `json:"file"`
+}
+
 type SiteLogsReq struct {
 	Name   string `json:"name"`
 	Source string `json:"source"` // access (default) or error

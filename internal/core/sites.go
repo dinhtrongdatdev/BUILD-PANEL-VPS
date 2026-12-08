@@ -40,26 +40,28 @@ var (
 type siteRow struct {
 	s       rpc.SiteSettings
 	cert    rpc.SiteCert
+	ng      rpc.SiteNginx
 	created int64
 }
 
 func (c *Core) allSites(ctx context.Context) ([]siteRow, error) {
-	rows, err := c.db.QueryContext(ctx, "SELECT settings, cert, created_at FROM sites ORDER BY name")
+	rows, err := c.db.QueryContext(ctx, "SELECT settings, cert, nginx, created_at FROM sites ORDER BY name")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []siteRow
 	for rows.Next() {
-		var rs, rc string
+		var rs, rc, rn string
 		var r siteRow
-		if err := rows.Scan(&rs, &rc, &r.created); err != nil {
+		if err := rows.Scan(&rs, &rc, &rn, &r.created); err != nil {
 			return nil, err
 		}
 		if json.Unmarshal([]byte(rs), &r.s) != nil {
 			continue
 		}
 		_ = json.Unmarshal([]byte(rc), &r.cert)
+		_ = json.Unmarshal([]byte(rn), &r.ng)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -70,8 +72,8 @@ func (c *Core) loadSite(ctx context.Context, name string) (siteRow, error) {
 	if nginx.ValidName(name) != nil {
 		return r, errNoSite
 	}
-	var rs, rc string
-	err := c.db.QueryRowContext(ctx, "SELECT settings, cert, created_at FROM sites WHERE name = ?", name).Scan(&rs, &rc, &r.created)
+	var rs, rc, rn string
+	err := c.db.QueryRowContext(ctx, "SELECT settings, cert, nginx, created_at FROM sites WHERE name = ?", name).Scan(&rs, &rc, &rn, &r.created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, errNoSite
 	}
@@ -82,6 +84,7 @@ func (c *Core) loadSite(ctx context.Context, name string) (siteRow, error) {
 		return r, err
 	}
 	_ = json.Unmarshal([]byte(rc), &r.cert)
+	_ = json.Unmarshal([]byte(rn), &r.ng)
 	return r, nil
 }
 
@@ -111,14 +114,23 @@ func (c *Core) siteTarget(ctx context.Context, s rpc.SiteSettings) (string, erro
 	return "", rpc.Invalid("Loại website không hợp lệ")
 }
 
-// render makes the site's nginx file.
+// render makes the site's nginx file: the administrator's own in mode
+// "full", the panel's (with the snippets) otherwise.
 func (c *Core) renderSite(ctx context.Context, r siteRow) (string, error) {
+	if r.ng.Mode == nginx.ModeFull && r.ng.Full != "" {
+		return r.ng.Full, nil
+	}
+	return c.renderPanelSite(ctx, r)
+}
+
+func (c *Core) renderPanelSite(ctx context.Context, r siteRow) (string, error) {
 	target, err := c.siteTarget(ctx, r.s)
 	if err != nil {
 		return "", err
 	}
 	ns := nginx.Site{Name: r.s.Name, Domains: r.s.Domains, Kind: r.s.Kind, HTTPS: r.cert.Mode != "",
-		ForceHTTPS: r.s.ForceHTTPS, HSTS: r.s.HSTS, MaxBodyMB: r.s.MaxBodyMB, TimeoutSec: r.s.TimeoutSec, Streaming: r.s.Streaming}
+		ForceHTTPS: r.s.ForceHTTPS, HSTS: r.s.HSTS, MaxBodyMB: r.s.MaxBodyMB, TimeoutSec: r.s.TimeoutSec, Streaming: r.s.Streaming,
+		CustomServer: r.ng.Server, CustomLocation: r.ng.Location}
 	if r.s.Kind == nginx.KindStatic {
 		ns.Root = target
 	} else {
@@ -342,7 +354,7 @@ func (c *Core) sitesUpdate(ctx context.Context, call *rpc.Call, req *rpc.SiteSet
 	if err != nil {
 		return nil, err
 	}
-	next := siteRow{s: s, cert: r.cert, created: r.created}
+	next := siteRow{s: s, cert: r.cert, ng: r.ng, created: r.created}
 	// A certificate that no longer covers every name stays usable for the
 	// names it has; a new one is needed for the rest.
 	conf, err := c.renderSite(ctx, next)
@@ -384,6 +396,7 @@ func (c *Core) sitesDelete(ctx context.Context, call *rpc.Call, req *rpc.SiteDel
 	if _, err := c.db.ExecContext(ctx, "DELETE FROM sites WHERE name = ?", r.s.Name); err != nil {
 		return nil, err
 	}
+	_, _ = c.db.ExecContext(ctx, "DELETE FROM site_nginx_history WHERE site = ?", r.s.Name)
 	detail := "giữ thư mục"
 	if req.DeleteFiles {
 		detail = "chuyển thư mục vào thùng rác"

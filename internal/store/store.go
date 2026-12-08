@@ -305,4 +305,16 @@ CREATE TABLE sites (
   created_at INTEGER NOT NULL
 ) WITHOUT ROWID;
 `,
+	// 9: a website's own nginx configuration (rpc.SiteNginx) and its last
+	// saved versions.
+	`
+ALTER TABLE sites ADD COLUMN nginx TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE site_nginx_history (
+  id   INTEGER PRIMARY KEY AUTOINCREMENT,
+  site TEXT NOT NULL,
+  ts   INTEGER NOT NULL,
+  conf TEXT NOT NULL
+);
+CREATE INDEX site_nginx_history_site ON site_nginx_history(site, id);
+`,
 }

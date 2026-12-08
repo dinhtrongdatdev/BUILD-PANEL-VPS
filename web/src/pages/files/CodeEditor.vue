@@ -137,6 +137,8 @@ async function languageFor(filename: string): Promise<Extension | null> {
     case 'bash':
     case 'zsh':
       return StreamLanguage.define((await import('@codemirror/legacy-modes/mode/shell')).shell)
+    case 'nginx':
+      return StreamLanguage.define((await import('@codemirror/legacy-modes/mode/nginx')).nginx)
     case 'cnf':
     case 'ini':
       return StreamLanguage.define((await import('@codemirror/legacy-modes/mode/properties')).properties)

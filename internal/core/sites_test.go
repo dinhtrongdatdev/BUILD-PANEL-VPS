@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"vpanel/internal/acme"
@@ -77,5 +78,82 @@ func TestSites(t *testing.T) {
 	}
 	if _, err := c.sitesGet(ctx, call, &rpc.SiteNameReq{Name: "api"}); err == nil {
 		t.Fatal("deleted site still there")
+	}
+}
+
+func TestSiteNginxConfig(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	c := h.core
+	call := &rpc.Call{Meta: rpc.Meta{ClientIP: "203.0.113.1"}}
+	if _, err := c.sitesCreate(ctx, call, &rpc.SiteSettings{Name: "shop", Domains: []string{"shop.example.com"}, Kind: "proxy", Upstream: "http://127.0.0.1:9000"}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := c.sitesNginx(ctx, call, &rpc.SiteNameReq{Name: "shop"})
+	if err != nil || v.Mode != "panel" || v.Server != "" || len(v.History) != 0 || len(v.Warnings) != 0 {
+		t.Fatalf("fresh: %+v %v", v, err)
+	}
+	// Snippets go into the file the panel writes.
+	set := func(ng rpc.SiteNginx) (*rpc.SiteNginxResp, error) {
+		return c.sitesNginxSet(ctx, call, &rpc.SiteNginxSetReq{Name: "shop", SiteNginx: ng})
+	}
+	v, err = set(rpc.SiteNginx{Server: "location /static/ {\r\n\talias /www/wwwroot/shop/static/;\r\n}\r\n\r\n", Location: "proxy_set_header X-App shop;"})
+	if err != nil || v.Server != "location /static/ {\n\talias /www/wwwroot/shop/static/;\n}" || len(v.History) != 1 {
+		t.Fatalf("snippets: %+v %v", v, err)
+	}
+	if !strings.Contains(v.Generated, "\t\talias /www/wwwroot/shop/static/;") || !strings.Contains(v.Generated, "\t\tproxy_set_header X-App shop;") {
+		t.Fatalf("generated:\n%s", v.Generated)
+	}
+	// Refused: nothing changes.
+	if _, err := set(rpc.SiteNginx{Server: "access_log /etc/cron.d/x;"}); err == nil {
+		t.Fatal("a log file outside /var/log/nginx was accepted")
+	}
+	if _, err := set(rpc.SiteNginx{Mode: "full", Full: "server {\n\tlisten 8090;\n\tserver_name shop.example.com;\n}"}); err == nil {
+		t.Fatal("a full file listening on another port was accepted")
+	}
+	// A full file that forgets the ACME challenge is saved, with a warning;
+	// updating the site's settings does not overwrite it.
+	full := "server {\n\tlisten 80;\n\tserver_name shop.example.com;\n\tlocation / {\n\t\tproxy_pass http://127.0.0.1:9000;\n\t}\n}"
+	v, err = set(rpc.SiteNginx{Mode: "full", Full: full, Server: v.Server})
+	if err != nil || v.Mode != "full" || len(v.Warnings) != 1 || !strings.Contains(v.Warnings[0], "acme-challenge") || v.Server == "" {
+		t.Fatalf("full: %+v %v", v, err)
+	}
+	r, _ := c.loadSite(ctx, "shop")
+	if conf, _ := c.renderSite(ctx, r); conf != full+"\n" {
+		t.Fatalf("the full file is not what nginx gets:\n%s", conf)
+	}
+	if _, err := c.sitesUpdate(ctx, call, &rpc.SiteSettings{Name: "shop", Domains: []string{"shop.example.com"}, Kind: "proxy", Upstream: "http://127.0.0.1:9001"}); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = c.sitesNginx(ctx, call, &rpc.SiteNameReq{Name: "shop"})
+	if len(v.Warnings) != 2 || !strings.Contains(v.Warnings[1], "127.0.0.1:9001") {
+		t.Fatalf("after moving the upstream: %v", v.Warnings)
+	}
+	// Earlier versions come back; only the last ten are kept.
+	old, err := c.sitesNginxVersion(ctx, call, &rpc.SiteNginxVersionReq{Name: "shop", ID: v.History[1].ID})
+	if err != nil || old.Mode != "panel" || old.Location != "proxy_set_header X-App shop;" {
+		t.Fatalf("version: %+v %v", old, err)
+	}
+	for i := 0; i < 12; i++ {
+		if _, err := set(rpc.SiteNginx{Location: "proxy_set_header X-N " + strings.Repeat("a", i+1) + ";"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v, _ = c.sitesNginx(ctx, call, &rpc.SiteNameReq{Name: "shop"})
+	var n int
+	_ = h.db.QueryRow("SELECT COUNT(*) FROM site_nginx_history WHERE site = 'shop'").Scan(&n)
+	if len(v.History) != 10 || n != 10 || v.Mode != "panel" || v.Full != "" {
+		t.Fatalf("history: %d listed, %d kept, mode %s", len(v.History), n, v.Mode)
+	}
+	p, err := c.sitesNginxPreview(ctx, call, &rpc.SiteNginxSetReq{Name: "shop", SiteNginx: rpc.SiteNginx{Location: "proxy_set_header X-Preview 1;"}})
+	if err != nil || !strings.Contains(p.File, "X-Preview") {
+		t.Fatalf("preview: %+v %v", p, err)
+	}
+	if _, err := c.sitesDelete(ctx, call, &rpc.SiteDeleteReq{Name: "shop"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = h.db.QueryRow("SELECT COUNT(*) FROM site_nginx_history WHERE site = 'shop'").Scan(&n)
+	if n != 0 {
+		t.Fatal("history outlived its site")
 	}
 }

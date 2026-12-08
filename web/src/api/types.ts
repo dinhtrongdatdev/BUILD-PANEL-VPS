@@ -1253,6 +1253,36 @@ export type SiteLogSource = 'access' | 'error'
 export type SiteLogsResp = LogsResp
 
 /** Where a name points, and whether that is this VPS. `error`: no DNS record, or the lookup failed. */
+/**
+ * A website's own nginx configuration. Mode "panel": the panel writes the file
+ * and adds `server` inside each server block serving the site, `location`
+ * inside its "location /". Mode "full": `full` is the whole file, which the
+ * panel no longer rewrites.
+ */
+export type SiteNginxMode = 'panel' | 'full'
+
+export interface SiteNginx {
+  mode: SiteNginxMode
+  server: string
+  location: string
+  full: string
+}
+
+export interface SiteNginxVersion {
+  id: number
+  time: number
+  mode: SiteNginxMode
+}
+
+/** `file`: what nginx uses now; `generated`: what the panel writes in mode panel; `warnings`: what a full file breaks. */
+export interface SiteNginxResp extends SiteNginx {
+  path: string
+  file: string
+  generated: string
+  warnings: string[]
+  history: SiteNginxVersion[]
+}
+
 export interface DomainCheck {
   domain: string
   addresses: string[]

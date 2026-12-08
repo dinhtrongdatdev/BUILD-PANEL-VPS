@@ -180,6 +180,10 @@ type Site struct {
 	// buffering off (server-sent events, long polling).
 	TimeoutSec int
 	Streaming  bool
+	// CustomServer is added to each server block that serves the site,
+	// CustomLocation inside its "location /" (checked by CheckSnippet).
+	CustomServer   string
+	CustomLocation string
 }
 
 var (
@@ -338,7 +342,18 @@ func RenderSite(s Site, o Options) (string, error) {
 		w("\t\ttry_files $uri =404;")
 		w("\t}")
 	}
+	custom := func(text, prefix string) {
+		if strings.TrimSpace(text) == "" {
+			return
+		}
+		w("%s# Cấu hình bổ sung (sửa trong panel: Website → Cấu hình nginx)", prefix)
+		for _, l := range indent(text, prefix) {
+			w("%s", l)
+		}
+		w("%s# Hết cấu hình bổ sung", prefix)
+	}
 	content := func() {
+		custom(s.CustomServer, "\t")
 		if s.MaxBodyMB > 0 {
 			w("\tclient_max_body_size %dm;", s.MaxBodyMB)
 		}
@@ -348,6 +363,7 @@ func RenderSite(s Site, o Options) (string, error) {
 			w("\tindex index.html index.htm;")
 			w("\tlocation / {")
 			w("\t\ttry_files $uri $uri/ =404;")
+			custom(s.CustomLocation, "\t\t")
 			w("\t}")
 			w("\t# Hidden files (.env, .git…) are never served.")
 			w("\tlocation ~ /\\.(?!well-known/) {")
@@ -378,6 +394,7 @@ func RenderSite(s Site, o Options) (string, error) {
 			if strings.HasPrefix(s.Upstream, "https://") {
 				w("\t\tproxy_ssl_server_name on;")
 			}
+			custom(s.CustomLocation, "\t\t")
 			w("\t}")
 		}
 	}

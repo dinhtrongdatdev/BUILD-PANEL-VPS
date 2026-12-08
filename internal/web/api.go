@@ -410,6 +410,19 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/sites/{name}", named[rpc.SiteSettings](s, rpc.MSitesUpdate, true))
 	mux.Handle("POST /api/sites/{name}/delete", named[rpc.SiteDeleteReq](s, rpc.MSitesDelete, true))
 	mux.Handle("POST /api/sites/{name}/ssl", named[rpc.SiteSSLReq](s, rpc.MSitesSSL, true))
+	mux.Handle("GET /api/sites/{name}/nginx", named[rpc.SiteNameReq](s, rpc.MSitesNginx, false))
+	mux.Handle("POST /api/sites/{name}/nginx", named[rpc.SiteNginxSetReq](s, rpc.MSitesNginxSet, true))
+	mux.Handle("POST /api/sites/{name}/nginx/preview", named[rpc.SiteNginxSetReq](s, rpc.MSitesNginxPreview, true))
+	mux.Handle("GET /api/sites/{name}/nginx/history/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req := &rpc.SiteNginxVersionReq{Name: r.PathValue("name")}
+		req.ID, _ = strconv.ParseInt(r.PathValue("id"), 10, 64)
+		data, err := rpc.InvokeRaw(r.Context(), s.core, rpc.MSitesNginxVersion, s.meta(r), req)
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+		writeRaw(w, r, data)
+	}))
 	mux.Handle("GET /api/sites/{name}/logs", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		req := &rpc.SiteLogsReq{Name: r.PathValue("name"), Source: q.Get("source"), After: q.Get("after")}

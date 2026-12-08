@@ -76,6 +76,8 @@ import type {
   SiteCert,
   SiteLogSource,
   SiteLogsResp,
+  SiteNginx,
+  SiteNginxResp,
   SiteSettings,
   SitesResp,
   SiteSslReq,
@@ -312,6 +314,20 @@ const serviceUrl = (name: string, rest: string): string => `/api/services/${enco
 const projectUrl =(name: string, rest = ''): string => `/api/projects/${encodeURIComponent(name)}${rest}`
 
 const siteUrl = (name: string, rest = ''): string => `/api/sites/${encodeURIComponent(name)}${rest}`
+
+function siteNginx(r: SiteNginxResp): SiteNginxResp {
+  return {
+    mode: r.mode === 'full' ? 'full' : 'panel',
+    server: r.server || '',
+    location: r.location || '',
+    full: r.full || '',
+    path: r.path || '',
+    file: r.file || '',
+    generated: r.generated || '',
+    warnings: list(r.warnings),
+    history: list(r.history),
+  }
+}
 
 export const api = {
   // ---- auth ----
@@ -597,6 +613,17 @@ export const api = {
   siteSsl: async (name: string, req: SiteSslReq): Promise<SiteSslResp> => {
     const r = await post<SiteSslResp>(siteUrl(name, '/ssl'), req)
     return { job: r.job ?? null, site: r.site ? site(r.site) : null }
+  },
+  siteNginx: async (name: string): Promise<SiteNginxResp> => siteNginx(await get<SiteNginxResp>(siteUrl(name, '/nginx'))),
+  /** Needs 2FA. nginx -t refuses it: the previous file stays and the error says why. */
+  setSiteNginx: async (name: string, ng: SiteNginx): Promise<SiteNginxResp> =>
+    siteNginx(await post<SiteNginxResp>(siteUrl(name, '/nginx'), ng)),
+  /** The file the panel would write with these snippets (nothing is saved). */
+  previewSiteNginx: async (name: string, ng: Pick<SiteNginx, 'server' | 'location'>): Promise<string> =>
+    (await post<{ file: string }>(siteUrl(name, '/nginx/preview'), { mode: 'panel', ...ng })).file || '',
+  siteNginxVersion: async (name: string, id: number): Promise<SiteNginx> => {
+    const r = await get<SiteNginx>(siteUrl(name, `/nginx/history/${id}`))
+    return { mode: r.mode === 'full' ? 'full' : 'panel', server: r.server || '', location: r.location || '', full: r.full || '' }
   },
   /** Same cursor rules as projectLogs. */
   siteLogs: async (
