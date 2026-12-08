@@ -577,8 +577,6 @@ const ago = (ts: number): string => timeAgo(Math.min(ts, now.value), now.value)
 }
 .ip:hover {
   color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 .badges {
   display: flex;

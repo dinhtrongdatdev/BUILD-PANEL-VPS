@@ -151,10 +151,6 @@ const groups = computed<GroupView[]>(() => {
 .row-link .row-title {
   color: var(--accent);
 }
-.row-link:hover .row-title {
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
 .row-where {
   font-weight: 600;
   overflow-wrap: anywhere;

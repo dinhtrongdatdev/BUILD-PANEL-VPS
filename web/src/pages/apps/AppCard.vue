@@ -143,8 +143,6 @@ const detail = computed(() => ({ name: 'app-detail', params: { name: props.servi
 }
 .app-link:hover {
   color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 .app-desc {
   margin-top: 2px;

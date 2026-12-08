@@ -197,10 +197,6 @@ const stats = computed<{ label: string; icon: IconName; value: number; sub?: str
   font-weight: 500;
   text-decoration: none;
 }
-.top-all:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
 .ip-link {
   border-radius: 2px;
   color: inherit;
@@ -208,7 +204,5 @@ const stats = computed<{ label: string; icon: IconName; value: number; sub?: str
 }
 .ip-link:hover {
   color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 </style>

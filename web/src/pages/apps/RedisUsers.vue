@@ -190,8 +190,6 @@ async function remove(u: RedisUser): Promise<void> {
 }
 .ru-name.is-link:hover {
   color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 .ru-sub {
   font-size: var(--fs-xs);

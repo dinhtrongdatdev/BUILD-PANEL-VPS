@@ -1133,9 +1133,6 @@ watch(
   text-decoration: none;
   overflow-wrap: anywhere;
 }
-.crumb:hover {
-  text-decoration: underline;
-}
 .crumb.is-here {
   font-weight: 600;
   color: var(--text);
@@ -1283,8 +1280,6 @@ watch(
 a.fname:hover,
 button.fname:hover {
   color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 .fname.is-plain {
   font-weight: 400;

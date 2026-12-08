@@ -251,8 +251,6 @@ function onCreated(p: Project): void {
 }
 .plink:hover {
   color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 .ptable :deep(.actions) {
   justify-content: flex-end;

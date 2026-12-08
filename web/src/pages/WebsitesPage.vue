@@ -344,8 +344,6 @@ function aliases(s: Site): string {
 }
 .slink:hover {
   color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 .stable .is-target {
   max-width: 320px;

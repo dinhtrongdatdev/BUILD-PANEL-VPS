@@ -188,8 +188,6 @@ function onDone(site: Site, ssl: boolean): void {
 }
 .dom-link:hover {
   color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 .dom-more {
   font-size: var(--fs-xs);
