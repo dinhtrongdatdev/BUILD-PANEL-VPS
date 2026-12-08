@@ -46,7 +46,7 @@ jobs:
           set -o pipefail
           if ! go test ./... 2>&1 | tee test.log; then
             # Put the failures where they can be read without opening the log.
-            msg="$(grep -aE '^(--- FAIL|FAIL|panic:)|_test\.go:[0-9]+:' test.log | head -40 | sed -e 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            msg="$(grep -aE '^(--- FAIL|FAIL|panic:)|(_test|testing)\.go:[0-9]+:' test.log | head -40 | sed -e 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
             echo "::error title=Unit tests failed::${msg}"
             exit 1
           fi

@@ -55,7 +55,13 @@ func enter(dir *os.Root, name string, fi fs.FileInfo) (sub *os.Root, ok bool, er
 		return nil, false, err
 	}
 	st, err := sub.Stat(".")
-	if err != nil || !os.SameFile(fi, st) {
+	if err != nil {
+		// Not being able to look is an error like any other, not a sign
+		// that the directory changed: it must not pass for "nothing here".
+		sub.Close()
+		return nil, false, err
+	}
+	if !os.SameFile(fi, st) {
 		sub.Close()
 		return nil, false, nil
 	}

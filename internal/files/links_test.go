@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -164,8 +165,18 @@ func TestLinksAreNotFollowedIntoOtherFolders(t *testing.T) {
 	}
 
 	// A recursive change of mode or owner does not reach the neighbour.
-	if err := m.Chmod(&rpc.FileChmodReq{Paths: []string{A}, Mode: "444", Recursive: true}); err != nil {
+	// 777 keeps the directories open to a test that does not run as root.
+	// Windows only knows "read-only", which 444 sets.
+	mode, want := "777", os.FileMode(0o777)
+	if runtime.GOOS == "windows" {
+		mode, want = "444", 0o444
+	}
+	if err := m.Chmod(&rpc.FileChmodReq{Paths: []string{A}, Mode: mode, Recursive: true}); err != nil {
 		t.Fatal(err)
+	}
+	// It did go through the folder itself...
+	if fi, err := os.Stat(filepath.Join(area, "a", "releases", "1", "index.txt")); err != nil || fi.Mode().Perm() != want {
+		t.Errorf("chmod -R did not reach the folder's own files: %v %v", fi, err)
 	}
 	if err := m.Chown([]string{A}, os.Getuid(), os.Getgid(), true); err != nil {
 		t.Fatal(err)
