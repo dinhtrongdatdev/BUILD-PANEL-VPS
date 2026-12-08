@@ -56,6 +56,9 @@ import type {
   RecoveryCodesResp,
   RedisSettingsReq,
   RedisStatus,
+  RedisUser,
+  RedisUserSetReq,
+  RedisUsersResp,
   RequestLogResp,
   RootInfo,
   RootPasswordReq,
@@ -110,6 +113,17 @@ function project(p: Project): Project {
   p.exec = p.exec || ''
   p.dir = p.dir || ''
   return p
+}
+
+function redisUser(u: RedisUser): RedisUser {
+  return {
+    name: u.name || '',
+    prefix: u.prefix || '',
+    password: u.password || '',
+    url: u.url || '',
+    created: u.created || 0,
+    project: !!u.project,
+  }
 }
 
 function serviceConfig(c: ServiceConfig): ServiceConfig {
@@ -718,4 +732,11 @@ export const api = {
 
   redis: (opts?: RequestOptions) => get<RedisStatus>('/api/redis', undefined, opts),
   redisSettings: (req: RedisSettingsReq) => post<RedisStatus>('/api/redis/settings', req),
+  /** The projects' own Redis users. Fails with code not_installed when Redis is not installed. */
+  redisUsers: async (opts?: RequestOptions): Promise<RedisUser[]> =>
+    list((await get<RedisUsersResp>('/api/redis/users', undefined, opts)).users).map(redisUser),
+  /** Needs 2FA. Creates or updates a project's user; `set_env` also restarts the project. */
+  redisUserSet: async (req: RedisUserSetReq) => redisUser(await post<RedisUser>('/api/redis/users', req)),
+  /** Needs 2FA. The keys stay; so do the REDIS_* variables already in the project's environment. */
+  redisUserDelete: (name: string) => post<unknown>('/api/redis/users/delete', { name }),
 }

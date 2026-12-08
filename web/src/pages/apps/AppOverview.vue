@@ -16,11 +16,12 @@ import RedisConnection from '../database/RedisConnection.vue'
 import ServiceControls from '../database/ServiceControls.vue'
 import AppUninstall from './AppUninstall.vue'
 import { appTitle, isServiceUp, serviceState } from './catalog'
+import RedisUsers from './RedisUsers.vue'
 import ServiceBootSwitch from './ServiceBootSwitch.vue'
 
 // "Tổng quan" of an installed app: its state and controls, start at boot,
 // what comes with it (MariaDB: upgrade and the databases page; Redis: the
-// connection settings and password), and uninstalling.
+// connection settings and password, the projects' own users), and uninstalling.
 const props = defineProps<{ service: ServiceInfo; busy: boolean }>()
 const emit = defineEmits<{
   changed: []
@@ -34,7 +35,8 @@ const state = computed(() => serviceState(props.service))
 const up = computed(() => isServiceUp(props.service.state))
 const isMariaDb = computed(() => props.service.name === 'mariadb')
 const isRedis = computed(() => props.service.name === 'redis')
-const hasSide = computed(() => isMariaDb.value || isRedis.value)
+/** MariaDB's uninstall card sits beside its database card; Redis has two cards on that row already */
+const uninstallSpan = computed(() => (isMariaDb.value ? 'span-5' : 'span-12'))
 
 // ---- Redis: connection and password ----
 const redis = shallowRef<RedisStatus | null>(null)
@@ -166,10 +168,11 @@ const redisPoll = usePolling(async (signal) => {
           <SkeletonBlock height="36px" />
           <SkeletonBlock height="36px" />
         </div>
+        <RedisUsers class="span-5" :password-enabled="redis ? redis.password_enabled : null" />
       </template>
 
       <AppUninstall
-        :class="hasSide ? 'span-5' : 'span-12'"
+        :class="uninstallSpan"
         :service="service"
         :disabled="busy"
         @started="emit('started', $event)"

@@ -978,6 +978,42 @@ export interface RedisSettingsReq {
   policy: string
 }
 
+/**
+ * A Go project's own Redis (ACL) user, named after the project: it reads and
+ * writes only keys (and pub/sub channels) starting with `prefix`, and cannot
+ * run FLUSHALL, KEYS, CONFIG or other administration commands.
+ */
+export interface RedisUser {
+  /** = the project's name */
+  name: string
+  /** "shop:" */
+  prefix: string
+  password: string
+  /** "redis://shop:<password>@127.0.0.1:6379/0" */
+  url: string
+  created: number
+  /** a Go project of that name exists */
+  project: boolean
+}
+
+export interface RedisUsersResp {
+  users: RedisUser[]
+}
+
+/**
+ * Creates the user `name` (a project's name) or updates it. An empty prefix
+ * means "<name>:", so an update sends the current one to keep it. `rotate`
+ * gives it a new password; `set_env` also writes REDIS_URL, REDIS_USERNAME,
+ * REDIS_PASSWORD and REDIS_KEY_PREFIX into the project's environment and
+ * restarts the project.
+ */
+export interface RedisUserSetReq {
+  name: string
+  prefix?: string
+  rotate?: boolean
+  set_env?: boolean
+}
+
 // ---- updating the panel itself ----
 // An update runs as a background job (download, SHA-256 check, install), then
 // hands over to a restart step: both panel services restart, the job and its

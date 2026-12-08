@@ -21,6 +21,7 @@ import ProjectActions from './projects/ProjectActions.vue'
 import ProjectConfig from './projects/ProjectConfig.vue'
 import ProjectDanger from './projects/ProjectDanger.vue'
 import ProjectDomains from './projects/ProjectDomains.vue'
+import ProjectRedis from './projects/ProjectRedis.vue'
 import ProjectStateBadge from './projects/ProjectStateBadge.vue'
 import { cpuTime, ensureProjectDefaults, isUp, projectDefaults, uptime } from './projects/shared'
 
@@ -97,6 +98,12 @@ function apply(p: Project): void {
 
 function applyStatus(status: ProjectStatus): void {
   if (project.value) apply({ ...project.value, status })
+}
+
+/** The Redis card rewrote the environment (and restarted the project): ask again now. */
+function reload(): void {
+  epoch++
+  poll.refresh()
 }
 
 // The directory the program runs in and owns: the configured one, else the program's own.
@@ -277,6 +284,8 @@ const memoryPct = computed(() => {
       </BaseCard>
 
       <ProjectDomains :key="`domains-${project.name}`" :project="project.name" :port="project.port" />
+
+      <ProjectRedis :key="`redis-${project.name}`" :project="project.name" :env="project.env" @env-changed="reload" />
 
       <LogViewer
         :key="`logs-${project.name}`"

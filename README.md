@@ -31,6 +31,8 @@ Hệ điều hành hỗ trợ: **Ubuntu 24.04 / 26.04 LTS**.
 
 - **Hệ thống**: kernel đang chạy và kernel mới đã cài, danh sách gói có bản mới (đánh dấu bản vá bảo mật), cài riêng bản vá bảo mật hoặc cập nhật tất cả (kèm gỡ kernel cũ) với log trực tiếp. Việc cập nhật chạy tách khỏi panel nên không bị cắt ngang khi panel tự khởi động lại. Khởi động lại VPS ngay hoặc hẹn giờ (hủy được).
 
+- **Khi một project bị hack**: trang Giám sát báo file chạy bị thay ngoài panel, chương trình lạ chạy bên trong project, port lạ, kết nối tới pool đào coin, kết nối ra ngoài tăng vọt, CPU kịch trần. Mỗi project có thể dùng user Redis riêng chỉ thấy khóa của mình (không FLUSHALL, KEYS, CONFIG…), nên project bị hack không đọc hay xóa được dữ liệu Redis của project khác.
+
 Chưa có (theo thứ tự sẽ làm): phpMyAdmin, báo cáo ngày/tuần.
 
 Go app nghe ở `127.0.0.1:$PORT` (panel đặt biến `PORT`). Để mở ra Internet, gắn tên miền cho nó trong Website (hoặc thẻ "Tên miền" của project).
