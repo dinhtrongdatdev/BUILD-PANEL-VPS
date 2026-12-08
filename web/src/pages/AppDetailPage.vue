@@ -48,13 +48,14 @@ const job = computed(() => (service.value ? jobOf(service.value) : null))
 /** bumped so the tabs start over after an install or an uninstall */
 const generation = ref(0)
 
-// The router titles every page of the module "Ứng dụng"; say which app.
+// The router titles every page of the module "Ứng dụng" (again after each
+// tab switch, which is a navigation too); say which app.
 watch(
-  title,
-  (t) => {
+  [title, () => route.query.tab],
+  ([t]) => {
     if (t) document.title = `${t} · Ứng dụng · VPanel`
   },
-  { immediate: true },
+  { immediate: true, flush: 'post' },
 )
 
 // ---- tabs ----
