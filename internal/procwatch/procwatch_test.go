@@ -1,6 +1,9 @@
 package procwatch
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 func TestParseLine(t *testing.T) {
 	// 127.0.0.1:8080 listening; 10.0.0.5:51234 -> 93.184.216.34:443 established.
@@ -20,5 +23,20 @@ func TestParseLine(t *testing.T) {
 	c, _, ok = parseLine("   0: 00000000000000000000000001000000:18EB 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000   111        0 4242 1 0000000000000000 100 0 0 10 0")
 	if !ok || c.Local.String() != "[::1]:6379" {
 		t.Fatalf("%+v %v", c, ok)
+	}
+}
+
+func TestSliceFrom(t *testing.T) {
+	cases := map[string]string{
+		"0::/system.slice/vpanel-core.service\n":                                "/sys/fs/cgroup/system.slice",
+		"0::/system.slice/docker-ab12.scope/system.slice/vpanel-core.service\n": "/sys/fs/cgroup/system.slice/docker-ab12.scope/system.slice",
+		"12:cpu:/x\n0::/lxc.payload.vps1/system.slice/vpanel-core.service\n":    "/sys/fs/cgroup/lxc.payload.vps1/system.slice",
+		"0::/user.slice/user-0.slice/session-3.scope\n":                         "/sys/fs/cgroup/system.slice",
+		"": "/sys/fs/cgroup/system.slice",
+	}
+	for in, want := range cases {
+		if got := filepath.ToSlash(sliceFrom(in)); got != want {
+			t.Errorf("sliceFrom(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

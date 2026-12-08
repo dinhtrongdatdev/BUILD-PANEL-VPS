@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Proc is one process of the service.
@@ -36,7 +37,30 @@ type Snapshot struct {
 }
 
 // cgroupDir is where systemd puts a system service's processes (cgroup v2).
-func cgroupDir(unit string) string { return filepath.Join("/sys/fs/cgroup/system.slice", unit) }
+func cgroupDir(unit string) string { return filepath.Join(systemSlice(), unit) }
+
+// systemSlice is the system.slice directory the panel's own service runs
+// in. It is /sys/fs/cgroup/system.slice on a plain machine, but deeper when
+// the machine is itself a container sharing its host's cgroup tree (some
+// LXC-based VPS, a test container).
+var systemSlice = sync.OnceValue(func() string {
+	if b, err := os.ReadFile("/proc/self/cgroup"); err == nil {
+		return sliceFrom(string(b))
+	}
+	return "/sys/fs/cgroup/system.slice"
+})
+
+// sliceFrom reads the system.slice directory out of /proc/self/cgroup.
+func sliceFrom(selfCgroup string) string {
+	for _, l := range strings.Split(strings.TrimSpace(selfCgroup), "\n") {
+		if v, ok := strings.CutPrefix(l, "0::"); ok {
+			if i := strings.LastIndex(v, "/system.slice/"); i >= 0 {
+				return filepath.Join("/sys/fs/cgroup", v[:i], "system.slice")
+			}
+		}
+	}
+	return "/sys/fs/cgroup/system.slice"
+}
 
 // Unit reads a service's processes and sockets. A service that is not
 // running gives an empty snapshot.
