@@ -15,6 +15,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -270,10 +271,10 @@ func ParseInfo(chain []byte) (Info, error) {
 	switch k := leaf.PublicKey.(type) {
 	case *ecdsa.PublicKey:
 		info.KeyType = "ECDSA " + k.Curve.Params().Name
+	case *rsa.PublicKey:
+		info.KeyType = fmt.Sprintf("RSA %d", k.N.BitLen())
 	default:
-		if t, err := certcrypto.GetKeyType(leaf.PublicKey); err == nil {
-			info.KeyType = string(t)
-		}
+		info.KeyType = leaf.PublicKeyAlgorithm.String()
 	}
 	return info, nil
 }

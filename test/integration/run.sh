@@ -535,7 +535,7 @@ fi
 SITE="$(papi GET /api/sites/site-vpanel-test)"
 expect "the website has it"                        '"mode":"letsencrypt"' "$SITE"
 expect "issued by the test CA"                     'Pebble' "$SITE"
-expect "for both names, with an RSA-2048 key"      '"key_type":"2048"' "$SITE"
+expect "for both names, with an RSA-2048 key"      '"key_type":"RSA 2048"' "$SITE"
 grep -qE '"renew_at":[1-9]' <<<"$SITE" && ok "its renewal is planned" || bad "no renewal planned ($SITE)"
 expect "HTTPS serves the site"                     "hello-from-vpanel" "$(vsh "curl -sk -m 5 --resolve site.vpanel.test:443:127.0.0.1 https://site.vpanel.test/")"
 expect "over HTTP/2"                               "HTTP/2" "$(vsh "curl -skI -m 5 --http2 --resolve www.site.vpanel.test:443:127.0.0.1 https://www.site.vpanel.test/ | head -1")"
