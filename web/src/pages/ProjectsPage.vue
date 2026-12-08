@@ -58,6 +58,12 @@ function memory(p: Project): string {
   return p.memory_max_mb > 0 ? `${used} / ${fromMB(p.memory_max_mb)}` : used
 }
 
+/** Under the state: why it failed, else how often the service was restarted ("" = nothing to add). */
+function stateNote(p: Project): string {
+  if (p.status.state === 'failed' && p.status.last_exit) return p.status.last_exit
+  return p.status.restarts > 0 ? `khởi động lại ${p.status.restarts} lần` : ''
+}
+
 function onCreated(p: Project): void {
   creating.value = false
   toast.success(`Đã tạo project ${p.name}`)
@@ -133,12 +139,10 @@ function onCreated(p: Project): void {
         <table class="table ptable" role="table">
           <thead role="rowgroup">
             <tr role="row">
-              <th role="columnheader" scope="col">Tên</th>
+              <th role="columnheader" scope="col">Project</th>
               <th role="columnheader" scope="col">Trạng thái</th>
-              <th role="columnheader" scope="col" class="is-num">Port</th>
-              <th role="columnheader" scope="col">User hệ thống</th>
-              <th role="columnheader" scope="col" class="is-num">RAM</th>
-              <th role="columnheader" scope="col" class="is-num">Khởi động lại</th>
+              <th role="columnheader" scope="col">Port</th>
+              <th role="columnheader" scope="col">RAM</th>
               <th role="columnheader" scope="col">Thời gian chạy</th>
               <th role="columnheader" scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
             </tr>
@@ -150,19 +154,35 @@ function onCreated(p: Project): void {
                   <RouterLink class="plink" :to="{ name: 'project-detail', params: { name: p.name } }">
                     {{ p.name }}
                   </RouterLink>
+                  <span v-if="p.exec" class="cell-sub exec">{{ p.exec }}</span>
                 </td>
-                <td role="cell" class="is-state"><ProjectStateBadge :state="p.status.state" /></td>
-                <td role="cell" class="is-num is-mono" data-label="Port">{{ p.port }}</td>
-                <td role="cell" class="is-mono" data-label="User hệ thống">{{ p.user || '–' }}</td>
-                <td role="cell" class="is-num" data-label="RAM">{{ memory(p) }}</td>
-                <td role="cell" class="is-num" data-label="Khởi động lại">{{ p.status.restarts }}</td>
+                <td role="cell" class="is-state" data-label="Trạng thái">
+                  <span class="state">
+                    <ProjectStateBadge :state="p.status.state" />
+                    <span v-if="stateNote(p)" class="state-sub" :class="{ 'is-danger': p.status.state === 'failed' }">
+                      {{ stateNote(p) }}
+                    </span>
+                  </span>
+                </td>
+                <td role="cell" class="is-mono" data-label="Port">{{ p.port }}</td>
+                <td role="cell" class="is-nowrap is-num-left" data-label="RAM">{{ memory(p) }}</td>
                 <td role="cell" class="is-nowrap is-num-left" data-label="Thời gian chạy">{{ uptime(p.status, now) }}</td>
                 <td role="cell" class="is-action">
-                  <ProjectActions :name="p.name" :state="p.status.state" compact @done="onStatus(p.name, $event)" />
+                  <div class="row-actions">
+                    <ProjectActions :name="p.name" :state="p.status.state" compact @done="onStatus(p.name, $event)" />
+                    <RouterLink
+                      class="btn btn-secondary btn-sm"
+                      :to="{ name: 'project-detail', params: { name: p.name } }"
+                      :aria-label="`Quản lý ${p.name}`"
+                    >
+                      <AppIcon name="settings" :size="14" />
+                      <span class="btn-label">Quản lý</span>
+                    </RouterLink>
+                  </div>
                 </td>
               </tr>
             </template>
-            <SkeletonRows v-else :cols="8" :rows="3" />
+            <SkeletonRows v-else :cols="6" :rows="3" />
           </tbody>
         </table>
       </div>
@@ -252,8 +272,37 @@ function onCreated(p: Project): void {
 .plink:hover {
   color: var(--accent);
 }
-.ptable :deep(.actions) {
+.exec {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+/* the state with a line under it, like a website's certificate */
+.state {
+  display: inline-grid;
+  justify-items: start;
+  gap: 3px;
+  min-width: 0;
+}
+.state-sub {
+  max-width: 36ch;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.state-sub.is-danger {
+  color: var(--danger);
+}
+.row-actions {
+  display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
+}
+/* the start/stop/restart icons as tall as the "Quản lý" button next to them */
+.ptable :deep(.act) {
+  width: 28px;
+  height: 28px;
 }
 
 /* Narrow content column: every project becomes a card instead of a wide row.
@@ -300,15 +349,17 @@ function onCreated(p: Project): void {
     color: var(--text-2);
   }
   .ptable .is-name {
+    grid-column: 1 / -1;
     font-size: var(--fs-md);
   }
-  .ptable .is-state {
-    justify-self: end;
+  .ptable td[data-label].is-state::before {
+    margin-bottom: 3px;
   }
   .ptable .is-action {
     grid-column: 1 / -1;
   }
-  .ptable :deep(.actions) {
+  .row-actions {
+    flex-wrap: wrap;
     justify-content: flex-start;
   }
 }

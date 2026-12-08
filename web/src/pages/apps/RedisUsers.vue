@@ -94,7 +94,7 @@ async function remove(u: RedisUser): Promise<void> {
             <RouterLink
               v-if="u.project"
               class="ru-name is-link"
-              :to="{ name: 'project-detail', params: { name: u.name } }"
+              :to="{ name: 'project-detail', params: { name: u.name }, query: { tab: 'redis' } }"
             >
               {{ u.name }}
             </RouterLink>

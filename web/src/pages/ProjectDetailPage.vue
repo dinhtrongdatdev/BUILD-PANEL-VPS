@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { ApiError, errorMessage, isHandled } from '../api/http'
@@ -25,6 +25,17 @@ import ProjectDomains from './projects/ProjectDomains.vue'
 import ProjectRedis from './projects/ProjectRedis.vue'
 import ProjectStateBadge from './projects/ProjectStateBadge.vue'
 import { cpuTime, ensureProjectDefaults, isUp, projectDefaults, uptime } from './projects/shared'
+
+// One Go project (/projects/<name>): tabs Tổng quan, Cấu hình, Redis and
+// Nhật ký (?tab=config|redis|logs), laid out like a website's page.
+
+type TabId = 'overview' | 'config' | 'redis' | 'logs'
+const TABS: { id: TabId; label: string }[] = [
+  { id: 'overview', label: 'Tổng quan' },
+  { id: 'config', label: 'Cấu hình' },
+  { id: 'redis', label: 'Redis' },
+  { id: 'logs', label: 'Nhật ký' },
+]
 
 const route = useRoute()
 const router = useRouter()
@@ -68,13 +79,14 @@ const poll = usePolling(async (signal) => {
   }
 }, 3000)
 
-// The router titles every page of the module "Go Project"; say which project.
+// The router titles every page of the module "Go Project" (again after each
+// tab switch, which is a navigation too); say which project.
 watch(
-  name,
-  (n) => {
+  [name, () => route.query.tab],
+  ([n]) => {
     if (n) document.title = `${n} · Go Project · VPanel`
   },
-  { immediate: true },
+  { immediate: true, flush: 'post' },
 )
 
 // Same component, another project (the address was edited): start over.
@@ -175,6 +187,53 @@ const memoryPct = computed(() => {
   const p = project.value
   return p && p.memory_max_mb > 0 ? (p.status.memory_mb / p.memory_max_mb) * 100 : null
 })
+
+/** "RAM 256 MB · CPU 100%": the limits set in Cấu hình */
+const limits = computed(() => {
+  const p = project.value
+  if (!p) return ''
+  if (p.memory_max_mb <= 0 && p.cpu_quota_pct <= 0) return 'Không giới hạn'
+  const ram = p.memory_max_mb > 0 ? fromMB(p.memory_max_mb) : 'không giới hạn'
+  const cpu = p.cpu_quota_pct > 0 ? `${p.cpu_quota_pct}%` : 'không giới hạn'
+  return `RAM ${ram} · CPU ${cpu}`
+})
+
+/** something keeps the project from serving: said above the tabs, whichever is open */
+const hasProblem = computed(() => {
+  const s = status.value
+  if (!s) return false
+  return s.state === 'no_binary' || !!s.port_busy || (s.state === 'running' && (wrongPorts.value.length > 0 || !s.listening))
+})
+
+// ---- tabs ----
+
+const tab = computed<TabId>(() => {
+  const q = String(route.query.tab ?? '')
+  return TABS.find((t) => t.id === q)?.id ?? 'overview'
+})
+
+async function select(id: TabId): Promise<void> {
+  if (id === tab.value) return
+  await router.replace({ query: { ...route.query, tab: id === 'overview' ? undefined : id } })
+}
+
+const tablist = ref<HTMLElement | null>(null)
+
+// Arrow keys move between tabs (roving tabindex), as in the ARIA tabs pattern.
+async function onKeydown(e: KeyboardEvent): Promise<void> {
+  const i = TABS.findIndex((t) => t.id === tab.value)
+  let next = i
+  if (e.key === 'ArrowRight') next = (i + 1) % TABS.length
+  else if (e.key === 'ArrowLeft') next = (i - 1 + TABS.length) % TABS.length
+  else if (e.key === 'Home') next = 0
+  else if (e.key === 'End') next = TABS.length - 1
+  else return
+  e.preventDefault()
+  // the tab is only selected once the router has moved on: wait for it, then for the DOM
+  await select(TABS[next].id)
+  await nextTick()
+  tablist.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
+}
 </script>
 
 <template>
@@ -220,23 +279,16 @@ const memoryPct = computed(() => {
       </EmptyState>
     </div>
 
-    <div v-else-if="project && status" class="stack">
-      <!-- Live status -->
-      <BaseCard title="Trạng thái">
-        <template #actions>
-          <span class="listen" :class="{ 'is-on': status.listening }">
-            <span class="listen-dot" aria-hidden="true" />
-            {{ status.listening ? 'Đang nghe' : 'Chưa nghe' }} port {{ project.port }}
-          </span>
-        </template>
-
+    <template v-else-if="project && status">
+      <div v-if="hasProblem" class="page-alerts">
         <AlertBox v-if="status.state === 'no_binary'" tone="danger">
           <p class="problem-title">Chưa chạy được: file chạy không dùng được</p>
           <p class="problem-text">
             {{ status.exec_problem || 'File chạy không tồn tại, hoặc không phải chương trình Linux cho máy chủ này.' }}
           </p>
           <p class="problem-text">
-            Đưa đúng file vào chỗ bằng trang File, hoặc sửa “File chạy” trong Cấu hình bên dưới.
+            Đưa đúng file vào chỗ bằng trang File, hoặc sửa “File chạy” ở thẻ
+            <button type="button" class="link" @click="select('config')">Cấu hình</button>.
             <RouterLink :to="{ name: 'files', query: { path: runDir } }">Mở thư mục</RouterLink>
           </p>
         </AlertBox>
@@ -246,7 +298,9 @@ const memoryPct = computed(() => {
             {{ status.port_busy }}. Project không khởi động được cho tới khi port được giải phóng (thường là bản chạy tay
             qua SSH còn sót lại).
           </p>
-          <BaseButton size="sm" variant="danger" :loading="freeing" @click="freePort">Giải phóng port</BaseButton>
+          <BaseButton class="problem-action" size="sm" variant="danger" :loading="freeing" @click="freePort">
+            Giải phóng port
+          </BaseButton>
         </AlertBox>
         <AlertBox v-else-if="status.state === 'running' && wrongPorts.length" tone="warn">
           <p class="problem-title">App đang nghe port {{ wrongPorts.join(', ') }} thay vì port {{ project.port }}</p>
@@ -261,113 +315,173 @@ const memoryPct = computed(() => {
           Ứng dụng đang chạy nhưng chưa nghe port {{ project.port }}. Nó phải lắng nghe trên
           <code>127.0.0.1:$PORT</code> (panel đặt <code>PORT={{ project.port }}</code>).
         </AlertBox>
-
-        <dl class="facts">
-          <div>
-            <dt>PID</dt>
-            <dd>{{ status.pid > 0 ? status.pid : '–' }}</dd>
-          </div>
-          <div>
-            <dt>Thời gian chạy</dt>
-            <dd>{{ uptime(status, now) }}</dd>
-          </div>
-          <div>
-            <dt>Số lần khởi động lại</dt>
-            <dd>{{ status.restarts }}</dd>
-          </div>
-          <div>
-            <dt>RAM đang dùng</dt>
-            <dd>
-              <template v-if="isUp(status.state)">
-                {{ fromMB(status.memory_mb) }}
-                <span v-if="project.memory_max_mb > 0" class="fact-sub">/ {{ fromMB(project.memory_max_mb) }}</span>
-                <BarMeter v-if="memoryPct !== null" class="fact-bar" :value="memoryPct" />
-              </template>
-              <template v-else>–</template>
-            </dd>
-          </div>
-          <div>
-            <dt>CPU đã dùng</dt>
-            <dd>{{ isUp(status.state) ? cpuTime(status.cpu_sec) : '–' }}</dd>
-          </div>
-          <div>
-            <dt>User hệ thống</dt>
-            <dd class="is-mono">{{ project.user || '–' }}</dd>
-          </div>
-          <div>
-            <dt>Tạo lúc</dt>
-            <dd>{{ dateTime(project.created_at) }}</dd>
-          </div>
-          <div class="is-wide">
-            <dt>File chạy</dt>
-            <dd class="is-mono">{{ project.exec || '–' }}</dd>
-          </div>
-          <div class="is-wide">
-            <dt>Thư mục chạy</dt>
-            <dd class="is-mono">
-              {{ runDir || '–' }}
-              <RouterLink v-if="runDir" class="open-dir" :to="{ name: 'files', query: { path: runDir } }">
-                Mở trong File
-              </RouterLink>
-            </dd>
-          </div>
-        </dl>
-
-        <div class="perms">
-          <BaseButton :loading="fixing" @click="fixPermissions">
-            <template #icon><AppIcon name="key" :size="14" /></template>
-            Sửa quyền thư mục
-          </BaseButton>
-          <p class="perms-text">
-            Giao lại thư mục chạy cho user <code>{{ project.user || 'của project' }}</code> và đặt quyền chạy cho file
-            chạy. Dùng sau khi bạn tải lên hoặc chép vào các tệp thuộc user khác.
-          </p>
-        </div>
-
-        <p v-if="status.last_exit" class="last-exit">
-          <AppIcon name="info" :size="14" />
-          <span>
-            Lần thoát gần nhất: <strong>{{ status.last_exit }}</strong>
-          </span>
-        </p>
-      </BaseCard>
-
-      <ProjectDomains :key="`domains-${project.name}`" :project="project.name" :port="project.port" />
-
-      <ProjectRedis :key="`redis-${project.name}`" :project="project.name" :env="project.env" @env-changed="reload" />
-
-      <LogViewer
-        :key="`logs-${project.name}`"
-        :load="loadLogs"
-        :label="`Nhật ký của ${project.name}`"
-        subtitle="Đầu ra của ứng dụng và các sự kiện của dịch vụ"
-      />
-
-      <div class="grid">
-        <ProjectConfig
-          :key="`config-${project.name}`"
-          class="span-8"
-          :project="project"
-          :cores="projectDefaults?.cpu_cores ?? 0"
-          @saved="apply"
-        />
-        <ProjectDanger class="span-4" :name="project.name" :user="project.user" :dir="runDir" @deleted="onDeleted" />
       </div>
-    </div>
+
+      <div ref="tablist" class="tabs" role="tablist" :aria-label="`Quản lý project ${name}`" @keydown="onKeydown">
+        <button
+          v-for="t in TABS"
+          :id="`projtab-${t.id}`"
+          :key="t.id"
+          type="button"
+          class="tab"
+          role="tab"
+          :aria-selected="tab === t.id"
+          :aria-controls="`projpanel-${t.id}`"
+          :tabindex="tab === t.id ? 0 : -1"
+          @click="select(t.id)"
+        >
+          {{ t.label }}
+        </button>
+      </div>
+
+      <!-- kept mounted (v-show): the attached domains are not asked for again on every visit -->
+      <div v-show="tab === 'overview'" id="projpanel-overview" role="tabpanel" aria-labelledby="projtab-overview">
+        <div class="stack">
+          <div class="grid overview">
+            <BaseCard class="span-5" title="Trạng thái">
+              <template #actions>
+                <span class="listen" :class="{ 'is-on': status.listening }">
+                  <span class="listen-dot" aria-hidden="true" />
+                  {{ status.listening ? 'Đang nghe' : 'Chưa nghe' }} port {{ project.port }}
+                </span>
+              </template>
+              <dl class="kv live">
+                <div>
+                  <dt>Thời gian chạy</dt>
+                  <dd>{{ uptime(status, now) }}</dd>
+                </div>
+                <div>
+                  <dt>RAM đang dùng</dt>
+                  <dd>
+                    <template v-if="isUp(status.state)">
+                      {{ fromMB(status.memory_mb) }}
+                      <span v-if="project.memory_max_mb > 0" class="muted">/ {{ fromMB(project.memory_max_mb) }}</span>
+                      <BarMeter v-if="memoryPct !== null" class="ram-bar" :value="memoryPct" />
+                    </template>
+                    <template v-else>–</template>
+                  </dd>
+                </div>
+                <div>
+                  <dt>CPU đã dùng</dt>
+                  <dd>{{ isUp(status.state) ? cpuTime(status.cpu_sec) : '–' }}</dd>
+                </div>
+                <div>
+                  <dt>PID</dt>
+                  <dd>{{ status.pid > 0 ? status.pid : '–' }}</dd>
+                </div>
+                <div>
+                  <dt>Số lần khởi động lại</dt>
+                  <dd>{{ status.restarts }}</dd>
+                </div>
+                <div v-if="status.last_exit">
+                  <dt>Lần thoát gần nhất</dt>
+                  <dd>{{ status.last_exit }}</dd>
+                </div>
+              </dl>
+            </BaseCard>
+
+            <BaseCard class="span-7" title="Thông tin">
+              <dl class="kv info">
+                <div>
+                  <dt>Port</dt>
+                  <dd>
+                    <code>{{ project.port }}</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt>File chạy</dt>
+                  <dd>
+                    <code>{{ project.exec || '–' }}</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Thư mục chạy</dt>
+                  <dd>
+                    <code>{{ runDir || '–' }}</code>
+                    <RouterLink v-if="runDir" class="side-link" :to="{ name: 'files', query: { path: runDir } }">
+                      Mở trong File
+                    </RouterLink>
+                  </dd>
+                </div>
+                <div>
+                  <dt>User hệ thống</dt>
+                  <dd>
+                    <code>{{ project.user || '–' }}</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Giới hạn</dt>
+                  <dd>
+                    {{ limits }}
+                    <button type="button" class="link side-link" @click="select('config')">Đổi trong Cấu hình</button>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Tạo lúc</dt>
+                  <dd>{{ dateTime(project.created_at) }}</dd>
+                </div>
+              </dl>
+
+              <div class="perms">
+                <BaseButton size="sm" :loading="fixing" @click="fixPermissions">
+                  <template #icon><AppIcon name="key" :size="14" /></template>
+                  Sửa quyền thư mục
+                </BaseButton>
+                <p class="perms-text">
+                  Giao lại thư mục chạy cho user <code>{{ project.user || 'của project' }}</code> và đặt quyền chạy cho
+                  file chạy. Dùng sau khi bạn tải lên hoặc chép vào các tệp thuộc user khác.
+                </p>
+              </div>
+            </BaseCard>
+          </div>
+
+          <ProjectDomains :key="`domains-${project.name}`" :project="project.name" :port="project.port" />
+        </div>
+      </div>
+
+      <!-- kept mounted (v-show) so an edited form survives a look at another tab -->
+      <div v-show="tab === 'config'" id="projpanel-config" role="tabpanel" aria-labelledby="projtab-config">
+        <div class="grid">
+          <ProjectConfig
+            :key="`config-${project.name}`"
+            class="span-8"
+            :project="project"
+            :cores="projectDefaults?.cpu_cores ?? 0"
+            @saved="apply"
+          />
+          <ProjectDanger class="span-4" :name="project.name" :user="project.user" :dir="runDir" @deleted="onDeleted" />
+        </div>
+      </div>
+
+      <div v-if="tab === 'redis'" id="projpanel-redis" role="tabpanel" aria-labelledby="projtab-redis">
+        <ProjectRedis :key="`redis-${project.name}`" :project="project.name" :env="project.env" @env-changed="reload" />
+      </div>
+
+      <div v-if="tab === 'logs'" id="projpanel-logs" role="tabpanel" aria-labelledby="projtab-logs">
+        <LogViewer
+          :key="`logs-${project.name}`"
+          :load="loadLogs"
+          :label="`Nhật ký của ${project.name}`"
+          subtitle="Đầu ra của ứng dụng và các sự kiện của dịch vụ"
+        />
+      </div>
+    </template>
 
     <!-- first load -->
     <div v-else class="stack" aria-hidden="true">
-      <div class="card card-pad skeleton-stack">
-        <SkeletonBlock width="18%" />
-        <SkeletonBlock v-for="i in 3" :key="i" :width="`${88 - i * 12}%`" />
-      </div>
-      <div class="card card-pad skeleton-stack">
-        <SkeletonBlock width="22%" />
-        <SkeletonBlock height="96px" />
+      <div class="grid">
+        <div class="card card-pad skeleton-stack span-5">
+          <SkeletonBlock width="30%" />
+          <SkeletonBlock v-for="i in 4" :key="i" :width="`${92 - i * 10}%`" />
+        </div>
+        <div class="card card-pad skeleton-stack span-7">
+          <SkeletonBlock width="22%" />
+          <SkeletonBlock v-for="i in 4" :key="i" :width="`${88 - i * 12}%`" />
+        </div>
       </div>
       <div class="card card-pad skeleton-stack">
         <SkeletonBlock width="16%" />
-        <SkeletonBlock height="220px" />
+        <SkeletonBlock height="72px" />
       </div>
     </div>
   </div>
@@ -412,6 +526,31 @@ const memoryPct = computed(() => {
   background: var(--meter-warn);
 }
 
+/* what keeps the project from serving, above the tabs */
+.page-alerts {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.problem-title {
+  font-weight: 600;
+}
+.problem-text {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.problem-action {
+  margin-top: 8px;
+}
+.alert code {
+  font-size: var(--fs-xs);
+}
+
+/* the two cards of the first row end on the same line */
+.overview {
+  align-items: stretch;
+}
+
 .listen {
   display: inline-flex;
   align-items: center;
@@ -436,59 +575,45 @@ const memoryPct = computed(() => {
   background: var(--ok-solid);
 }
 
-.facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-  gap: 14px 20px;
-  margin: 0;
+.kv > div {
+  align-items: baseline;
 }
-.facts > div {
-  min-width: 0;
+.live > div {
+  grid-template-columns: minmax(120px, 42%) minmax(0, 1fr);
 }
-/* paths are long: two columns where there is room for them */
-.facts > .is-wide {
-  grid-column: span 2;
+.info > div {
+  grid-template-columns: minmax(96px, 24%) minmax(0, 1fr);
 }
-.facts dt {
+.live dd {
+  font-weight: 500;
+}
+.kv code {
   font-size: var(--fs-xs);
-  color: var(--text-2);
-}
-.facts dd {
-  margin: 2px 0 0;
-  font-size: var(--fs-lg);
-  font-weight: 600;
-  line-height: 1.3;
-  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.facts dd.is-mono {
-  font-family: var(--font-mono);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  line-height: 1.6;
-}
-.fact-sub {
-  font-size: var(--fs-sm);
+.muted {
   font-weight: 400;
   color: var(--text-2);
 }
-.fact-bar {
-  max-width: 180px;
-  margin-top: 6px;
+.ram-bar {
+  max-width: 200px;
+  margin-top: 5px;
 }
-
-.open-dir {
-  margin-left: 8px;
-  font-family: var(--font-sans);
+/* a value and the link beside it: the link drops under the value when there is no room */
+.info dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.info dd > code {
+  min-width: 0;
+}
+.side-link {
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
-.problem-title {
-  font-weight: 600;
-}
-.problem-text {
-  margin-top: 2px;
-  overflow-wrap: anywhere;
-}
+
 .perms {
   display: flex;
   flex-wrap: wrap;
@@ -500,38 +625,10 @@ const memoryPct = computed(() => {
 }
 .perms-text {
   flex: 1 1 280px;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   color: var(--text-2);
 }
 .perms-text code {
-  font-size: var(--fs-xs);
   color: var(--text);
-}
-
-.last-exit {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-}
-.last-exit .icon {
-  margin-top: 3px;
-}
-.last-exit strong {
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-.alert code {
-  font-size: var(--fs-xs);
-}
-
-@container page (max-width: 400px) {
-  .facts > .is-wide {
-    grid-column: auto;
-  }
 }
 </style>
