@@ -281,7 +281,7 @@ func (m *Manager) Extract(req *rpc.FileExtractReq) (*rpc.FileExtractResp, error)
 	if destAbs == "" {
 		destAbs = path.Dir(req.Path)
 	}
-	dest, err := Rel(destAbs)
+	dest, err := m.rel(destAbs)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +290,9 @@ func (m *Manager) Extract(req *rpc.FileExtractReq) (*rpc.FileExtractResp, error)
 			return nil, err
 		}
 	}
-	sub, err := m.root.OpenRoot(osPath(dest))
+	// The destination itself, never a link to somewhere else: everything is
+	// then written through this handle and stays below it.
+	sub, err := m.openDir(dest)
 	if err != nil {
 		return nil, wrap(err)
 	}
@@ -319,31 +321,28 @@ func (m *Manager) Extract(req *rpc.FileExtractReq) (*rpc.FileExtractResp, error)
 }
 
 // writeZip writes the given entries (relative paths) to w as a zip. Names
-// inside start at each entry's own name. Symlinks are not included.
+// inside start at each entry's own name. Symlinks are not included, and
+// nothing a link leads to (see walk.go).
 func (m *Manager) writeZip(w io.Writer, rels []string) error {
 	zw := zip.NewWriter(w)
 	for _, rel := range rels {
 		base := path.Dir(rel)
-		err := fs.WalkDir(m.root.FS(), rel, func(p string, d fs.DirEntry, err error) error {
+		err := m.walk(rel, func(n node, err error) error {
 			if err != nil {
 				return err
 			}
-			name := strings.TrimPrefix(p, base+"/")
-			if strings.HasPrefix(path.Base(p), ".vpanel-tmp-") {
+			name := strings.TrimPrefix(n.rel, base+"/")
+			if strings.HasPrefix(n.name, ".vpanel-tmp-") {
 				return nil
 			}
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
 			switch {
-			case d.IsDir():
-				h, _ := zip.FileInfoHeader(info)
+			case n.info.IsDir():
+				h, _ := zip.FileInfoHeader(n.info)
 				h.Name = name + "/"
 				_, err = zw.CreateHeader(h)
 				return err
-			case d.Type().IsRegular():
-				h, err := zip.FileInfoHeader(info)
+			case n.info.Mode().IsRegular():
+				h, err := zip.FileInfoHeader(n.info)
 				if err != nil {
 					return err
 				}
@@ -352,7 +351,7 @@ func (m *Manager) writeZip(w io.Writer, rels []string) error {
 				if err != nil {
 					return err
 				}
-				in, err := m.root.Open(osPath(p))
+				in, err := n.dir.Open(n.name)
 				if err != nil {
 					return err
 				}
@@ -374,42 +373,50 @@ func (m *Manager) writeTarGz(w io.Writer, rels []string) error {
 	tw := tar.NewWriter(gz)
 	for _, rel := range rels {
 		base := path.Dir(rel)
-		err := fs.WalkDir(m.root.FS(), rel, func(p string, d fs.DirEntry, err error) error {
+		err := m.walk(rel, func(n node, err error) error {
 			if err != nil {
 				return err
 			}
-			if strings.HasPrefix(path.Base(p), ".vpanel-tmp-") {
+			if strings.HasPrefix(n.name, ".vpanel-tmp-") {
 				return nil
 			}
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			if !d.IsDir() && !d.Type().IsRegular() {
+			dir, regular := n.info.IsDir(), n.info.Mode().IsRegular()
+			if !dir && !regular {
 				return nil
 			}
-			h, err := tar.FileInfoHeader(info, "")
+			h, err := tar.FileInfoHeader(n.info, "")
 			if err != nil {
 				return err
 			}
-			h.Name = strings.TrimPrefix(p, base+"/")
+			h.Name = strings.TrimPrefix(n.rel, base+"/")
 			h.Uid, h.Gid, h.Uname, h.Gname = 0, 0, "", ""
-			if d.IsDir() {
+			if dir {
 				h.Name += "/"
 			}
+			if !regular {
+				return tw.WriteHeader(h)
+			}
+			// The header promises a size, and the file may be written to
+			// while it is read: take it from the open file and copy exactly
+			// that much.
+			in, err := n.dir.Open(n.name)
+			if err != nil {
+				return err
+			}
+			defer in.Close()
+			st, err := in.Stat()
+			if err != nil {
+				return err
+			}
+			if !st.Mode().IsRegular() {
+				return nil
+			}
+			h.Size = st.Size()
 			if err := tw.WriteHeader(h); err != nil {
 				return err
 			}
-			if d.Type().IsRegular() {
-				in, err := m.root.Open(osPath(p))
-				if err != nil {
-					return err
-				}
-				_, err = io.Copy(tw, in)
-				in.Close()
-				return err
-			}
-			return nil
+			_, err = io.CopyN(tw, in, h.Size)
+			return err
 		})
 		if err != nil {
 			return err
@@ -426,7 +433,7 @@ func (m *Manager) Compress(req *rpc.FileCompressReq) (rpc.FileEntry, error) {
 	if len(req.Paths) == 0 || len(req.Paths) > 1000 {
 		return rpc.FileEntry{}, rpc.Invalid("Chọn từ 1 đến 1000 mục")
 	}
-	dest, err := relChild(req.Dest)
+	dest, err := m.relChild(req.Dest)
 	if err != nil {
 		return rpc.FileEntry{}, err
 	}
@@ -447,7 +454,7 @@ func (m *Manager) Compress(req *rpc.FileCompressReq) (rpc.FileEntry, error) {
 	}
 	var rels []string
 	for _, p := range req.Paths {
-		rel, err := relChild(p)
+		rel, err := m.relChild(p)
 		if err != nil {
 			return rpc.FileEntry{}, err
 		}
@@ -466,15 +473,13 @@ func (m *Manager) Compress(req *rpc.FileCompressReq) (rpc.FileEntry, error) {
 	} else {
 		err = m.writeTarGz(f, rels)
 	}
-	if cerr := f.Close(); err == nil {
+	if cerr := m.seal(f, path.Dir(dest), 0o644, 0, 0, false); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		_ = m.root.Remove(osPath(tmp))
 		return rpc.FileEntry{}, wrap(err)
 	}
-	_ = m.root.Chmod(osPath(tmp), 0o644)
-	m.inherit(tmp)
 	if err := m.root.Rename(osPath(tmp), osPath(dest)); err != nil {
 		_ = m.root.Remove(osPath(tmp))
 		return rpc.FileEntry{}, wrap(err)

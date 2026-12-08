@@ -106,7 +106,7 @@ func (m *Manager) Restore(id string) error {
 		return wrap(err)
 	}
 	// The recorded path must still be a path inside the area.
-	orig, err := relChild(Abs(meta.OrigRel))
+	orig, err := m.relChild(Abs(meta.OrigRel))
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,8 @@
 // Package files is the panel's file manager. It works inside one directory
 // tree, /www/wwwroot, through an os.Root: no request can reach a path
-// outside it, whatever ".." or symlink it contains. New files and
+// outside it, whatever ".." or symlink it contains. Inside it, a link is
+// never followed out of its top-level folder, and nothing that goes through
+// a whole tree enters one (walk.go says why and how). New files and
 // directories take the owner of the directory they are created in, so what
 // is put into a project's directory belongs to that project's user.
 package files
@@ -153,18 +155,6 @@ func Rel(abs string) (string, error) {
 // Abs turns a relative path back into its logical form.
 func Abs(rel string) string { return "/www/" + rel }
 
-// relChild is Rel for anything that is not the area itself.
-func relChild(abs string) (string, error) {
-	rel, err := Rel(abs)
-	if err != nil {
-		return "", err
-	}
-	if rel == area {
-		return "", errRootOp
-	}
-	return rel, nil
-}
-
 func osPath(rel string) string { return filepath.FromSlash(rel) }
 
 // ValidName checks one path component typed by the administrator.
@@ -254,7 +244,7 @@ func (m *Manager) entry(rel string, fi fs.FileInfo) rpc.FileEntry {
 
 // Entry describes one path.
 func (m *Manager) Entry(abs string) (rpc.FileEntry, error) {
-	rel, err := Rel(abs)
+	rel, err := m.rel(abs)
 	if err != nil {
 		return rpc.FileEntry{}, err
 	}
@@ -277,39 +267,20 @@ func (m *Manager) ownerOf(rel string) (int, int, bool) {
 	return int(uid), int(gid), ok
 }
 
-// inherit gives rel the owner of its parent directory.
-func (m *Manager) inherit(rel string) {
-	if !m.Own {
-		return
-	}
-	if uid, gid, ok := m.ownerOf(path.Dir(rel)); ok {
-		_ = m.root.Lchown(osPath(rel), uid, gid)
-	}
-}
-
-// setOwner gives rel (not following a symlink) to uid:gid.
-func (m *Manager) setOwner(rel string, uid, gid int) {
-	if m.Own {
-		_ = m.root.Lchown(osPath(rel), uid, gid)
-	}
-}
-
 // ---- listing and reading ----
 
 // List returns a directory's entries, directories first, then by name.
 func (m *Manager) List(abs string) (*rpc.FileListResp, error) {
-	rel, err := Rel(abs)
+	rel, err := m.rel(abs)
 	if err != nil {
 		return nil, err
 	}
-	fi, err := m.root.Lstat(osPath(rel))
+	d, err := m.openDir(rel)
 	if err != nil {
 		return nil, wrap(err)
 	}
-	if !fi.IsDir() {
-		return nil, rpc.Invalid("Đây không phải thư mục")
-	}
-	f, err := m.root.Open(osPath(rel))
+	defer d.Close()
+	f, err := d.Open(".")
 	if err != nil {
 		return nil, wrap(err)
 	}
@@ -356,23 +327,30 @@ func isText(b []byte) bool {
 
 // Read returns a text file for the editor.
 func (m *Manager) Read(abs string) (*rpc.FileReadResp, error) {
-	rel, err := relChild(abs)
+	rel, err := m.relChild(abs)
 	if err != nil {
 		return nil, err
 	}
-	fi, err := m.root.Lstat(osPath(rel))
-	if err != nil {
-		return nil, wrap(err)
-	}
-	if !fi.Mode().IsRegular() {
+	tooLarge := errCode(http.StatusRequestEntityTooLarge, "too_large", "File lớn hơn 2 MB, hãy tải xuống để xem")
+	f, fi, err := m.openRegular(rel)
+	if err == errNotRegular {
 		return nil, rpc.Invalid("Chỉ mở được file thường")
 	}
-	if fi.Size() > maxEditBytes {
-		return nil, errCode(http.StatusRequestEntityTooLarge, "too_large", "File lớn hơn 2 MB, hãy tải xuống để xem")
-	}
-	b, err := m.root.ReadFile(osPath(rel))
 	if err != nil {
 		return nil, wrap(err)
+	}
+	defer f.Close()
+	if fi.Size() > maxEditBytes {
+		return nil, tooLarge
+	}
+	// The size was checked on the open file, and no more than that is read
+	// whatever the file grows to meanwhile.
+	b, err := io.ReadAll(io.LimitReader(f, maxEditBytes+1))
+	if err != nil {
+		return nil, wrap(err)
+	}
+	if len(b) > maxEditBytes {
+		return nil, tooLarge
 	}
 	if !isText(b) {
 		return nil, errCode(http.StatusUnsupportedMediaType, "binary", "Đây là file nhị phân, không mở được bằng trình soạn thảo")
@@ -388,7 +366,7 @@ func (m *Manager) tempName(dir string) string {
 // Write saves a text file atomically, keeping the mode and owner of the
 // file it replaces.
 func (m *Manager) Write(req *rpc.FileWriteReq) (rpc.FileEntry, error) {
-	rel, err := relChild(req.Path)
+	rel, err := m.relChild(req.Path)
 	if err != nil {
 		return rpc.FileEntry{}, err
 	}
@@ -424,14 +402,19 @@ func (m *Manager) Write(req *rpc.FileWriteReq) (rpc.FileEntry, error) {
 		return rpc.FileEntry{}, rpc.Invalid("Thư mục chứa không tồn tại")
 	}
 	tmp := m.tempName(path.Dir(rel))
-	if err := m.root.WriteFile(osPath(tmp), []byte(req.Content), mode); err != nil {
+	// O_EXCL: a name that is already there (a link, say) is never written
+	// through.
+	f, err := m.root.OpenFile(osPath(tmp), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return rpc.FileEntry{}, wrap(err)
 	}
-	_ = m.root.Chmod(osPath(tmp), mode)
-	if haveOwner {
-		m.setOwner(tmp, uid, gid)
-	} else {
-		m.inherit(tmp)
+	_, err = f.WriteString(req.Content)
+	if cerr := m.seal(f, path.Dir(rel), mode, uid, gid, haveOwner); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = m.root.Remove(osPath(tmp))
+		return rpc.FileEntry{}, wrap(err)
 	}
 	if err := m.root.Rename(osPath(tmp), osPath(rel)); err != nil {
 		_ = m.root.Remove(osPath(tmp))
@@ -442,37 +425,56 @@ func (m *Manager) Write(req *rpc.FileWriteReq) (rpc.FileEntry, error) {
 
 // Mkdir creates one directory.
 func (m *Manager) Mkdir(abs string) (rpc.FileEntry, error) {
-	rel, err := relChild(abs)
+	rel, err := m.relChild(abs)
 	if err != nil {
 		return rpc.FileEntry{}, err
 	}
 	if err := ValidName(path.Base(rel)); err != nil {
 		return rpc.FileEntry{}, err
 	}
-	if err := m.root.Mkdir(osPath(rel), 0o755); err != nil {
+	if err := m.mkdir(rel); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return rpc.FileEntry{}, existsErr(path.Base(rel))
 		}
 		return rpc.FileEntry{}, wrap(err)
 	}
-	_ = m.root.Chmod(osPath(rel), 0o755)
-	m.inherit(rel)
 	return m.Entry(Abs(rel))
+}
+
+// mkdir creates the directory rel (0755, owned like the directory holding
+// it), through that directory's handle.
+func (m *Manager) mkdir(rel string) error {
+	dir, err := m.parent(rel)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	name := path.Base(rel)
+	if err := dir.Mkdir(name, 0o755); err != nil {
+		return err
+	}
+	_ = dir.Chmod(name, 0o755)
+	if m.Own {
+		if fi, err := dir.Stat("."); err == nil {
+			if uid, gid, ok := ids(fi); ok {
+				_ = dir.Lchown(name, int(uid), int(gid))
+			}
+		}
+	}
+	return nil
 }
 
 // MkdirAll creates a directory and its parents (used for project folders).
 func (m *Manager) MkdirAll(abs string) error {
-	rel, err := relChild(abs)
+	rel, err := m.relChild(abs)
 	if err != nil {
 		return err
 	}
 	segs := strings.Split(rel, "/")
 	for i := 2; i <= len(segs); i++ {
 		p := strings.Join(segs[:i], "/")
-		err := m.root.Mkdir(osPath(p), 0o755)
+		err := m.mkdir(p)
 		if err == nil {
-			_ = m.root.Chmod(osPath(p), 0o755)
-			m.inherit(p)
 			continue
 		}
 		if !errors.Is(err, fs.ErrExist) {
@@ -487,7 +489,7 @@ func (m *Manager) MkdirAll(abs string) error {
 
 // Rename gives an entry a new name in the same directory.
 func (m *Manager) Rename(abs, name string) (rpc.FileEntry, error) {
-	rel, err := relChild(abs)
+	rel, err := m.relChild(abs)
 	if err != nil {
 		return rpc.FileEntry{}, err
 	}
@@ -519,7 +521,7 @@ func (m *Manager) plan(req *rpc.FileTransferReq) ([]transfer, error) {
 	if len(req.Sources) == 0 || len(req.Sources) > 1000 {
 		return nil, rpc.Invalid("Chọn từ 1 đến 1000 mục")
 	}
-	dest, err := Rel(req.Dest)
+	dest, err := m.rel(req.Dest)
 	if err != nil {
 		return nil, err
 	}
@@ -530,7 +532,7 @@ func (m *Manager) plan(req *rpc.FileTransferReq) ([]transfer, error) {
 	var clash []string
 	seen := map[string]bool{}
 	for _, s := range req.Sources {
-		src, err := relChild(s)
+		src, err := m.relChild(s)
 		if err != nil {
 			return nil, err
 		}
@@ -581,62 +583,106 @@ func (m *Manager) Copy(req *rpc.FileTransferReq) error {
 	return nil
 }
 
+// copyTree copies src to dst (which must not exist), walking both trees by
+// handle: the source as described in walk.go, the copy through the handles
+// of the directories it has just made. So if a directory of the copy is
+// replaced by a link while it is being filled, what is written still lands
+// below the destination.
 func (m *Manager) copyTree(src, dst string) error {
 	uid, gid, own := m.ownerOf(path.Dir(dst))
 	own = own && m.Own
-	return fs.WalkDir(m.root.FS(), src, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		target := dst + strings.TrimPrefix(p, src)
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		switch {
-		case d.IsDir():
-			if err := m.root.Mkdir(osPath(target), info.Mode().Perm()); err != nil {
-				return err
-			}
-			_ = m.root.Chmod(osPath(target), info.Mode().Perm())
-		case d.Type()&fs.ModeSymlink != 0:
-			link, err := m.root.Readlink(osPath(p))
-			if err != nil {
-				return err
-			}
-			if err := m.root.Symlink(link, osPath(target)); err != nil {
-				return err
-			}
-		case d.Type().IsRegular():
-			if err := m.copyFile(p, target, info.Mode().Perm()); err != nil {
-				return err
-			}
-		default:
-			return nil // devices, sockets: not copied
-		}
-		if own {
-			_ = m.root.Lchown(osPath(target), uid, gid)
-		}
-		return nil
-	})
+	from, err := m.parent(src)
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	to, err := m.parent(dst)
+	if err != nil {
+		return err
+	}
+	defer to.Close()
+	fi, err := from.Lstat(path.Base(src))
+	if err != nil {
+		return err
+	}
+	return copyNode(from, path.Base(src), fi, to, path.Base(dst), own, uid, gid)
 }
 
-func (m *Manager) copyFile(src, dst string, mode fs.FileMode) error {
-	in, err := m.root.Open(osPath(src))
+func copyNode(from *os.Root, name string, fi fs.FileInfo, to *os.Root, as string, own bool, uid, gid int) error {
+	perm := fi.Mode().Perm()
+	switch {
+	case fi.Mode()&fs.ModeSymlink != 0:
+		// A link is copied as a link, never as what it points to.
+		link, err := from.Readlink(name)
+		if err != nil {
+			return err
+		}
+		if err := to.Symlink(link, as); err != nil {
+			return err
+		}
+	case fi.IsDir():
+		sub, ok, err := enter(from, name, fi)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil // no longer the directory that was seen
+		}
+		defer sub.Close()
+		if err := to.Mkdir(as, perm); err != nil {
+			return err
+		}
+		_ = to.Chmod(as, perm)
+		out, err := to.OpenRoot(as)
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		names, err := readNames(sub)
+		if err != nil {
+			return err
+		}
+		for _, c := range names {
+			cfi, err := sub.Lstat(c)
+			if err != nil {
+				continue // gone since the directory was read
+			}
+			if err := copyNode(sub, c, cfi, out, c, own, uid, gid); err != nil {
+				return err
+			}
+		}
+	case fi.Mode().IsRegular():
+		return copyFile(from, name, to, as, perm, own, uid, gid)
+	default:
+		return nil // devices, sockets: not copied
+	}
+	if own {
+		_ = to.Lchown(as, uid, gid)
+	}
+	return nil
+}
+
+// copyFile copies one regular file. Mode and owner are set on the open file
+// (see seal for why not by name).
+func copyFile(from *os.Root, name string, to *os.Root, as string, mode fs.FileMode, own bool, uid, gid int) error {
+	in, err := from.Open(name)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := m.root.OpenFile(osPath(dst), os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	out, err := to.OpenFile(as, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}
 	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Chmod(mode)
+	}
+	if err == nil && own {
+		_ = out.Chown(uid, gid)
+	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
-	}
-	if err == nil {
-		err = m.root.Chmod(osPath(dst), mode)
 	}
 	return err
 }
@@ -667,7 +713,7 @@ func (m *Manager) Delete(req *rpc.FileDeleteReq) error {
 	}
 	rels := make([]string, 0, len(req.Paths))
 	for _, p := range req.Paths {
-		rel, err := relChild(p)
+		rel, err := m.relChild(p)
 		if err != nil {
 			return err
 		}
@@ -710,40 +756,22 @@ func parseMode(s string) (fs.FileMode, error) {
 	return fs.FileMode(n), nil
 }
 
-// walkTargets calls fn for rel and, with recursive, everything below it.
-// Symlinks are never followed or changed.
-func (m *Manager) walkTargets(rel string, recursive bool, fn func(p string, d fs.DirEntry) error) error {
-	if !recursive {
-		fi, err := m.root.Lstat(osPath(rel))
-		if err != nil {
-			return err
-		}
-		return fn(rel, fs.FileInfoToDirEntry(fi))
-	}
-	return fs.WalkDir(m.root.FS(), rel, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		return fn(p, d)
-	})
-}
-
-// Chmod changes permissions.
+// Chmod changes permissions. Symlinks are never followed or changed.
 func (m *Manager) Chmod(req *rpc.FileChmodReq) error {
 	mode, err := parseMode(req.Mode)
 	if err != nil {
 		return err
 	}
 	for _, p := range req.Paths {
-		rel, err := relChild(p)
+		rel, err := m.relChild(p)
 		if err != nil {
 			return err
 		}
-		err = m.walkTargets(rel, req.Recursive, func(p string, d fs.DirEntry) error {
-			if d.Type()&fs.ModeSymlink != 0 {
+		err = m.each(rel, req.Recursive, func(n node) error {
+			if n.info.Mode()&fs.ModeSymlink != 0 {
 				return nil
 			}
-			return m.root.Chmod(osPath(p), mode)
+			return n.dir.Chmod(n.name, mode)
 		})
 		if err != nil {
 			return wrap(err)
@@ -752,18 +780,19 @@ func (m *Manager) Chmod(req *rpc.FileChmodReq) error {
 	return nil
 }
 
-// Chown gives entries to uid:gid.
+// Chown gives entries to uid:gid. A symlink is given away itself, never what
+// it points to.
 func (m *Manager) Chown(paths []string, uid, gid int, recursive bool) error {
 	for _, p := range paths {
-		rel, err := relChild(p)
+		rel, err := m.relChild(p)
 		if err != nil {
 			return err
 		}
 		if !m.Own {
 			continue
 		}
-		err = m.walkTargets(rel, recursive, func(p string, _ fs.DirEntry) error {
-			return m.root.Lchown(osPath(p), uid, gid)
+		err = m.each(rel, recursive, func(n node) error {
+			return n.dir.Lchown(n.name, uid, gid)
 		})
 		if err != nil {
 			return wrap(err)
@@ -781,34 +810,25 @@ func (m *Manager) ChownTree(abs string, uid, gid int) error {
 // MakeExecutable adds the execute bits a program needs (owner, group, other
 // read+execute: 0755 or the existing mode plus x).
 func (m *Manager) MakeExecutable(abs string) error {
-	rel, err := relChild(abs)
+	rel, err := m.relChild(abs)
 	if err != nil {
 		return err
 	}
-	fi, err := m.root.Lstat(osPath(rel))
-	if err != nil {
-		return wrap(err)
-	}
-	if !fi.Mode().IsRegular() {
-		return rpc.Invalid("Không phải file thường")
-	}
-	return wrap(m.root.Chmod(osPath(rel), fi.Mode().Perm()|0o500))
+	return wrap(m.each(rel, false, func(n node) error {
+		if !n.info.Mode().IsRegular() {
+			return errNotRegular
+		}
+		return n.dir.Chmod(n.name, n.info.Mode().Perm()|0o500)
+	}))
 }
 
 // Open opens a regular file for reading (used to inspect a program).
 func (m *Manager) Open(abs string) (*os.File, fs.FileInfo, error) {
-	rel, err := relChild(abs)
+	rel, err := m.relChild(abs)
 	if err != nil {
 		return nil, nil, err
 	}
-	fi, err := m.root.Lstat(osPath(rel))
-	if err != nil {
-		return nil, nil, wrap(err)
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, nil, rpc.Invalid("Không phải file thường")
-	}
-	f, err := m.root.Open(osPath(rel))
+	f, fi, err := m.openRegular(rel)
 	if err != nil {
 		return nil, nil, wrap(err)
 	}
@@ -819,7 +839,7 @@ func (m *Manager) Open(abs string) (*os.File, fs.FileInfo, error) {
 
 // Search finds entries whose name contains q, below abs.
 func (m *Manager) Search(abs, q string) (*rpc.FileSearchResp, error) {
-	rel, err := Rel(abs)
+	rel, err := m.rel(abs)
 	if err != nil {
 		return nil, err
 	}
@@ -830,7 +850,7 @@ func (m *Manager) Search(abs, q string) (*rpc.FileSearchResp, error) {
 	out := &rpc.FileSearchResp{Entries: []rpc.FileEntry{}}
 	visited := 0
 	stop := errors.New("stop")
-	err = fs.WalkDir(m.root.FS(), rel, func(p string, d fs.DirEntry, err error) error {
+	err = m.walk(rel, func(n node, err error) error {
 		if err != nil {
 			return nil // unreadable subtree: skip it
 		}
@@ -839,10 +859,8 @@ func (m *Manager) Search(abs, q string) (*rpc.FileSearchResp, error) {
 			out.Truncated = true
 			return stop
 		}
-		if p != rel && strings.Contains(strings.ToLower(d.Name()), q) {
-			if info, err := d.Info(); err == nil {
-				out.Entries = append(out.Entries, m.entry(p, info))
-			}
+		if n.rel != rel && strings.Contains(strings.ToLower(n.name), q) {
+			out.Entries = append(out.Entries, m.entry(n.rel, n.info))
 			if len(out.Entries) >= 500 {
 				out.Truncated = true
 				return stop
@@ -858,14 +876,14 @@ func (m *Manager) Search(abs, q string) (*rpc.FileSearchResp, error) {
 
 // Size adds up a directory.
 func (m *Manager) Size(abs string) (*rpc.FileSizeResp, error) {
-	rel, err := Rel(abs)
+	rel, err := m.rel(abs)
 	if err != nil {
 		return nil, err
 	}
 	out := &rpc.FileSizeResp{}
 	deadline := m.now().Add(10 * time.Second)
 	stop := errors.New("stop")
-	err = fs.WalkDir(m.root.FS(), rel, func(p string, d fs.DirEntry, err error) error {
+	err = m.walk(rel, func(n node, err error) error {
 		if err != nil {
 			out.Partial = true
 			return nil
@@ -874,17 +892,15 @@ func (m *Manager) Size(abs string) (*rpc.FileSizeResp, error) {
 			out.Partial = true
 			return stop
 		}
-		if d.IsDir() {
-			if p != rel {
+		if n.info.IsDir() {
+			if n.rel != rel {
 				out.Dirs++
 			}
 			return nil
 		}
 		out.Files++
-		if d.Type().IsRegular() {
-			if info, err := d.Info(); err == nil {
-				out.Bytes += info.Size()
-			}
+		if n.info.Mode().IsRegular() {
+			out.Bytes += n.info.Size()
 		}
 		return nil
 	})
@@ -898,7 +914,7 @@ func (m *Manager) Size(abs string) (*rpc.FileSizeResp, error) {
 
 // Upload stores r as dir/name. A Linux program becomes executable.
 func (m *Manager) Upload(dirAbs, name string, overwrite bool, r io.Reader) (rpc.FileEntry, error) {
-	dir, err := Rel(dirAbs)
+	dir, err := m.rel(dirAbs)
 	if err != nil {
 		return rpc.FileEntry{}, err
 	}
@@ -928,9 +944,28 @@ func (m *Manager) Upload(dirAbs, name string, overwrite bool, r io.Reader) (rpc.
 	if err != nil {
 		return rpc.FileEntry{}, wrap(err)
 	}
+	// The first bytes say whether this is a Linux program. They are taken
+	// from the upload as it passes: the temporary file is never opened again
+	// by name, which by then may be something else (see seal).
 	var head [4]byte
-	n, err := io.Copy(f, io.LimitReader(r, maxUpload+1))
-	if cerr := f.Close(); err == nil {
+	lr := io.LimitReader(r, maxUpload+1)
+	k, err := io.ReadFull(lr, head[:])
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
+		err = nil // shorter than four bytes
+	}
+	n := int64(k)
+	if err == nil {
+		_, err = f.Write(head[:k])
+	}
+	if err == nil {
+		var rest int64
+		rest, err = io.Copy(f, lr)
+		n += rest
+	}
+	if k == 4 && string(head[:]) == "\x7fELF" {
+		mode |= 0o755
+	}
+	if cerr := m.seal(f, dir, mode, uid, gid, haveOwner); err == nil {
 		err = cerr
 	}
 	fail := func(e error) (rpc.FileEntry, error) {
@@ -943,20 +978,6 @@ func (m *Manager) Upload(dirAbs, name string, overwrite bool, r io.Reader) (rpc.
 	if n > maxUpload {
 		return fail(errCode(http.StatusRequestEntityTooLarge, "too_large", "File lớn hơn giới hạn 2 GB"))
 	}
-	// Read the first bytes back to see whether this is a Linux program.
-	if b, err := m.root.Open(osPath(tmp)); err == nil {
-		k, _ := io.ReadFull(b, head[:])
-		b.Close()
-		if k == 4 && string(head[:]) == "\x7fELF" {
-			mode |= 0o755
-		}
-	}
-	_ = m.root.Chmod(osPath(tmp), mode)
-	if haveOwner {
-		m.setOwner(tmp, uid, gid)
-	} else {
-		m.inherit(tmp)
-	}
 	if err := m.root.Rename(osPath(tmp), osPath(target)); err != nil {
 		return fail(wrap(err))
 	}
@@ -966,7 +987,7 @@ func (m *Manager) Upload(dirAbs, name string, overwrite bool, r io.Reader) (rpc.
 // Download opens a file for reading, or streams a directory as a zip.
 // size is -1 when not known in advance.
 func (m *Manager) Download(abs string) (body io.ReadCloser, name string, size int64, err error) {
-	rel, err := Rel(abs)
+	rel, err := m.rel(abs)
 	if err != nil {
 		return nil, "", 0, err
 	}
@@ -976,11 +997,11 @@ func (m *Manager) Download(abs string) (body io.ReadCloser, name string, size in
 	}
 	switch {
 	case fi.Mode().IsRegular():
-		f, err := m.root.Open(osPath(rel))
+		f, st, err := m.openRegular(rel)
 		if err != nil {
 			return nil, "", 0, wrap(err)
 		}
-		return f, fi.Name(), fi.Size(), nil
+		return f, fi.Name(), st.Size(), nil
 	case fi.IsDir():
 		pr, pw := io.Pipe()
 		go func() {
