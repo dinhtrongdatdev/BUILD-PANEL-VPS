@@ -613,7 +613,11 @@ upd_wait() {
   done
   echo "timeout"
 }
-U="$(papi GET '/api/update?refresh=1')"
+for _ in $(seq 1 30); do
+  U="$(papi GET '/api/update?refresh=1' 2>/dev/null)"
+  grep -q '"current"' <<<"$U" && break
+  sleep 1   # the web tier is up before the core is
+done
 expect "the panel sees the newer release"          '"current":"0.0.1-it","latest":"v0.0.2-it","available":true' "$U"
 expect "and can update itself"                     '"supported":true' "$U"
 papi elevate >/dev/null

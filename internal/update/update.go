@@ -151,7 +151,7 @@ func (g GitHub) Latest(ctx context.Context) (string, error) {
 	c := *g.client()
 	c.Timeout = 30 * time.Second
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://github.com/"+g.Repo+"/releases/latest", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://github.com/"+g.Repo+"/releases/latest", nil)
 	if err != nil {
 		return "", err
 	}
