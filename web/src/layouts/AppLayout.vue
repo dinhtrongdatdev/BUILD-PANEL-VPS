@@ -94,10 +94,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
           <template v-if="badges[item.name]">
             <span
               class="nav-badge"
-              :class="`is-${badges[item.name]!.tone}`"
+              :class="[`is-${badges[item.name]!.tone}`, { 'is-dot': !badges[item.name]!.count }]"
               :title="badges[item.name]!.label"
               aria-hidden="true"
-              >{{ badges[item.name]!.count }}</span
+              >{{ badges[item.name]!.count || '' }}</span
             >
             <span class="sr-only">({{ badges[item.name]!.label }})</span>
           </template>

@@ -480,7 +480,9 @@ func (c *Core) trackIncidents(ctx context.Context, checks []rpc.HealthCheck, now
 			"INSERT INTO incidents(key, level, place, title, value, started) VALUES(?, ?, ?, ?, ?, ?)",
 			ch.Key, ch.Level, ch.Where, ch.Title, ch.Value, now.Unix())
 		if err != nil {
-			c.log.Warn("record incident failed", "err", err)
+			if ctx.Err() == nil {
+				c.log.Warn("record incident failed", "err", err)
+			}
 			continue
 		}
 		id, _ := res.LastInsertId()

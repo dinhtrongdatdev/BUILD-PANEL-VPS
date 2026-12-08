@@ -54,6 +54,8 @@ import type {
   StageResp,
   TrashItem,
   TuningResp,
+  UpdateSettings,
+  UpdateStatus,
 } from './types'
 
 /** Reply of the file operations that produce one entry (and of an upload). */
@@ -98,6 +100,25 @@ function serviceConfig(c: ServiceConfig): ServiceConfig {
     custom_help: c.custom_help || '',
     effective: c.effective || '',
     effective_path: c.effective_path || '',
+  }
+}
+
+function updateStatus(s: UpdateStatus): UpdateStatus {
+  return {
+    ...s,
+    current: s.current || '',
+    latest: s.latest || '',
+    available: !!s.available,
+    checked_at: s.checked_at || 0,
+    check_error: s.check_error || '',
+    page: s.page || '',
+    source: s.source || '',
+    supported: !!s.supported,
+    reason: s.reason || '',
+    settings: { auto: !!s.settings?.auto, hour: s.settings?.hour ?? 4 },
+    job: s.job ?? null,
+    last: s.last ? { ...s.last, error: s.last.error || '', actor: s.last.actor || '' } : null,
+    in_progress: !!s.in_progress,
   }
 }
 
@@ -146,6 +167,15 @@ export const api = {
     return h
   },
   tuning: () => get<TuningResp>('/api/system/tuning'),
+
+  // ---- updating the panel itself ----
+  /** `refresh` asks the release source now; otherwise the server reuses its answer for up to 6 hours. */
+  updateStatus: async (refresh = false, opts?: RequestOptions) =>
+    updateStatus(await get<UpdateStatus>('/api/update', { refresh: refresh ? 1 : undefined }, opts)),
+  /** `version` is the newest release's tag as shown; once it is installed the panel restarts. */
+  updateApply: async (version: string) => (await post<JobStartResp>('/api/update/apply', { version })).job,
+  updateSettings: async (settings: UpdateSettings) =>
+    updateStatus(await post<UpdateStatus>('/api/update/settings', settings)),
 
   // ---- health ----
   health: async (opts?: RequestOptions): Promise<HealthResp> => {

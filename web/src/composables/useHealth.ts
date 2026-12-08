@@ -98,6 +98,16 @@ export const healthCounts = computed(() => {
   return { crit, warn, problems: crit + warn }
 })
 
+/**
+ * Whether a newer VPanel release is out, and its tag ("v0.5.0", or "" if not
+ * given): the check "sys:panel-update" is info while an update is available
+ * (and warn after a failed one, which the problem count already covers).
+ */
+export const panelUpdate = computed(() => {
+  const c = health.value?.checks.find((x) => x.key === 'sys:panel-update' && x.level === 'info')
+  return c ? { tag: c.value } : null
+})
+
 /** "1 sự cố nghiêm trọng, 2 cảnh báo"; "" when there is none. */
 export function problemText(crit: number, warn: number): string {
   const parts: string[] = []

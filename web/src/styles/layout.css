@@ -98,6 +98,19 @@
   color: var(--warn);
 }
 
+/* something new (a panel update): a small dot, quieter than a count */
+.nav-badge.is-dot {
+  min-width: 0;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  padding: 0;
+}
+
+.nav-badge.is-info {
+  background: var(--accent-solid);
+}
+
 .sidebar-foot {
   margin-top: auto;
   padding: 12px 18px;
@@ -150,6 +163,10 @@
 
 .menu-alert.is-warn {
   background: var(--meter-warn);
+}
+
+.menu-alert.is-info {
+  background: var(--accent-solid);
 }
 
 .topbar-host {

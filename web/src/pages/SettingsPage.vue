@@ -20,6 +20,7 @@ import { confirmDialog } from '../state/confirm'
 import { refreshSession, session } from '../state/session'
 import { toast, toastError } from '../state/toast'
 import { dateTime, timeAgo, userAgentShort } from '../utils/format'
+import PanelUpdate from './settings/PanelUpdate.vue'
 
 const MIN_PASSWORD = 12
 const now = useNow()
@@ -155,9 +156,15 @@ onMounted(() => {
 
 <template>
   <div class="page">
-    <PageHeader title="Cài đặt" description="Mật khẩu, mã khôi phục và các phiên đăng nhập của tài khoản quản trị." />
+    <PageHeader
+      title="Cài đặt"
+      description="Cập nhật panel; mật khẩu, mã khôi phục và các phiên đăng nhập của tài khoản quản trị."
+    />
 
     <div class="grid">
+      <!-- Panel update (the health page links here: /settings#cap-nhat) -->
+      <PanelUpdate id="cap-nhat" class="span-12" />
+
       <!-- Change password -->
       <BaseCard class="span-6" title="Đổi mật khẩu">
         <AlertBox v-if="pwError" tone="danger">{{ pwError }}</AlertBox>

@@ -12,9 +12,11 @@ import { jobInfo } from './shared'
 
 // The log of a background job (install, backup, restore, import): asks for new
 // lines every second while the job runs, keeps the view at its end unless the
-// user scrolled up, and reports the final state once.
+// user scrolled up, and reports the final state once. `interrupted` tells
+// the caller each time a poll fails (`lost`: the server no longer knows the
+// job, e.g. it restarted); the panel update follows the restart from there.
 const props = withDefaults(defineProps<{ job: Job; showTitle?: boolean }>(), { showTitle: true })
-const emit = defineEmits<{ finished: [job: Job] }>()
+const emit = defineEmits<{ finished: [job: Job]; interrupted: [lost: boolean] }>()
 
 const POLL_MS = 1000
 const RETRY_MS = 2000
@@ -85,11 +87,13 @@ async function tick(): Promise<void> {
     if (!alive || isAbort(e)) return
     if (isHandled(e)) return
     if (e instanceof ApiError && e.status === 404) {
+      emit('interrupted', true)
       lost.value = 'Panel không còn thông tin về tác vụ này (có thể panel vừa khởi động lại).'
       job.value = { ...job.value, state: 'failed', error: job.value.error || lost.value }
       finish(job.value)
       return
     }
+    emit('interrupted', false)
     stale.value = true
     schedule(RETRY_MS)
   }

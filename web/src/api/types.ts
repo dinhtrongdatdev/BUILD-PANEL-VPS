@@ -747,3 +747,61 @@ export interface RedisSettingsReq {
   maxmemory_mb: number
   policy: string
 }
+
+// ---- updating the panel itself ----
+// An update runs as a background job (download, SHA-256 check, install), then
+// hands over to a restart step: both panel services restart, the job and its
+// log are gone, and `last` reports how it ended.
+
+/** Automatic updates (off by default): a newer release is installed by itself once a day at `hour`. */
+export interface UpdateSettings {
+  auto: boolean
+  /** 0-23, server time */
+  hour: number
+}
+
+/** The outcome of the last update that reached the restart step. */
+export interface UpdateResult {
+  /** the version it replaced, as a build reports it ("0.4.0") */
+  from: string
+  /** the release tag ("v0.5.0") */
+  to: string
+  /** who started it: a username, or "tự động" */
+  actor: string
+  started: number
+  /** 0 = still running */
+  finished: number
+  ok: boolean
+  error: string
+  /** it failed and the previous version is back */
+  rolled_back: boolean
+}
+
+/**
+ * `current` is this build ("0.4.0"); `latest` the newest release's tag
+ * ("v0.5.0", "" when unknown). The server reuses its answer about the latest
+ * release for up to 6 hours unless asked to refresh. With `supported` false
+ * the panel cannot replace itself here (`reason` says why).
+ */
+export interface UpdateStatus {
+  current: string
+  latest: string
+  /** `latest` is newer than `current` */
+  available: boolean
+  /** 0 = never checked */
+  checked_at: number
+  /** why the last check failed; "" = it worked */
+  check_error: string
+  /** the release page (changelog), "" if none */
+  page: string
+  /** where releases come from ("github.com/owner/repo") */
+  source: string
+  supported: boolean
+  reason: string
+  settings: UpdateSettings
+  /** the latest update job since the panel started */
+  job: Job | null
+  last: UpdateResult | null
+  /** an update was handed to the restart step and has not reported back yet */
+  in_progress: boolean
+}

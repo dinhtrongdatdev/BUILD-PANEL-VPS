@@ -4,7 +4,7 @@
 
 import type { Component } from 'vue'
 import type { IconName } from './components/ui/icons'
-import { healthCounts, problemText } from './composables/useHealth'
+import { healthCounts, panelUpdate, problemText } from './composables/useHealth'
 
 export interface NavItem {
   /** route name, unique */
@@ -23,8 +23,9 @@ export interface NavItem {
 }
 
 export interface NavBadge {
+  /** 0 = a plain dot: something new, nothing to count */
   count: number
-  tone: 'danger' | 'warn'
+  tone: 'danger' | 'warn' | 'info'
   /** what the count means, for screen readers and the tooltip */
   label: string
 }
@@ -72,5 +73,15 @@ export const navItems: NavItem[] = [
   { name: 'database', path: 'database', label: 'Cơ sở dữ liệu', icon: 'database', component: () => import('./pages/DatabasePage.vue') },
   { name: 'security', path: 'security', label: 'Bảo mật', icon: 'shield', component: () => import('./pages/SecurityPage.vue') },
   { name: 'logs', path: 'logs', label: 'Nhật ký', icon: 'logs', component: () => import('./pages/LogsPage.vue') },
-  { name: 'settings', path: 'settings', label: 'Cài đặt', icon: 'settings', component: () => import('./pages/SettingsPage.vue') },
+  {
+    name: 'settings',
+    path: 'settings',
+    label: 'Cài đặt',
+    icon: 'settings',
+    component: () => import('./pages/SettingsPage.vue'),
+    badge: () => {
+      const u = panelUpdate.value
+      return u ? { count: 0, tone: 'info', label: u.tag ? `Có bản VPanel mới: ${u.tag}` : 'Có bản VPanel mới' } : null
+    },
+  },
 ]

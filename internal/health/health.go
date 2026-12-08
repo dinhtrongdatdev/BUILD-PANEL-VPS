@@ -161,12 +161,12 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 
 	switch {
 	case s.PanelUpdateFailed != "":
-		add(rpc.HealthCheck{Key: "sys:panel-update", Group: "system", Where: "VPanel", Level: Warn, Link: "/settings",
+		add(rpc.HealthCheck{Key: "sys:panel-update", Group: "system", Where: "VPanel", Level: Warn, Link: "/settings#cap-nhat",
 			Title: "Cập nhật panel thất bại", Value: s.PanelUpdateFailed,
 			Detail: "Bản mới không chạy ổn định nên bản cũ đã được khôi phục; panel vẫn hoạt động.",
 			Hint:   "Xem /var/lib/vpanel/update/update.log, rồi thử lại trong Cài đặt hoặc báo lỗi cho dự án."})
 	case s.PanelUpdate != "":
-		add(rpc.HealthCheck{Key: "sys:panel-update", Group: "system", Where: "VPanel", Level: Info, Link: "/settings",
+		add(rpc.HealthCheck{Key: "sys:panel-update", Group: "system", Where: "VPanel", Level: Info, Link: "/settings#cap-nhat",
 			Title: "Có bản VPanel mới", Value: s.PanelUpdate,
 			Hint: "Cập nhật trong Cài đặt → Cập nhật panel."})
 	}
