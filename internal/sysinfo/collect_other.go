@@ -78,3 +78,6 @@ func OOMKills() (uint64, bool) { return 0, false }
 
 // ClockSynced is unknown outside Linux.
 func ClockSynced() (synced, known bool) { return false, false }
+
+// FreeBytes is unknown off Linux.
+func FreeBytes(string) int64 { return -1 }

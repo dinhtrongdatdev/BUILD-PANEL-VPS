@@ -25,6 +25,9 @@ const (
 	TaskShell   = "shell"   // a bash command, run as root
 	TaskURL     = "url"     // an HTTP request
 	TaskBuiltin = "builtin" // one of the panel's own actions
+
+	TaskBackupFiles   = "backup_files"   // folders of /www/wwwroot into a .tar.gz
+	TaskBackupMariaDB = "backup_mariadb" // one .sql.gz per database
 )
 
 // Builtin actions (TaskSettings.Action).
@@ -64,6 +67,17 @@ type TaskSettings struct {
 	Target  string `json:"target"`
 	Days    int    `json:"days"`
 	Pattern string `json:"pattern"`
+	// backup_files: folders or files in /www/wwwroot, and name patterns
+	// left out ("node_modules", "*.log", "storage/logs").
+	Sources []string `json:"sources"`
+	Exclude []string `json:"exclude"`
+	// backup_mariadb: empty = every application database.
+	Databases []string `json:"databases"`
+	// Backups: how many copies are kept (per database), the remote storages
+	// each copy also goes to, and whether this VPS keeps one too.
+	Keep      int     `json:"keep"`
+	Targets   []int64 `json:"targets"`
+	KeepLocal bool    `json:"keep_local"`
 	// TimeoutSec bounds one run; 0 = the default for the kind.
 	TimeoutSec int `json:"timeout_sec"`
 }

@@ -387,8 +387,36 @@ expect "the scheduler starts a due task"           '"trigger":"schedule"' "$sche
 expect "a URL outside http(s) is refused"          '"code":"invalid"' "$(papi POST /api/tasks '{"name":"x","kind":"url","url":"file:///etc/shadow","schedule":{"type":"daily"}}')"
 expect "cleaning outside /www/wwwroot is refused"  '"code":"invalid"' "$(papi POST /api/tasks '{"name":"x","kind":"builtin","action":"clean_files","target":"/etc","days":1,"schedule":{"type":"daily"}}')"
 for t in "$T1" "$T2" "$T3" "$T4"; do papi POST "/api/tasks/$t/delete" >/dev/null; done
-expect "tasks are gone after delete"               '"tasks":[]' "$(papi GET /api/tasks)"
+absent "tasks are gone after delete"               '"name":"ci ' "$(papi GET /api/tasks)"
 expect "task changes are in the audit log"         'task.create' "$(api '/api/audit?q=task&limit=50')"
+
+# Backups: the daily MariaDB backup is a task now; a folder backup is made,
+# kept on the VPS and restored somewhere else.
+expect "the daily MariaDB backup became a task"    '"name":"Sao lưu MariaDB hằng ngày"' "$(papi GET /api/tasks)"
+TK="$(papi POST /api/tasks '{"name":"ci files","kind":"backup_files","schedule":{"type":"daily"},"sources":["/www/wwwroot/demo"],"exclude":["*.html"],"keep":2}')"
+expect "a folder backup task is created"           '"keep_local":true' "$TK"
+T5="$(task_id <<<"$TK")"
+R="$(run_wait "$T5" "$(papi POST "/api/tasks/$T5/run" | run_id)")"
+expect "the folder backup runs"                    '"state":"ok"' "$R"
+expect "and says what it packed"                   'Đã nén' "$R"
+BL="$(papi GET /api/backups)"
+BID="$(grep -oE '"id":[0-9]+,"task_id":'"$T5" <<<"$BL" | head -1 | grep -oE '^"id":[0-9]+' | cut -d: -f2)"
+expect "the backup is listed"                      '"kind":"files"' "$BL"
+check  "it is root-only on disk"                   vsh "test \"\$(stat -c %a /var/lib/vpanel/backups/files/files_t${T5}_*.tar.gz)\" = 600"
+papi elevate >/dev/null
+RJ="$(papi POST "/api/backups/$BID/restore" '{"dest":"/www/wwwroot/restored"}' | grep -oE '"id":"[0-9a-f]+"' | head -1 | cut -d'"' -f4)"
+for _ in $(seq 1 60); do
+  grep -q '"state":"running"' <<<"$(papi GET "/api/jobs/$RJ")" || break
+  sleep 1
+done
+expect "the restore job succeeds"                  '"state":"done"' "$(papi GET "/api/jobs/$RJ")"
+check  "the restored program is identical"         vsh 'cmp /www/wwwroot/demo/server /www/wwwroot/restored/demo/server'
+refute "excluded files are not in the backup"      vsh 'ls /www/wwwroot/restored/demo/web/*.html'
+expect "a restore outside /www/wwwroot is refused" '"code":"invalid"' "$(papi POST "/api/backups/$BID/restore" '{"dest":"/etc"}')"
+expect "the backup can be deleted"                 '{}' "$(papi POST "/api/backups/$BID/delete")"
+refute "and its file is gone"                      vsh "ls /var/lib/vpanel/backups/files/files_t${T5}_*.tar.gz"
+papi POST "/api/tasks/$T5/delete" >/dev/null
+vsh 'rm -rf /www/wwwroot/restored'
 
 # ---------------------------------------------------------------------------
 step "MariaDB and Redis"
@@ -446,6 +474,17 @@ expect "the app user can work in its database over TCP" "42" \
 expect "but cannot read other databases"           "denied" "$(sql shop "$DBPW" mysql 'SELECT User FROM user')"
 expect "a wrong password is refused"               "denied" "$(sql shop wrongpassword123 shop 'SELECT 1')"
 expect "the database is listed with its user"      '"users":["shop"]' "$(papi GET /api/mariadb)"
+TK="$(papi POST /api/tasks '{"name":"ci db","kind":"backup_mariadb","schedule":{"type":"daily"},"databases":["shop"],"keep":1}')"
+TD="$(grep -oE '"id":[0-9]+' <<<"$TK" | head -1 | cut -d: -f2)"
+RD="$(papi POST "/api/tasks/$TD/run" | grep -oE '"run":\{"id":[0-9]+' | grep -oE '[0-9]+$')"
+for _ in $(seq 1 60); do
+  R="$(papi GET "/api/tasks/$TD/runs/$RD")"
+  grep -q '"state":"running"' <<<"$R" || break
+  sleep 1
+done
+expect "a MariaDB backup task dumps the database"  '"state":"ok"' "$R"
+expect "the dump is on the database page too"      "_t${TD}.sql.gz" "$(papi GET /api/mariadb/backups)"
+papi POST "/api/tasks/$TD/delete" >/dev/null
 
 # Backup, restore, import.
 J="$(papi POST /api/mariadb/backups '{"database":"shop"}' | job_id)"

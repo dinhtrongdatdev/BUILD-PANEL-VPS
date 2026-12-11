@@ -282,7 +282,8 @@ func Run(ctx context.Context, log *slog.Logger) error {
 
 	go c.sampler.Run(ctx)
 	go c.janitor(ctx)
-	go c.autoBackups(ctx)
+	// The daily dump of every database became a task in 0.13.
+	c.ensureDefaultBackupTask(ctx)
 	go c.runTasks(ctx)
 	go c.watchHealth(ctx)
 	go c.watchUpdates(ctx)
@@ -460,6 +461,17 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MTasksRun, rpc.LevelSession, c.tasksRun)
 	rpc.Register(s, rpc.MTasksRunLog, rpc.LevelSession, c.tasksRunLog)
 	rpc.Register(s, rpc.MTasksPreview, rpc.LevelSession, c.tasksPreview)
+
+	// Backups and their storages. Restoring overwrites data and a storage
+	// holds credentials: both need the 2FA re-check.
+	rpc.Register(s, rpc.MBackupsList, rpc.LevelSession, c.backupsList)
+	rpc.Register(s, rpc.MBackupsDelete, rpc.LevelSession, c.backupsDelete)
+	rpc.Register(s, rpc.MBackupsRestore, rpc.LevelElevated, c.backupsRestore)
+	rpc.RegisterDownload(s, rpc.MBackupsDownload, rpc.LevelSession, c.backupsDownload)
+	rpc.Register(s, rpc.MBackupTargets, rpc.LevelSession, c.backupTargets)
+	rpc.Register(s, rpc.MBackupTargetSet, rpc.LevelElevated, c.backupTargetSet)
+	rpc.Register(s, rpc.MBackupTargetDelete, rpc.LevelElevated, c.backupTargetDelete)
+	rpc.Register(s, rpc.MBackupTargetTest, rpc.LevelSession, c.backupTargetTest)
 }
 
 // janitor prunes rows that have outlived their purpose.

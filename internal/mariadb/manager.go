@@ -572,7 +572,9 @@ func (m *Manager) Drop(ctx context.Context, db string, dropUsers bool) ([]string
 
 // ---- backups ----
 
-var reBackup = regexp.MustCompile(`^([A-Za-z0-9_]{1,64})_([0-9]{8}-[0-9]{6})(_auto)?\.sql\.gz$`)
+// A dump is <database>_<time>[_auto|_t<task>].sql.gz: _auto for the daily
+// backups of panels before 0.13, _t<task> for a scheduled backup task.
+var reBackup = regexp.MustCompile(`^([A-Za-z0-9_]{1,64})_([0-9]{8}-[0-9]{6})(_auto|_t([0-9]{1,12}))?\.sql\.gz$`)
 
 // ValidBackupID checks a backup file name.
 func ValidBackupID(id string) bool { return reBackup.MatchString(id) }
@@ -606,6 +608,9 @@ func (m *Manager) Backups() []rpc.MariaDBBackup {
 			continue
 		}
 		b := rpc.MariaDBBackup{ID: e.Name(), Database: mt[1], Bytes: info.Size(), Auto: mt[3] != ""}
+		if mt[4] != "" {
+			b.Task, _ = strconv.ParseInt(mt[4], 10, 64)
+		}
 		if t, err := time.ParseInLocation("20060102-150405", mt[2], time.Local); err == nil {
 			b.Time = t.Unix()
 		}
@@ -632,17 +637,26 @@ func (m *Manager) AppDatabases(ctx context.Context) ([]string, error) {
 
 // Backup dumps one database to a compressed file.
 func (m *Manager) Backup(ctx context.Context, log pkgs.Log, db string, auto bool) (string, error) {
+	tag := ""
+	if auto {
+		tag = "_auto"
+	}
+	return m.backup(ctx, log, db, tag)
+}
+
+// BackupForTask dumps db for the scheduled task with this id.
+func (m *Manager) BackupForTask(ctx context.Context, log pkgs.Log, db string, task int64) (string, error) {
+	return m.backup(ctx, log, db, "_t"+strconv.FormatInt(task, 10))
+}
+
+func (m *Manager) backup(ctx context.Context, log pkgs.Log, db, tag string) (string, error) {
 	if err := m.ready(ctx); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(m.BackupDir, 0o700); err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("%s_%s", db, m.now().Format("20060102-150405"))
-	if auto {
-		name += "_auto"
-	}
-	name += ".sql.gz"
+	name := fmt.Sprintf("%s_%s%s.sql.gz", db, m.now().Format("20060102-150405"), tag)
 	path := filepath.Join(m.BackupDir, name)
 	f, err := os.OpenFile(path+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {

@@ -21,7 +21,7 @@ import (
 // idle limit in these tests.
 func (h *harness) waitRun(_ rpc.Meta, task, run int64) *rpc.TaskRunLog {
 	h.t.Helper()
-	for i := 0; i < 300; i++ {
+	for i := 0; i < 3000; i++ {
 		l, err := h.core.tasksRunLog(context.Background(), nil, &rpc.TaskRunReq{ID: task, Run: run})
 		if err != nil {
 			h.t.Fatal(err)

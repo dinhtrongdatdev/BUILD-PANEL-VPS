@@ -4,6 +4,7 @@ go 1.26.11
 
 require (
 	github.com/go-acme/lego/v5 v5.9.0
+	github.com/pkg/sftp v1.13.13
 	golang.org/x/crypto v0.60.0
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.64.0
@@ -14,6 +15,7 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/google/uuid v1.6.0 // indirect
+	github.com/kr/fs v0.1.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/miekg/dns v1.1.73 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect

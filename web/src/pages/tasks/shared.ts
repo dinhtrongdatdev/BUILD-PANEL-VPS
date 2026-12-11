@@ -53,11 +53,35 @@ export function emptyTask(): TaskSettings {
     target: '',
     days: 7,
     pattern: '*.log',
+    sources: [],
+    exclude: [],
+    databases: [],
+    keep: 7,
+    targets: [],
+    keep_local: true,
     timeout_sec: 0,
   }
 }
 
+/** A new backup task: every night at 02:00, seven kept. */
+export function emptyBackupTask(kind: 'backup_files' | 'backup_mariadb'): TaskSettings {
+  return {
+    ...emptyTask(),
+    kind,
+    schedule: { ...emptySchedule(), hour: 2 },
+    exclude: kind === 'backup_files' ? [...DEFAULT_EXCLUDE] : [],
+  }
+}
+
+export const DEFAULT_EXCLUDE = ['node_modules', '.git', '*.log', 'cache']
+
+export function isBackup(k: TaskKind | string): k is 'backup_files' | 'backup_mariadb' {
+  return k === 'backup_files' || k === 'backup_mariadb'
+}
+
 export function kindLabel(k: TaskKind | string): string {
+  if (k === 'backup_files') return 'Sao lưu thư mục'
+  if (k === 'backup_mariadb') return 'Sao lưu MariaDB'
   return KINDS.find((x) => x.value === k)?.label ?? k
 }
 
@@ -73,6 +97,11 @@ export function taskWhat(t: TaskSettings): string {
       if (t.action === 'service_restart') return `Khởi động lại ${SERVICES.find((s) => s.value === t.target)?.label ?? t.target}`
       if (t.action === 'clean_files')
         return `Xóa file${t.pattern ? ` ${t.pattern}` : ''} cũ hơn ${t.days} ngày trong ${t.target}`
+      break
+    case 'backup_files':
+      return t.sources.join(', ')
+    case 'backup_mariadb':
+      return t.databases.length ? t.databases.join(', ') : 'Mọi database'
   }
   return ''
 }

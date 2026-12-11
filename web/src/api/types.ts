@@ -1358,7 +1358,7 @@ export interface ScheduleSpec {
   expr: string
 }
 
-export type TaskKind = 'shell' | 'url' | 'builtin'
+export type TaskKind = 'shell' | 'url' | 'builtin' | 'backup_files' | 'backup_mariadb'
 export type TaskAction = 'project_restart' | 'service_restart' | 'clean_files'
 export type TaskRunState = 'running' | 'ok' | 'failed' | 'skipped'
 
@@ -1380,6 +1380,15 @@ export interface TaskSettings {
   target: string
   days: number
   pattern: string
+  /** backup_files: folders in /www/wwwroot, and name patterns left out */
+  sources: string[]
+  exclude: string[]
+  /** backup_mariadb: empty = every application database */
+  databases: string[]
+  /** backups: copies kept (per database), storages copied to, keep one on this VPS */
+  keep: number
+  targets: number[]
+  keep_local: boolean
   /** 0 = the default for the kind */
   timeout_sec: number
 }
@@ -1426,4 +1435,73 @@ export interface TaskPreview {
   /** formatted in the server's timezone */
   next: string[]
   timezone: string
+}
+
+// ---- backups and storages ----
+
+export interface Backup {
+  id: number
+  task_id: number
+  task_name: string
+  kind: 'files' | 'mariadb'
+  database: string
+  name: string
+  size: number
+  sha256: string
+  created: number
+  /** a copy is on this VPS */
+  local: boolean
+  /** storages holding a copy */
+  targets: number[]
+}
+
+export interface BackupsResp {
+  backups: Backup[]
+  targets: BackupTarget[]
+  /** free space for local backups, -1 unknown */
+  free_bytes: number
+}
+
+export type TargetKind = 's3' | 'sftp'
+
+/** Secrets (secret_key, password) are write-only: empty on save keeps them. */
+export interface BackupTarget {
+  id: number
+  name: string
+  kind: TargetKind
+  endpoint: string
+  region: string
+  bucket: string
+  prefix: string
+  access_key: string
+  secret_key?: string
+  path_style: boolean
+  host: string
+  port: number
+  user: string
+  dir: string
+  auth: 'password' | 'key' | ''
+  password?: string
+  /** read only: the line to add to the server's authorized_keys */
+  public_key: string
+  host_fingerprint: string
+  has_secret: boolean
+  created: number
+  reset_host_key?: boolean
+}
+
+export interface BackupTargetTest {
+  ok: boolean
+  error: string
+  host_fingerprint: string
+  /** this test accepted the server's key: show it to be checked */
+  pinned: boolean
+}
+
+export interface BackupRestoreReq {
+  dest: string
+  overwrite: boolean
+  database: string
+  /** 0 = this VPS if it has a copy, else the first storage */
+  from: number
 }

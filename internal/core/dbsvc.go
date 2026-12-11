@@ -27,9 +27,8 @@ import (
 // MariaDB and Redis: installed on demand from the panel, as background jobs.
 
 const (
-	keyRedis       = "redis.settings"
-	keyLastAutoBak = "mariadb.last_auto_backup"
-	maxImport      = 2 << 30
+	keyRedis  = "redis.settings"
+	maxImport = 2 << 30
 )
 
 var (
@@ -489,6 +488,8 @@ func (c *Core) mariaBackupDelete(ctx context.Context, call *rpc.Call, req *rpc.M
 	if err != nil {
 		return nil, rpc.Invalid(err.Error())
 	}
+	// A backup task's dump: the copy on this VPS is gone.
+	c.forgetLocalBackup(ctx, req.ID)
 	return &rpc.Empty{}, nil
 }
 
@@ -586,36 +587,6 @@ func (c *Core) mariaDownload(_ context.Context, _ *rpc.Call, params url.Values) 
 		return nil, err
 	}
 	return &rpc.Download{Body: f, Name: id, Size: fi.Size()}, nil
-}
-
-// autoBackups dumps every database once a day after 03:00.
-func (c *Core) autoBackups(ctx context.Context) {
-	t := time.NewTicker(10 * time.Minute)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-		now := c.now()
-		if now.Hour() < 3 {
-			continue
-		}
-		today := now.Format("2006-01-02")
-		if last, _, _ := c.db.Setting(ctx, keyLastAutoBak); last == today {
-			continue
-		}
-		if _, ok := c.maria.Installed(ctx); !ok {
-			continue
-		}
-		if dbs, err := c.maria.AppDatabases(ctx); err != nil || len(dbs) == 0 {
-			continue
-		}
-		if _, err := c.backupJob(nil, true, nil); err == nil {
-			_ = c.db.SetSetting(ctx, keyLastAutoBak, today)
-		}
-	}
 }
 
 // ---- Redis ----

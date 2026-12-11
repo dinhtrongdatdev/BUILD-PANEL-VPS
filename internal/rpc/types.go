@@ -816,6 +816,9 @@ type MariaDBBackup struct {
 	Bytes    int64  `json:"bytes"`
 	Time     int64  `json:"time"`
 	Auto     bool   `json:"auto"`
+	// Task is the scheduled backup task that made it (0: made by hand or
+	// by the daily backup of older versions).
+	Task int64 `json:"task"`
 }
 
 // MariaDBBackupsResp lists backups, newest first. Automatic backups of

@@ -597,6 +597,18 @@ func (s *Server) routes() http.Handler {
 		writeRaw(w, r, data)
 	}))
 
+	// Backups made by backup tasks, and the storages they are copied to.
+	mux.Handle("GET /api/backups", get(s, rpc.MBackupsList))
+	mux.Handle("POST /api/backups/{name}/delete", named[rpc.BackupIDReq](s, rpc.MBackupsDelete, true))
+	mux.Handle("POST /api/backups/{name}/restore", named[rpc.BackupRestoreReq](s, rpc.MBackupsRestore, true))
+	mux.Handle("GET /api/backups/{name}/download", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.download(w, r, rpc.MBackupsDownload, url.Values{"id": {r.PathValue("name")}})
+	}))
+	mux.Handle("GET /api/backup-targets", get(s, rpc.MBackupTargets))
+	mux.Handle("POST /api/backup-targets", post[rpc.BackupTarget](s, rpc.MBackupTargetSet))
+	mux.Handle("POST /api/backup-targets/{name}/delete", named[rpc.BackupIDReq](s, rpc.MBackupTargetDelete, true))
+	mux.Handle("POST /api/backup-targets/{name}/test", named[rpc.BackupIDReq](s, rpc.MBackupTargetTest, true))
+
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, rpc.ErrNotFound)
 	})

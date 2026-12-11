@@ -25,6 +25,9 @@ const (
 	maxEntryPath    = 1024
 	maxEntryDepth   = 48
 	maxSkipped      = 200
+	// A restored backup is the administrator's own data: far higher limits.
+	maxRestoreBytes = 1 << 40
+	maxRestoreFiles = 20_000_000
 )
 
 // cleanEntry validates the name of an archive member and returns it as a
@@ -97,11 +100,14 @@ func sniffArchive(f io.ReaderAt) archiveKind {
 type extractor struct {
 	dest      *os.Root
 	overwrite bool
-	uid, gid  int
-	own       bool
-	files     int
-	bytes     int64
-	skipped   []string
+	// maxBytes and maxFiles bound what one extraction may produce.
+	maxBytes int64
+	maxFiles int
+	uid, gid int
+	own      bool
+	files    int
+	bytes    int64
+	skipped  []string
 }
 
 func (x *extractor) skip(name, why string) {
@@ -139,8 +145,8 @@ func (x *extractor) mkdirs(name string) error {
 
 func (x *extractor) file(name string, r io.Reader, executable bool) error {
 	x.files++
-	if x.files > maxExtractFiles {
-		return fmt.Errorf("gói chứa quá nhiều tệp (giới hạn %d)", maxExtractFiles)
+	if x.files > x.maxFiles {
+		return fmt.Errorf("gói chứa quá nhiều tệp (giới hạn %d)", x.maxFiles)
 	}
 	if dir := path.Dir(name); dir != "." {
 		if err := x.mkdirs(dir); err != nil {
@@ -168,7 +174,7 @@ func (x *extractor) file(name string, r io.Reader, executable bool) error {
 		return err
 	}
 	// One byte past the remaining budget, so going over is noticed.
-	n, err := io.Copy(f, io.LimitReader(r, maxExtractBytes-x.bytes+1))
+	n, err := io.Copy(f, io.LimitReader(r, x.maxBytes-x.bytes+1))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -176,8 +182,8 @@ func (x *extractor) file(name string, r io.Reader, executable bool) error {
 		return fmt.Errorf("giải nén %q: %w", clip(name), err)
 	}
 	x.bytes += n
-	if x.bytes > maxExtractBytes {
-		return fmt.Errorf("gói giải nén ra lớn hơn giới hạn %d GB", maxExtractBytes>>30)
+	if x.bytes > x.maxBytes {
+		return fmt.Errorf("gói giải nén ra lớn hơn giới hạn %d GB", x.maxBytes>>30)
 	}
 	_ = x.dest.Chmod(osPath(name), mode)
 	x.chown(name)
@@ -273,13 +279,23 @@ func (m *Manager) Extract(req *rpc.FileExtractReq) (*rpc.FileExtractResp, error)
 		return nil, err
 	}
 	defer f.Close()
-	kind := sniffArchive(f)
-	if kind == notArchive {
-		return nil, rpc.Invalid("Chỉ giải nén được file .zip hoặc .tar.gz")
-	}
 	destAbs := req.Dest
 	if destAbs == "" {
 		destAbs = path.Dir(req.Path)
+	}
+	return m.extractFile(f, fi.Size(), destAbs, req.Overwrite, maxExtractBytes, maxExtractFiles)
+}
+
+// RestoreArchive unpacks a backup (a .tar.gz outside the area) into
+// destAbs the way Extract does, with limits fit for a whole website.
+func (m *Manager) RestoreArchive(f *os.File, size int64, destAbs string, overwrite bool) (*rpc.FileExtractResp, error) {
+	return m.extractFile(f, size, destAbs, overwrite, maxRestoreBytes, maxRestoreFiles)
+}
+
+func (m *Manager) extractFile(f *os.File, size int64, destAbs string, overwrite bool, maxBytes int64, maxFiles int) (*rpc.FileExtractResp, error) {
+	kind := sniffArchive(f)
+	if kind == notArchive {
+		return nil, rpc.Invalid("Chỉ giải nén được file .zip hoặc .tar.gz")
 	}
 	dest, err := m.rel(destAbs)
 	if err != nil {
@@ -297,13 +313,13 @@ func (m *Manager) Extract(req *rpc.FileExtractReq) (*rpc.FileExtractResp, error)
 		return nil, wrap(err)
 	}
 	defer sub.Close()
-	x := &extractor{dest: sub, overwrite: req.Overwrite}
+	x := &extractor{dest: sub, overwrite: overwrite, maxBytes: maxBytes, maxFiles: maxFiles}
 	if uid, gid, ok := m.ownerOf(dest); ok && m.Own {
 		x.uid, x.gid, x.own = uid, gid, true
 	}
 	if kind == kindZip {
-		err = x.zip(f, fi.Size())
-	} else {
+		err = x.zip(f, size)
+	} else if _, err = f.Seek(0, io.SeekStart); err == nil {
 		err = x.tarGz(f)
 	}
 	if err != nil {
@@ -369,6 +385,17 @@ func (m *Manager) writeZip(w io.Writer, rels []string) error {
 }
 
 func (m *Manager) writeTarGz(w io.Writer, rels []string) error {
+	return m.writeTarGzFiltered(w, rels, nil, nil)
+}
+
+// tarStats counts what went into an archive.
+type tarStats struct {
+	files, bytes int64
+}
+
+// writeTarGzFiltered is writeTarGz leaving out what skip says (a folder
+// with all below it); st, if not nil, counts what was written.
+func (m *Manager) writeTarGzFiltered(w io.Writer, rels []string, skip func(n node, root string) bool, st *tarStats) error {
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	for _, rel := range rels {
@@ -379,6 +406,9 @@ func (m *Manager) writeTarGz(w io.Writer, rels []string) error {
 			}
 			if strings.HasPrefix(n.name, ".vpanel-tmp-") {
 				return nil
+			}
+			if skip != nil && n.rel != rel && skip(n, rel) {
+				return errSkip
 			}
 			dir, regular := n.info.IsDir(), n.info.Mode().IsRegular()
 			if !dir && !regular {
@@ -404,16 +434,20 @@ func (m *Manager) writeTarGz(w io.Writer, rels []string) error {
 				return err
 			}
 			defer in.Close()
-			st, err := in.Stat()
+			fst, err := in.Stat()
 			if err != nil {
 				return err
 			}
-			if !st.Mode().IsRegular() {
+			if !fst.Mode().IsRegular() {
 				return nil
 			}
-			h.Size = st.Size()
+			h.Size = fst.Size()
 			if err := tw.WriteHeader(h); err != nil {
 				return err
+			}
+			if st != nil {
+				st.files++
+				st.bytes += h.Size
 			}
 			_, err = io.CopyN(tw, in, h.Size)
 			return err

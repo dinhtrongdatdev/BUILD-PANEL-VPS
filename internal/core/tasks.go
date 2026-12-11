@@ -62,7 +62,8 @@ var (
 type taskRunner struct {
 	ctx     context.Context
 	mu      sync.Mutex
-	running map[int64]int64 // task id -> run id
+	running map[int64]int64   // task id -> run id
+	live    map[int64]*runLog // run id -> output of a running backup
 	wake    chan struct{}
 }
 
@@ -219,7 +220,14 @@ func (c *Core) checkTask(ctx context.Context, s *rpc.TaskSettings) (*schedule.Sc
 		}
 		return nil
 	}
+	if !isBackupKind(s.Kind) {
+		clearBackupFields(s)
+	}
 	switch s.Kind {
+	case rpc.TaskBackupFiles, rpc.TaskBackupMariaDB:
+		if err := c.checkBackupTask(ctx, s); err != nil {
+			return nil, err
+		}
 	case rpc.TaskShell:
 		s.Command = strings.TrimSpace(strings.ReplaceAll(s.Command, "\r\n", "\n"))
 		if s.Command == "" {
@@ -298,6 +306,20 @@ func taskDetail(s *rpc.TaskSettings) string {
 		}
 	case rpc.TaskBuiltin:
 		d += s.Action + " " + s.Target
+	case rpc.TaskBackupFiles:
+		d += "sao lưu " + strings.Join(s.Sources, ", ")
+		if len(s.Exclude) > 0 {
+			d += " trừ " + strings.Join(s.Exclude, ", ")
+		}
+	case rpc.TaskBackupMariaDB:
+		if len(s.Databases) == 0 {
+			d += "sao lưu mọi database"
+		} else {
+			d += "sao lưu database " + strings.Join(s.Databases, ", ")
+		}
+	}
+	if isBackupKind(s.Kind) {
+		d += fmt.Sprintf("; giữ %d bản; nơi lưu ngoài %v", s.Keep, s.Targets)
 	}
 	return validate.Clip(d, 500)
 }
@@ -489,7 +511,11 @@ func (c *Core) tasksRunLog(ctx context.Context, _ *rpc.Call, req *rpc.TaskRunReq
 		return nil, err
 	}
 	if r.State == rpc.RunRunning {
-		out.Log = readTail(c.taskLogPath(r.ID), maxTaskLog)
+		if live, ok := c.tasks.liveText(r.ID); ok {
+			out.Log = live
+		} else {
+			out.Log = readTail(c.taskLogPath(r.ID), maxTaskLog)
+		}
 	}
 	return &out, nil
 }
@@ -606,6 +632,10 @@ func (c *Core) execRun(t rpc.Task, run int64) {
 			cctx, cancel := context.WithTimeout(ctx, builtinTimeout)
 			defer cancel()
 			out, err = c.execBuiltin(cctx, t)
+		case rpc.TaskBackupFiles, rpc.TaskBackupMariaDB:
+			cctx, cancel := context.WithTimeout(ctx, time.Duration(t.TimeoutSec)*time.Second)
+			defer cancel()
+			out, err = c.execBackup(cctx, t, run)
 		default:
 			err = errors.New("loại tác vụ không hợp lệ")
 		}

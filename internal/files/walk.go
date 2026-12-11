@@ -246,8 +246,15 @@ func (m *Manager) walk(rel string, fn func(n node, err error) error) error {
 	return walkNode(node{dir, name, rel, fi}, fn)
 }
 
+// errSkip, returned by a walk function for a directory, leaves out what is
+// below it.
+var errSkip = errors.New("skip")
+
 func walkNode(n node, fn func(node, error) error) error {
 	if err := fn(n, nil); err != nil || !n.info.IsDir() {
+		if err == errSkip {
+			return nil
+		}
 		return err
 	}
 	sub, ok, err := enter(n.dir, n.name, n.info)

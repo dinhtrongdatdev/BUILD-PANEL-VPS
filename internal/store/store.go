@@ -344,4 +344,31 @@ CREATE TABLE task_runs (
 CREATE INDEX task_runs_task ON task_runs(task_id, id);
 CREATE INDEX task_runs_state ON task_runs(state);
 `,
+	// 11: backups made by backup tasks, and the storages they are copied to.
+	// A backup outlives its task (task_name keeps what it was called);
+	// targets is the JSON list of storages holding a copy. config is the
+	// JSON of the storage's settings, secrets included (root-only file).
+	`
+CREATE TABLE backups (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id   INTEGER NOT NULL,
+  task_name TEXT NOT NULL,
+  kind      TEXT NOT NULL,
+  database  TEXT NOT NULL DEFAULT '',
+  name      TEXT NOT NULL UNIQUE,
+  size      INTEGER NOT NULL,
+  sha256    TEXT NOT NULL,
+  created   INTEGER NOT NULL,
+  local     INTEGER NOT NULL,
+  targets   TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX backups_task ON backups(task_id, database, created);
+CREATE TABLE backup_targets (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  kind       TEXT NOT NULL,
+  config     TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+`,
 }

@@ -1,36 +1,75 @@
 <script setup lang="ts">
-import { ref, shallowRef } from 'vue'
+import { computed, nextTick, ref, shallowRef } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { errorMessage, isHandled } from '../api/http'
 import type { Task } from '../api/types'
 import AppIcon from '../components/ui/AppIcon.vue'
-import BaseBadge from '../components/ui/BaseBadge.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
-import SkeletonRows from '../components/ui/SkeletonRows.vue'
 import { useNow } from '../composables/useNow'
 import { usePolling } from '../composables/usePolling'
 import { confirmDialog } from '../state/confirm'
 import { toast, toastError } from '../state/toast'
-import { dateTime, timeAgo } from '../utils/format'
+import BackupList from './tasks/BackupList.vue'
+import BackupTaskDialog from './tasks/BackupTaskDialog.vue'
+import TargetsTab from './tasks/TargetsTab.vue'
 import TaskDialog from './tasks/TaskDialog.vue'
 import TaskRunsDialog from './tasks/TaskRunsDialog.vue'
-import { kindLabel, runState, taskWhat, withRunning } from './tasks/shared'
+import TaskTable from './tasks/TaskTable.vue'
+import { isBackup, withRunning } from './tasks/shared'
 
-// "Tác vụ định kỳ": cron jobs run by the panel itself.
+// "Tác vụ định kỳ": cron jobs, backups and the storages backups go to, one
+// tab each (?tab=backups, ?tab=targets).
+type TabId = 'cron' | 'backups' | 'targets'
+const TABS: { id: TabId; label: string }[] = [
+  { id: 'cron', label: 'Cron' },
+  { id: 'backups', label: 'Sao lưu' },
+  { id: 'targets', label: 'Nơi lưu trữ' },
+]
+const route = useRoute()
+const router = useRouter()
+const tab = computed<TabId>(() => (route.query.tab === 'backups' || route.query.tab === 'targets' ? route.query.tab : 'cron'))
+
+async function select(id: TabId): Promise<void> {
+  if (id === tab.value) return
+  await router.replace({ query: { ...route.query, tab: id === 'cron' ? undefined : id } })
+}
+
+const tablist = ref<HTMLElement | null>(null)
+async function onKeydown(e: KeyboardEvent): Promise<void> {
+  const i = TABS.findIndex((t) => t.id === tab.value)
+  let next = i
+  if (e.key === 'ArrowRight') next = (i + 1) % TABS.length
+  else if (e.key === 'ArrowLeft') next = (i - 1 + TABS.length) % TABS.length
+  else if (e.key === 'Home') next = 0
+  else if (e.key === 'End') next = TABS.length - 1
+  else return
+  e.preventDefault()
+  await select(TABS[next].id)
+  await nextTick()
+  tablist.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
+}
+
 const tasks = shallowRef<Task[] | null>(null)
 const timezone = ref('')
 const error = ref('')
 const stale = ref(false)
 const now = useNow(30_000)
 
-/** the dialog: null closed, 'new', or the task being edited */
+const cronTasks = computed(() => tasks.value?.filter((t) => !isBackup(t.kind)) ?? null)
+const backupTasks = computed(() => tasks.value?.filter((t) => isBackup(t.kind)) ?? null)
+
+/** the dialogs: null closed, 'new', or the task being edited */
 const editing = shallowRef<Task | 'new' | null>(null)
+const editingBackup = shallowRef<Task | 'new' | null>(null)
 const history = shallowRef<Task | null>(null)
 const historyRun = ref(0)
 /** ids with a request in flight (toggle, run, delete) */
 const busy = ref(new Set<number>())
+/** bumped after a backup run, so the list of backups reloads */
+const backupsGeneration = ref(0)
 
 const poll = usePolling(async (signal) => {
   try {
@@ -66,11 +105,16 @@ async function withBusy(id: number, fn: () => Promise<void>): Promise<void> {
   }
 }
 
-function onSaved(t: Task): void {
-  const isNew = editing.value === 'new'
+function onSaved(t: Task, isNew: boolean): void {
   editing.value = null
+  editingBackup.value = null
   replace(t)
   toast.success(isNew ? `Đã thêm tác vụ ${t.name}` : `Đã lưu tác vụ ${t.name}`)
+}
+
+function edit(t: Task): void {
+  if (isBackup(t.kind)) editingBackup.value = t
+  else editing.value = t
 }
 
 function toggle(t: Task, e: Event): void {
@@ -101,9 +145,11 @@ function showHistory(t: Task): void {
 async function remove(t: Task): Promise<void> {
   const ok = await confirmDialog({
     title: `Xóa tác vụ ${t.name}?`,
-    message: t.running
-      ? 'Tác vụ đang chạy: lần chạy này sẽ bị dừng. Lịch sử chạy cũng bị xóa.'
-      : 'Tác vụ và lịch sử chạy của nó sẽ bị xóa.',
+    message:
+      (t.running
+        ? 'Tác vụ đang chạy: lần chạy này sẽ bị dừng. Lịch sử chạy cũng bị xóa.'
+        : 'Tác vụ và lịch sử chạy của nó sẽ bị xóa.') +
+      (isBackup(t.kind) ? ' Các bản sao lưu nó đã tạo vẫn được giữ, xóa riêng ở danh sách bên dưới.' : ''),
     confirmText: 'Xóa',
     danger: true,
   })
@@ -115,14 +161,11 @@ async function remove(t: Task): Promise<void> {
   })
 }
 
-function nextText(t: Task): string {
-  if (!t.enabled) return 'Đã tắt'
-  return t.next_run ? dateTime(t.next_run).slice(0, -3) : '–'
-}
-
 function onHistoryClose(): void {
+  const t = history.value
   history.value = null
   poll.refresh()
+  if (t && isBackup(t.kind)) backupsGeneration.value++
 }
 </script>
 
@@ -130,138 +173,133 @@ function onHistoryClose(): void {
   <div class="page">
     <PageHeader
       title="Tác vụ định kỳ"
-      description="Chạy lệnh, gọi URL hay việc có sẵn của panel theo lịch. Mỗi lần chạy được lưu lại kèm kết quả; tác vụ thất bại hiện trên trang Giám sát."
+      description="Chạy lệnh, gọi URL hay sao lưu theo lịch. Mỗi lần chạy được lưu lại kèm kết quả; tác vụ thất bại hiện trên trang Giám sát."
     >
       <span v-if="stale" class="stale" role="status">
         <span class="stale-dot" aria-hidden="true" />
         Mất kết nối, đang thử lại…
       </span>
-      <BaseButton v-if="tasks" variant="primary" @click="editing = 'new'">
-        <template #icon><AppIcon name="plus" :size="14" /></template>
-        Thêm tác vụ
-      </BaseButton>
     </PageHeader>
 
-    <div v-if="!tasks && error" class="card">
-      <EmptyState icon="alert" title="Không tải được danh sách tác vụ">
-        {{ error }}
-        <template #actions>
-          <BaseButton @click="poll.refresh()">
-            <template #icon><AppIcon name="refresh" :size="14" /></template>
-            Thử lại
-          </BaseButton>
-        </template>
-      </EmptyState>
+    <div ref="tablist" class="tabs" role="tablist" aria-label="Loại tác vụ" @keydown="onKeydown">
+      <button
+        v-for="t in TABS"
+        :id="`tab-${t.id}`"
+        :key="t.id"
+        type="button"
+        class="tab"
+        role="tab"
+        :aria-selected="tab === t.id"
+        :aria-controls="`tabpanel-${t.id}`"
+        :tabindex="tab === t.id ? 0 : -1"
+        @click="select(t.id)"
+      >
+        {{ t.label }}
+      </button>
     </div>
 
-    <section v-else-if="tasks && tasks.length === 0" class="card">
-      <EmptyState icon="clock" title="Chưa có tác vụ định kỳ nào">
-        Ví dụ: chạy <code>php artisan schedule:run</code> mỗi phút, gọi URL cron của WordPress mỗi 15 phút, khởi động lại
-        một project lúc 4 giờ sáng hay xóa log cũ hơn 7 ngày.
-        <template #actions>
-          <BaseButton variant="primary" @click="editing = 'new'">
-            <template #icon><AppIcon name="plus" :size="14" /></template>
-            Thêm tác vụ
-          </BaseButton>
-        </template>
-      </EmptyState>
-    </section>
-
-    <section v-else class="card" aria-label="Danh sách tác vụ">
-      <div class="table-wrap">
-        <table class="table ttable" role="table">
-          <thead role="rowgroup">
-            <tr role="row">
-              <th role="columnheader" scope="col">Tác vụ</th>
-              <th role="columnheader" scope="col">Lịch</th>
-              <th role="columnheader" scope="col">Lần chạy gần nhất</th>
-              <th role="columnheader" scope="col">Lần tới</th>
-              <th role="columnheader" scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
-            </tr>
-          </thead>
-          <tbody role="rowgroup">
-            <template v-if="tasks">
-              <tr v-for="t in tasks" :key="t.id" role="row" :class="{ 'is-off': !t.enabled }">
-                <td role="cell" class="is-name">
-                  <span class="tname">{{ t.name }}</span>
-                  <span class="cell-sub"
-                    >{{ kindLabel(t.kind) }} · <span class="what" :title="taskWhat(t)">{{ taskWhat(t) }}</span></span
-                  >
-                </td>
-                <td role="cell" class="is-sched" data-label="Lịch">{{ t.describe }}</td>
-                <td role="cell" data-label="Lần chạy gần nhất">
-                  <span class="last">
-                    <BaseBadge :tone="runState(t.running ? 'running' : t.last_state).tone">
-                      {{ runState(t.running ? 'running' : t.last_state).label }}
-                    </BaseBadge>
-                    <span v-if="t.last_run" class="cell-sub">{{ timeAgo(t.last_run, now) }}</span>
-                  </span>
-                  <span v-if="t.last_state === 'failed' && t.last_error" class="err" :title="t.last_error">{{
-                    t.last_error
-                  }}</span>
-                </td>
-                <td role="cell" class="is-nowrap" data-label="Lần tới">{{ nextText(t) }}</td>
-                <td role="cell" class="is-action">
-                  <div class="actions">
-                    <label class="switch" :title="t.enabled ? 'Đang bật: bấm để tắt' : 'Đang tắt: bấm để bật'">
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        :checked="t.enabled"
-                        :disabled="busy.has(t.id)"
-                        :aria-label="`Bật tác vụ ${t.name}`"
-                        @change="toggle(t, $event)"
-                      />
-                      <span class="switch-track" aria-hidden="true"><span class="switch-thumb" /></span>
-                    </label>
-                    <BaseButton
-                      size="sm"
-                      :disabled="t.running"
-                      :loading="busy.has(t.id)"
-                      :aria-label="`Chạy ngay ${t.name}`"
-                      @click="runNow(t)"
-                    >
-                      <template #icon><AppIcon name="play" :size="14" /></template>
-                      <span class="btn-label">Chạy ngay</span>
-                    </BaseButton>
-                    <BaseButton
-                      size="sm"
-                      variant="ghost"
-                      :aria-label="`Lịch sử chạy ${t.name}`"
-                      title="Lịch sử chạy"
-                      @click="showHistory(t)"
-                    >
-                      <template #icon><AppIcon name="logs" :size="14" /></template>
-                    </BaseButton>
-                    <BaseButton size="sm" variant="ghost" :aria-label="`Sửa ${t.name}`" title="Sửa" @click="editing = t">
-                      <template #icon><AppIcon name="edit" :size="14" /></template>
-                    </BaseButton>
-                    <BaseButton
-                      size="sm"
-                      variant="ghost"
-                      :disabled="busy.has(t.id)"
-                      :aria-label="`Xóa ${t.name}`"
-                      title="Xóa"
-                      @click="remove(t)"
-                    >
-                      <template #icon><AppIcon name="trash" :size="14" /></template>
-                    </BaseButton>
-                  </div>
-                </td>
-              </tr>
-            </template>
-            <SkeletonRows v-else :cols="5" :rows="3" />
-          </tbody>
-        </table>
+    <div :id="`tabpanel-${tab}`" class="tabpanel" role="tabpanel" :aria-labelledby="`tab-${tab}`">
+      <div v-if="tab !== 'targets' && !tasks && error" class="card">
+        <EmptyState icon="alert" title="Không tải được danh sách tác vụ">
+          {{ error }}
+          <template #actions>
+            <BaseButton @click="poll.refresh()">
+              <template #icon><AppIcon name="refresh" :size="14" /></template>
+              Thử lại
+            </BaseButton>
+          </template>
+        </EmptyState>
       </div>
-      <p v-if="timezone" class="tz">Lịch đọc theo giờ máy chủ: {{ timezone }}.</p>
-    </section>
+
+      <!-- cron -->
+      <template v-else-if="tab === 'cron'">
+        <section v-if="cronTasks && cronTasks.length === 0" class="card">
+          <EmptyState icon="clock" title="Chưa có tác vụ định kỳ nào">
+            Ví dụ: chạy <code>php artisan schedule:run</code> mỗi phút, gọi URL cron của WordPress mỗi 15 phút, khởi
+            động lại một project lúc 4 giờ sáng hay xóa log cũ hơn 7 ngày.
+            <template #actions>
+              <BaseButton variant="primary" @click="editing = 'new'">
+                <template #icon><AppIcon name="plus" :size="14" /></template>
+                Thêm tác vụ
+              </BaseButton>
+            </template>
+          </EmptyState>
+        </section>
+        <section v-else class="card" aria-labelledby="cron-title">
+          <header class="card-head">
+            <h2 id="cron-title" class="card-title">Tác vụ</h2>
+            <BaseButton v-if="tasks" variant="primary" size="sm" @click="editing = 'new'">
+              <template #icon><AppIcon name="plus" :size="14" /></template>
+              Thêm tác vụ
+            </BaseButton>
+          </header>
+          <TaskTable
+            :tasks="cronTasks"
+            :now="now"
+            :busy="busy"
+            label="Danh sách tác vụ"
+            @toggle="toggle"
+            @run="runNow"
+            @history="showHistory"
+            @edit="edit"
+            @remove="remove"
+          />
+          <p v-if="timezone" class="tz">Lịch đọc theo giờ máy chủ: {{ timezone }}.</p>
+        </section>
+      </template>
+
+      <!-- backups -->
+      <div v-else-if="tab === 'backups'" class="stack">
+        <section class="card" aria-labelledby="bt-title">
+          <header class="card-head">
+            <div>
+              <h2 id="bt-title" class="card-title">Lịch sao lưu</h2>
+              <p class="card-sub">Sao lưu thư mục trong /www/wwwroot hoặc database MariaDB, giữ trên VPS và/hoặc chép lên S3, SFTP.</p>
+            </div>
+            <BaseButton v-if="tasks" variant="primary" size="sm" @click="editingBackup = 'new'">
+              <template #icon><AppIcon name="plus" :size="14" /></template>
+              Thêm lịch sao lưu
+            </BaseButton>
+          </header>
+          <EmptyState v-if="backupTasks && backupTasks.length === 0" icon="archive" title="Chưa có lịch sao lưu nào">
+            Ví dụ: sao lưu thư mục website mỗi đêm lúc 02:00, giữ 7 bản, chép thêm lên Cloudflare R2.
+          </EmptyState>
+          <TaskTable
+            v-else
+            :tasks="backupTasks"
+            :now="now"
+            :busy="busy"
+            label="Danh sách lịch sao lưu"
+            @toggle="toggle"
+            @run="runNow"
+            @history="showHistory"
+            @edit="edit"
+            @remove="remove"
+          />
+          <p v-if="timezone" class="tz">Lịch đọc theo giờ máy chủ: {{ timezone }}.</p>
+        </section>
+        <BackupList :generation="backupsGeneration" @targets="select('targets')" />
+      </div>
+
+      <!-- storages -->
+      <TargetsTab v-else />
+    </div>
 
     <TaskDialog
       :open="editing !== null"
       :task="editing === 'new' ? null : editing"
       @close="editing = null"
-      @saved="onSaved"
+      @saved="onSaved($event, editing === 'new')"
+    />
+    <BackupTaskDialog
+      :open="editingBackup !== null"
+      :task="editingBackup === 'new' ? null : editingBackup"
+      @close="editingBackup = null"
+      @saved="onSaved($event, editingBackup === 'new')"
+      @targets="
+        editingBackup = null;
+        select('targets')
+      "
     />
     <TaskRunsDialog :open="history !== null" :task="history" :focus-run="historyRun" @close="onHistoryClose" />
   </div>
@@ -281,56 +319,26 @@ function onHistoryClose(): void {
   border-radius: 50%;
   background: var(--meter-warn);
 }
-.tname {
-  display: block;
+.stack {
+  display: grid;
+  gap: 16px;
+}
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.card-title {
+  font-size: var(--fs-md);
   font-weight: 600;
 }
-.ttable .is-name {
-  min-width: 200px;
-  max-width: 420px;
-}
-.ttable .is-sched {
-  min-width: 130px;
-}
-.what {
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  overflow-wrap: anywhere;
-}
-.ttable .cell-sub {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.is-off .tname,
-.is-off td:not(.is-action) {
-  color: var(--text-3);
-}
-.last {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.last .cell-sub {
-  display: inline;
-}
-.err {
-  display: block;
-  max-width: 260px;
+.card-sub {
   margin-top: 2px;
-  overflow: hidden;
-  font-size: var(--fs-xs);
-  color: var(--danger);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
 }
 .tz {
   padding: 10px 16px;
@@ -340,50 +348,5 @@ function onHistoryClose(): void {
 }
 code {
   font-size: var(--fs-xs);
-}
-
-@container page (max-width: 760px) {
-  .ttable,
-  .ttable tbody,
-  .ttable :deep(td) {
-    display: block;
-  }
-  .ttable thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-  }
-  .ttable tbody :deep(tr) {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px 12px;
-    padding: 14px 16px;
-    border-bottom: 1px solid var(--border);
-  }
-  .ttable :deep(td),
-  .ttable :deep(td:first-child),
-  .ttable :deep(td:last-child) {
-    width: auto;
-    max-width: none;
-    padding: 0;
-    border: 0;
-    text-align: left;
-  }
-  .ttable td[data-label]::before {
-    content: attr(data-label);
-    display: block;
-    font-size: var(--fs-xs);
-    color: var(--text-2);
-  }
-  .ttable .is-name,
-  .ttable .is-action {
-    grid-column: 1 / -1;
-  }
-  .actions {
-    flex-wrap: wrap;
-    justify-content: flex-start;
-  }
 }
 </style>

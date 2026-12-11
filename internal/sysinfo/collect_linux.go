@@ -235,3 +235,13 @@ func ClockSynced() (synced, known bool) {
 	}
 	return tx.Status&unix.STA_UNSYNC == 0, true
 }
+
+// FreeBytes is the space an unprivileged write could still use on the
+// file system holding path (-1 when unknown).
+func FreeBytes(path string) int64 {
+	_, _, avail, _, _, ok := statfs(path)
+	if !ok {
+		return -1
+	}
+	return int64(avail)
+}

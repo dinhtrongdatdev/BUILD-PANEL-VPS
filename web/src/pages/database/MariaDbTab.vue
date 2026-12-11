@@ -352,14 +352,11 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
       <!-- backups -->
       <BaseCard
         title="Sao lưu"
-        :subtitle="
-          backups?.keep_days
-            ? `Tự động sao lưu mọi database hằng ngày lúc khoảng 03:00, giữ lại ${backups.keep_days} ngày gần nhất.`
-            : 'Tự động sao lưu mọi database hằng ngày lúc khoảng 03:00.'
-        "
+        subtitle="Bản tạo tay và bản của các lịch sao lưu. Lịch tự động (mặc định 03:00 mỗi ngày, giữ 7 bản) và nơi lưu ngoài S3, SFTP chỉnh trong Tác vụ định kỳ → Sao lưu."
         flush
       >
         <template #actions>
+          <RouterLink class="btn btn-ghost btn-sm" :to="{ name: 'tasks', query: { tab: 'backups' } }">Lịch sao lưu</RouterLink>
           <BaseButton
             size="sm"
             :loading="backingUp === ''"

@@ -83,6 +83,11 @@ import type {
   SitesResp,
   SiteSslReq,
   SiteSslResp,
+  Backup,
+  BackupRestoreReq,
+  BackupsResp,
+  BackupTarget,
+  BackupTargetTest,
   ScheduleSpec,
   Task,
   TaskDetail,
@@ -345,7 +350,16 @@ function siteNginx(r: SiteNginxResp): SiteNginxResp {
 
 function task(t: Task): Task {
   t.schedule.weekdays = list(t.schedule.weekdays)
+  t.sources = list(t.sources)
+  t.exclude = list(t.exclude)
+  t.databases = list(t.databases)
+  t.targets = list(t.targets)
   return t
+}
+
+function backup(b: Backup): Backup {
+  b.targets = list(b.targets)
+  return b
 }
 
 const taskUrl = (id: number, rest = ''): string => `/api/tasks/${id}${rest}`
@@ -840,4 +854,23 @@ export const api = {
     const r = await post<TaskPreview>('/api/tasks/preview', { schedule }, opts)
     return { ...r, next: list(r.next) }
   },
+
+  // ---- backups and storages ----
+  backups: async (opts?: RequestOptions): Promise<BackupsResp> => {
+    const r = await get<BackupsResp>('/api/backups', undefined, opts)
+    return { backups: list(r.backups).map(backup), targets: list(r.targets), free_bytes: r.free_bytes ?? -1 }
+  },
+  deleteBackup: (id: number) => post<unknown>(`/api/backups/${id}/delete`, {}),
+  /** Needs 2FA. Runs as a background job. */
+  restoreBackup: async (id: number, req: BackupRestoreReq) =>
+    (await post<JobStartResp>(`/api/backups/${id}/restore`, req)).job,
+  /** For a plain link: the browser downloads it with the session cookie. */
+  backupUrl: (id: number): string => `/api/backups/${id}/download`,
+  backupTargets: async (opts?: RequestOptions): Promise<BackupTarget[]> =>
+    list((await get<{ targets: BackupTarget[] }>('/api/backup-targets', undefined, opts)).targets),
+  /** Needs 2FA. id 0 creates. */
+  saveBackupTarget: (t: BackupTarget) => post<BackupTarget>('/api/backup-targets', t),
+  /** Needs 2FA. */
+  deleteBackupTarget: (id: number) => post<unknown>(`/api/backup-targets/${id}/delete`, {}),
+  testBackupTarget: (id: number) => post<BackupTargetTest>(`/api/backup-targets/${id}/test`, {}),
 }
