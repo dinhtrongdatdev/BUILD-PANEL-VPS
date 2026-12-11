@@ -22,7 +22,7 @@ const (
 
 // Kinds of task.
 const (
-	TaskShell   = "shell"   // a bash command, run as root
+	TaskShell   = "shell"   // a bash command, run as TaskSettings.RunAs
 	TaskURL     = "url"     // an HTTP request
 	TaskBuiltin = "builtin" // one of the panel's own actions
 
@@ -53,8 +53,11 @@ type TaskSettings struct {
 	Kind     string        `json:"kind"`
 	Schedule schedule.Spec `json:"schedule"`
 	Enabled  bool          `json:"enabled"`
-	// shell
+	// shell: RunAs is the account the command runs as: one of the names
+	// Files.Owners returns (root, www-data, a project's account). Empty in
+	// a task saved before the field existed, which runs as root.
 	Command string `json:"command"`
+	RunAs   string `json:"run_as"`
 	// url: Method is GET or POST.
 	URL    string `json:"url"`
 	Method string `json:"method"`

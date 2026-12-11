@@ -2,7 +2,7 @@ import type { IconName } from '../../components/ui/icons'
 import type { ScheduleSpec, Task, TaskAction, TaskKind, TaskRunState, TaskSettings } from '../../api/types'
 
 export const KINDS: { value: TaskKind; label: string; desc: string; icon: IconName }[] = [
-  { value: 'shell', label: 'Lệnh shell', desc: 'Chạy lệnh hoặc script bash bằng root', icon: 'terminal' },
+  { value: 'shell', label: 'Lệnh shell', desc: 'Chạy lệnh hoặc script bash', icon: 'terminal' },
   { value: 'url', label: 'Gọi URL', desc: 'Gửi GET/POST tới một địa chỉ, như cron của web app', icon: 'link' },
   { value: 'builtin', label: 'Tác vụ có sẵn', desc: 'Khởi động lại project, dịch vụ; dọn file cũ', icon: 'box' },
 ]
@@ -47,6 +47,7 @@ export function emptyTask(): TaskSettings {
     schedule: emptySchedule(),
     enabled: true,
     command: '',
+    run_as: '',
     url: '',
     method: 'GET',
     action: 'project_restart',
@@ -89,7 +90,7 @@ export function kindLabel(k: TaskKind | string): string {
 export function taskWhat(t: TaskSettings): string {
   switch (t.kind) {
     case 'shell':
-      return t.command.split('\n')[0] + (t.command.includes('\n') ? ' …' : '')
+      return `bằng ${t.run_as || 'root'}: ` + t.command.split('\n')[0] + (t.command.includes('\n') ? ' …' : '')
     case 'url':
       return `${t.method} ${t.url}`
     case 'builtin':

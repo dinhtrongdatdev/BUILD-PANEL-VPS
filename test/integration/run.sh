@@ -351,6 +351,13 @@ expect "a manual run succeeds"                     '"state":"ok"' "$R"
 expect "it runs in /www/wwwroot"                   '/www/wwwroot' "$R"
 expect "and knows which task it is"                "task=$T1" "$R"
 expect "it ran as root"                            'cron-ok-0' "$(vsh 'cat /tmp/task-ran')"
+TK="$(papi POST /api/tasks '{"name":"ci user","kind":"shell","run_as":"www-data","schedule":{"type":"daily"},"command":"echo who=$(id -un); cat /etc/shadow >/dev/null 2>&1 || echo no-shadow"}')"
+T6="$(task_id <<<"$TK")"
+R="$(run_wait "$T6" "$(papi POST "/api/tasks/$T6/run" | run_id)")"
+expect "a task can run as another account"         '"state":"ok"' "$R"
+expect "as that account"                           'who=www-data' "$R"
+expect "without root's rights"                     'no-shadow' "$R"
+expect "an account outside the list is refused"    '"code":"invalid"' "$(papi POST /api/tasks '{"name":"x","kind":"shell","run_as":"nobody","command":"true","schedule":{"type":"daily"}}')"
 
 TK="$(papi POST /api/tasks '{"name":"ci fail","kind":"shell","enabled":true,"schedule":{"type":"daily"},"command":"echo boom; exit 3"}')"
 T2="$(task_id <<<"$TK")"
@@ -386,7 +393,7 @@ done
 expect "the scheduler starts a due task"           '"trigger":"schedule"' "$sched"
 expect "a URL outside http(s) is refused"          '"code":"invalid"' "$(papi POST /api/tasks '{"name":"x","kind":"url","url":"file:///etc/shadow","schedule":{"type":"daily"}}')"
 expect "cleaning outside /www/wwwroot is refused"  '"code":"invalid"' "$(papi POST /api/tasks '{"name":"x","kind":"builtin","action":"clean_files","target":"/etc","days":1,"schedule":{"type":"daily"}}')"
-for t in "$T1" "$T2" "$T3" "$T4"; do papi POST "/api/tasks/$t/delete" >/dev/null; done
+for t in "$T1" "$T2" "$T3" "$T4" "$T6"; do papi POST "/api/tasks/$t/delete" >/dev/null; done
 absent "tasks are gone after delete"               '"name":"ci ' "$(papi GET /api/tasks)"
 expect "task changes are in the audit log"         'task.create' "$(api '/api/audit?q=task&limit=50')"
 

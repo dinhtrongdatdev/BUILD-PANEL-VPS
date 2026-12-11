@@ -66,6 +66,13 @@ Mô hình kẻ tấn công dùng ở dưới: core tự cho rằng "lỗi ở t�
 1. Thêm trường "Chạy bằng user" cho tác vụ shell: mặc định là user của project nếu thư mục làm việc nằm trong một project, hoặc `nobody`. Chọn root phải có 2FA và có cảnh báo rõ. Truyền bằng `systemd-run --uid= --gid=`, giống `pyrt` đang làm (`pyrt.go:481`).
 2. Khi lệnh vẫn chạy bằng root: `MTasksRun` cho tác vụ shell chạy bằng root phải cần `LevelElevated`. Mặc định `WorkingDirectory=/root` thay vì `/www/wwwroot`. Giao diện cảnh báo khi lệnh nhắc tới đường dẫn trong `/www/wwwroot`.
 
+> **Đã sửa (chưa push).**
+> - **Trường `run_as`.** Tác vụ shell có trường `run_as`, chọn từ cùng danh sách user với "Đổi chủ sở hữu" của trình quản lý file: root, www-data, `app-<project>`. Chọn user khác root thì lệnh chạy bằng `--uid/--gid` của user đó, kèm `NoNewPrivileges` (không dùng được sudo hay chương trình setuid). File log vẫn do systemd mở bằng root.
+> - **Mặc định.** Tác vụ mới mặc định chạy bằng user của project, không phải root. Tác vụ cũ (chưa có trường này) vẫn chạy bằng root như trước.
+> - **2FA cho root.** Chạy ngay hoặc bật lại một tác vụ chạy bằng root đều cần 2FA. Tắt tác vụ thì không cần.
+> - **Cảnh báo.** Giao diện báo đỏ khi chọn root, và nói rõ hơn khi lệnh gọi tới file trong `/www/wwwroot`. Nhật ký thao tác ghi rõ lệnh chạy bằng user nào.
+> - **Chưa làm** đổi thư mục làm việc của root sang `/root`: tác vụ cũ hay viết `cd shop && …`, đổi sẽ làm hỏng chúng.
+
 ---
 
 ## TRUNG BÌNH

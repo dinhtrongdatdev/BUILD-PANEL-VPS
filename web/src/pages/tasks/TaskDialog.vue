@@ -21,7 +21,8 @@ import {
 } from './shared'
 
 // "Thêm tác vụ" / "Sửa tác vụ": what to run, then when. The server checks
-// everything again; a shell task (a root command) asks for the 2FA code.
+// everything again; saving a shell task asks for the 2FA code, and so does
+// running or turning on one that runs as root.
 const props = defineProps<{ open: boolean; task: Task | null }>()
 const emit = defineEmits<{ close: []; saved: [task: Task] }>()
 
@@ -53,6 +54,9 @@ watch(
       form.pattern = base.pattern
     }
     if (!form.method) form.method = 'GET'
+    // Saved before tasks had the choice: those run as root.
+    if (t && t.kind === 'shell' && !form.run_as) form.run_as = 'root'
+    if (form.kind === 'shell') void loadOwners()
     timeout.value = t?.timeout_sec
       ? String(t.kind === 'shell' ? Math.round(t.timeout_sec / 60) : t.timeout_sec)
       : ''
@@ -66,6 +70,7 @@ watch(
   () => form.kind,
   () => {
     if (props.task?.kind !== form.kind) timeout.value = ''
+    if (form.kind === 'shell') void loadOwners()
     if (form.kind === 'builtin' && form.action === 'project_restart') void loadProjects()
   },
 )
@@ -89,6 +94,28 @@ async function loadProjects(): Promise<void> {
     if (!isHandled(e)) projectsError.value = errorMessage(e)
   }
 }
+
+// ---- who a shell command runs as: root, www-data or a project's account ----
+const owners = shallowRef<string[] | null>(null)
+const ownersError = ref('')
+async function loadOwners(): Promise<void> {
+  if (!owners.value) {
+    try {
+      owners.value = await api.fileOwners()
+    } catch (e) {
+      if (!isHandled(e)) ownersError.value = errorMessage(e)
+      return
+    }
+  }
+  // A new task: not root unless chosen. A project's account if there is
+  // one, else the web server's.
+  if (!form.run_as) {
+    const list = owners.value
+    form.run_as = list.find((o) => o.startsWith('app-')) ?? list.find((o) => o !== 'root') ?? 'root'
+  }
+}
+const asRoot = computed(() => form.kind === 'shell' && form.run_as === 'root')
+const rootInWebRoot = computed(() => asRoot.value && form.command.includes(FILE_ROOT))
 
 // ---- the folder for "xóa file cũ" ----
 const picking = ref(false)
@@ -199,7 +226,7 @@ async function submit(): Promise<void> {
           v-slot="f"
           label="Lệnh"
           :error="errors.command"
-          hint="Chạy bằng bash với quyền root, thư mục làm việc /www/wwwroot. Kết quả in ra (tối đa 64 KB cuối) được lưu trong lịch sử chạy."
+          hint="Chạy bằng bash, thư mục làm việc /www/wwwroot. Kết quả in ra (tối đa 64 KB cuối) được lưu trong lịch sử chạy."
         >
           <textarea
             :id="f.id"
@@ -215,8 +242,32 @@ async function submit(): Promise<void> {
             @input="errors.command = ''"
           />
         </FormField>
-        <AlertBox tone="warn">
-          Lệnh có toàn quyền trên VPS. Khi lưu, panel sẽ hỏi lại mã 2FA; mọi thay đổi được ghi vào Nhật ký thao tác.
+        <FormField
+          v-slot="f"
+          label="Chạy bằng user"
+          :error="ownersError"
+          hint="Nên chọn user của project mà lệnh làm việc trên đó: lệnh chỉ có quyền của user ấy."
+        >
+          <select :id="f.id" v-model="form.run_as" class="input" :aria-describedby="f.describedby">
+            <option v-if="!owners" :value="form.run_as" disabled>{{ form.run_as || 'Đang tải…' }}</option>
+            <option v-if="owners && form.run_as && !owners.includes(form.run_as)" :value="form.run_as">
+              {{ form.run_as }} (không còn)
+            </option>
+            <option v-for="o in owners ?? []" :key="o" :value="o">
+              {{ o === 'root' ? 'root (toàn quyền trên VPS)' : o }}
+            </option>
+          </select>
+        </FormField>
+        <AlertBox v-if="asRoot" tone="danger">
+          Lệnh chạy bằng root có toàn quyền trên VPS. Panel hỏi lại mã 2FA khi lưu, khi bấm chạy ngay và khi bật lại tác
+          vụ.
+          <template v-if="rootInWebRoot">
+            Lệnh này gọi tới file trong {{ FILE_ROOT }}: user của project và trình quản lý file sửa được các file đó, nên
+            ai sửa được chúng là chạy được lệnh bằng root. Hãy chọn user của project.
+          </template>
+        </AlertBox>
+        <AlertBox v-else tone="warn">
+          Khi lưu, panel sẽ hỏi lại mã 2FA; mọi thay đổi được ghi vào Nhật ký thao tác. Lệnh không dùng được sudo.
         </AlertBox>
       </template>
 

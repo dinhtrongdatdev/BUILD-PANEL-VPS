@@ -1369,8 +1369,10 @@ export interface TaskSettings {
   kind: TaskKind
   schedule: ScheduleSpec
   enabled: boolean
-  /** shell: a bash command, run as root */
+  /** shell: a bash command */
   command: string
+  /** shell: the account it runs as (root, www-data, app-<project>); '' = root */
+  run_as: string
   url: string
   method: 'GET' | 'POST' | ''
   /** url: may reach this machine / private networks. Set by the core (saved with 2FA). */

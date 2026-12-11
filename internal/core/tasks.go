@@ -18,8 +18,10 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/user"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -113,6 +115,23 @@ func serverTimezone(now time.Time) string {
 		}
 	}
 	return z
+}
+
+// runAs is the account a shell task runs as (root for one saved before
+// tasks had the choice).
+func runAs(s *rpc.TaskSettings) string {
+	if s.RunAs == "" {
+		return "root"
+	}
+	return s.RunAs
+}
+
+// rootShell reports whether s is a shell task that runs as root. Starting
+// one, by hand or by turning its schedule back on, needs the 2FA re-check:
+// the files its command runs may have been changed since it was saved, by
+// a project's account or through the file manager.
+func rootShell(s *rpc.TaskSettings) bool {
+	return s.Kind == rpc.TaskShell && runAs(s) == "root"
 }
 
 func elevated(call *rpc.Call) bool {
@@ -223,6 +242,9 @@ func (c *Core) checkTask(ctx context.Context, s *rpc.TaskSettings) (*schedule.Sc
 	if !isBackupKind(s.Kind) {
 		clearBackupFields(s)
 	}
+	if s.Kind != rpc.TaskShell {
+		s.RunAs = ""
+	}
 	switch s.Kind {
 	case rpc.TaskBackupFiles, rpc.TaskBackupMariaDB:
 		if err := c.checkBackupTask(ctx, s); err != nil {
@@ -238,6 +260,12 @@ func (c *Core) checkTask(ctx context.Context, s *rpc.TaskSettings) (*schedule.Sc
 		}
 		if err := timeout(shellTimeoutDef, 10, shellTimeoutMax); err != nil {
 			return nil, err
+		}
+		if s.RunAs == "" {
+			s.RunAs = "root"
+		}
+		if !slices.Contains(c.owners(ctx), s.RunAs) {
+			return nil, rpc.Invalid("Hãy chọn user chạy lệnh: root, www-data hoặc user của một project")
 		}
 		s.URL, s.Method, s.Action, s.Target, s.Days, s.Pattern = "", "", "", "", 0, ""
 	case rpc.TaskURL:
@@ -298,7 +326,7 @@ func taskDetail(s *rpc.TaskSettings) string {
 	d := schedule.Describe(s.Schedule) + "; "
 	switch s.Kind {
 	case rpc.TaskShell:
-		d += "lệnh: " + s.Command
+		d += "chạy bằng " + runAs(s) + "; lệnh: " + s.Command
 	case rpc.TaskURL:
 		d += s.Method + " " + s.URL
 		if s.AllowLocal {
@@ -463,6 +491,9 @@ func (c *Core) tasksToggle(ctx context.Context, call *rpc.Call, req *rpc.TaskTog
 	if err != nil {
 		return nil, err
 	}
+	if req.Enabled && rootShell(&t.TaskSettings) && !elevated(call) {
+		return nil, rpc.ErrElevation
+	}
 	sched, err := schedule.Compile(t.Schedule)
 	if err != nil {
 		return nil, rpc.Invalid(err.Error())
@@ -489,6 +520,9 @@ func (c *Core) tasksRun(ctx context.Context, call *rpc.Call, req *rpc.TaskIDReq)
 	t, err := c.loadTask(ctx, req.ID)
 	if err != nil {
 		return nil, err
+	}
+	if rootShell(&t.TaskSettings) && !elevated(call) {
+		return nil, rpc.ErrElevation
 	}
 	run, err := c.startRun(ctx, t, "manual")
 	if err != nil {
@@ -732,7 +766,11 @@ func (c *Core) reconcileRuns(ctx context.Context) {
 // execShell starts the command in a transient unit and follows it.
 func (c *Core) execShell(ctx context.Context, t rpc.Task, run int64) (string, error) {
 	if c.dev {
-		return "(chế độ phát triển: lệnh không được chạy)\n$ " + t.Command + "\n", nil
+		return "(chế độ phát triển: lệnh không được chạy)\n" + runAs(&t.TaskSettings) + "$ " + t.Command + "\n", nil
+	}
+	as, err := shellUserArgs(runAs(&t.TaskSettings))
+	if err != nil {
+		return "", err
 	}
 	if err := os.MkdirAll(c.tasksDir(), 0o700); err != nil {
 		return "", err
@@ -757,15 +795,38 @@ func (c *Core) execShell(ctx context.Context, t rpc.Task, run int64) (string, er
 		"--property=MemoryMax=" + c.taskMemoryMax(),
 		"--property=RuntimeMaxSec=" + strconv.Itoa(t.TimeoutSec),
 		"--property=WorkingDirectory=/www/wwwroot",
-		"--setenv=HOME=/root",
-		"--setenv=VPANEL_TASK=" + strconv.FormatInt(t.ID, 10),
-		"/bin/bash", "-c", t.Command}
+		"--setenv=VPANEL_TASK=" + strconv.FormatInt(t.ID, 10)}
+	args = append(args, as...)
+	args = append(args, "/bin/bash", "-c", t.Command)
 	if _, err := c.run.Run(ctx, "systemd-run", args...); err != nil {
 		os.Remove(logPath)
 		return "", fmt.Errorf("Không khởi chạy được lệnh: %s", firstLineOf(err))
 	}
 	// Past its own limit systemd stops it; the extra minutes cover a slow stop.
 	return c.waitShell(ctx, run, c.now().Add(time.Duration(t.TimeoutSec)*time.Second+5*time.Minute))
+}
+
+// shellUserArgs are the systemd-run options that make a command run as name.
+// The log file is opened by systemd before the account changes, so it stays
+// in the root-only folder. An account other than root gets no new
+// privileges (no sudo, no setuid programs).
+func shellUserArgs(name string) ([]string, error) {
+	if name == "root" {
+		return []string{"--setenv=HOME=/root"}, nil
+	}
+	u, err := user.Lookup(name)
+	if err != nil {
+		return nil, fmt.Errorf("Không tìm thấy user %s để chạy lệnh (project đã bị xóa?)", name)
+	}
+	home := u.HomeDir
+	if home == "" || home == "/nonexistent" {
+		home = "/tmp"
+	}
+	return []string{"--uid=" + u.Uid, "--gid=" + u.Gid,
+		"--property=NoNewPrivileges=yes",
+		"--setenv=HOME=" + home,
+		"--setenv=USER=" + name,
+		"--setenv=LOGNAME=" + name}, nil
 }
 
 // taskMemoryMax is the most memory one shell task may use: three quarters

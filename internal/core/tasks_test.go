@@ -414,3 +414,68 @@ func TestCapLog(t *testing.T) {
 		t.Fatal("append after cut")
 	}
 }
+
+// A shell task runs as root, www-data or a project's account. Starting a
+// root one (by hand, or by turning its schedule back on) needs the 2FA
+// re-check: what its command runs may have changed since it was saved.
+func TestShellTaskRunAs(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	if _, err := h.db.Exec(`INSERT INTO projects(name, settings, created_at) VALUES('shop', '{"name":"shop"}', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	plain := &rpc.Call{Session: &rpc.Session{Username: "admin", Stage: rpc.StageFull}}
+	daily := schedule.Spec{Type: schedule.Daily, Hour: 3}
+
+	bad := &rpc.TaskSettings{Name: "x", Kind: rpc.TaskShell, Command: "true", RunAs: "nobody", Schedule: daily}
+	if _, err := h.core.tasksCreate(ctx, elevatedCall, bad); err == nil {
+		t.Fatal("a shell task ran as an account outside the list")
+	}
+
+	app, err := h.core.tasksCreate(ctx, elevatedCall, &rpc.TaskSettings{Name: "app", Kind: rpc.TaskShell,
+		Command: "php artisan schedule:run", RunAs: "app-shop", Schedule: daily})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.RunAs != "app-shop" {
+		t.Fatalf("run_as: %q", app.RunAs)
+	}
+	if _, err := h.core.tasksRun(ctx, plain, &rpc.TaskIDReq{ID: app.ID}); err != nil {
+		t.Fatalf("a task run as a project's account needs no 2FA: %v", err)
+	}
+
+	// Saved before the field existed: empty, which is root.
+	root, err := h.core.tasksCreate(ctx, elevatedCall, &rpc.TaskSettings{Name: "root", Kind: rpc.TaskShell,
+		Command: "bash /www/wwwroot/shop/backup.sh", Schedule: daily})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root.RunAs != "root" {
+		t.Fatalf("an empty run_as is not root: %q", root.RunAs)
+	}
+	var detail string
+	h.db.QueryRow("SELECT detail FROM audit WHERE action = 'task.create' AND target = 'root'").Scan(&detail)
+	if !strings.Contains(detail, "chạy bằng root") {
+		t.Fatalf("audit does not say who runs it: %q", detail)
+	}
+	_, err = h.core.tasksRun(ctx, plain, &rpc.TaskIDReq{ID: root.ID})
+	wantCode(t, err, 403, "elevation_required")
+	if _, err := h.core.tasksToggle(ctx, plain, &rpc.TaskToggleReq{ID: root.ID}); err != nil {
+		t.Fatalf("turning a root task off needs no 2FA: %v", err)
+	}
+	_, err = h.core.tasksToggle(ctx, plain, &rpc.TaskToggleReq{ID: root.ID, Enabled: true})
+	wantCode(t, err, 403, "elevation_required")
+	if _, err := h.core.tasksToggle(ctx, elevatedCall, &rpc.TaskToggleReq{ID: root.ID, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.core.tasksRun(ctx, elevatedCall, &rpc.TaskIDReq{ID: root.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Other kinds carry no account.
+	u, err := h.core.tasksCreate(ctx, elevatedCall, &rpc.TaskSettings{Name: "url", Kind: rpc.TaskURL,
+		URL: "https://example.com/", RunAs: "root", Schedule: daily})
+	if err != nil || u.RunAs != "" {
+		t.Fatalf("url task: %+v %v", u, err)
+	}
+}
