@@ -974,7 +974,7 @@ for _ in $(seq 1 180); do
 done
 expect "the upgrade finished well"                 '"mode":"security"' "$SU"
 if grep -q '"ok":true' <<<"$SU"; then ok "it succeeded"; else bad "the upgrade failed: $(grep -oE '"error":"[^"]{0,300}' <<<"$SU")"; fi
-expect "its log is in the panel"                   'apt-get' "$(papi GET '/api/system/upgrade/log?lines=50')"
+expect "its log is in the panel"                   'apt-get' "$(papi GET '/api/system/upgrade/log?lines=2000')"
 expect "it ran outside the panel"                  'system.upgrade' "$(api '/api/audit?q=system.upgrade')"
 check  "the panel is still up"                     vps systemctl is-active --quiet vpanel-core
 grep -qE '"reboot_at":[1-9]' <<<"$(papi POST /api/system/reboot '{"delay_sec":900}')" \
