@@ -55,6 +55,10 @@ type TaskSettings struct {
 	// url: Method is GET or POST.
 	URL    string `json:"url"`
 	Method string `json:"method"`
+	// AllowLocal lets a url task reach this machine and private networks.
+	// The core sets it, never the caller: only a save made with the 2FA
+	// re-check grants it.
+	AllowLocal bool `json:"allow_local"`
 	// builtin
 	Action  string `json:"action"`
 	Target  string `json:"target"`

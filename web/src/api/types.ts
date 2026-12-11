@@ -1373,6 +1373,8 @@ export interface TaskSettings {
   command: string
   url: string
   method: 'GET' | 'POST' | ''
+  /** url: may reach this machine / private networks. Set by the core (saved with 2FA). */
+  allow_local?: boolean
   action: TaskAction | ''
   /** project name, service name or folder */
   target: string

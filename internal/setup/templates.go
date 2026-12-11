@@ -16,12 +16,18 @@ const coreUnit = `[Unit]
 Description=VPanel core (privileged, local socket only)
 After=network.target vpanel-firewall.service
 Wants=vpanel-firewall.service
+# Never give up restarting: with systemd's default limit a crash loop of a
+# few seconds leaves the panel dead until someone logs in over SSH.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 ExecStart=` + BinPath + ` core
 Restart=always
 RestartSec=2
+# The wait grows on repeated failures, up to 30 s, so a loop costs little.
+RestartSteps=5
+RestartMaxDelaySec=30
 Environment=GOMEMLIMIT={{.Panel.CoreMemLimitMB}}MiB
 UMask=0077
 OOMScoreAdjust=-600
@@ -39,6 +45,7 @@ const webUnit = `[Unit]
 Description=VPanel web (unprivileged, internet-facing)
 After=network.target vpanel-core.service
 Wants=vpanel-core.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -47,6 +54,8 @@ Group=vpanel-web
 ExecStart=` + BinPath + ` web
 Restart=always
 RestartSec=2
+RestartSteps=5
+RestartMaxDelaySec=30
 Environment=GOMEMLIMIT={{.Panel.WebMemLimitMB}}MiB
 MemoryMax=192M
 UMask=0077

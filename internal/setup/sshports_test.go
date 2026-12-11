@@ -65,6 +65,15 @@ func TestTemplatesRender(t *testing.T) {
 			t.Errorf("web unit missing %q", want)
 		}
 	}
+	// A crash loop must never leave the panel stopped for good.
+	for name, tpl := range map[string]string{"core": coreUnit, "web": webUnit} {
+		out, _ := render(tpl, plan)
+		unit, service, _ := strings.Cut(out, "[Service]")
+		if !strings.Contains(unit, "\nStartLimitIntervalSec=0\n") || !strings.Contains(service, "\nRestart=always\n") ||
+			!strings.Contains(service, "\nRestartMaxDelaySec=30\n") {
+			t.Errorf("%s unit can give up restarting:\n%s", name, out)
+		}
+	}
 	// Go raises RLIMIT_NOFILE at start; filtering @resources would break it.
 	if strings.Contains(web, "~@resources") {
 		t.Error("web unit filters @resources")

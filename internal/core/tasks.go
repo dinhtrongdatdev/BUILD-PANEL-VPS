@@ -13,7 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -21,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -61,7 +64,6 @@ type taskRunner struct {
 	mu      sync.Mutex
 	running map[int64]int64 // task id -> run id
 	wake    chan struct{}
-	httpc   *http.Client
 }
 
 func newTaskRunner(ctx context.Context) *taskRunner {
@@ -69,12 +71,6 @@ func newTaskRunner(ctx context.Context) *taskRunner {
 		ctx:     ctx,
 		running: map[int64]int64{},
 		wake:    make(chan struct{}, 1),
-		httpc: &http.Client{CheckRedirect: func(_ *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return errors.New("chuyển hướng quá nhiều lần")
-			}
-			return nil
-		}},
 	}
 }
 
@@ -297,6 +293,9 @@ func taskDetail(s *rpc.TaskSettings) string {
 		d += "lệnh: " + s.Command
 	case rpc.TaskURL:
 		d += s.Method + " " + s.URL
+		if s.AllowLocal {
+			d += " (được gọi địa chỉ nội bộ)"
+		}
 	case rpc.TaskBuiltin:
 		d += s.Action + " " + s.Target
 	}
@@ -363,6 +362,9 @@ func (c *Core) tasksCreate(ctx context.Context, call *rpc.Call, req *rpc.TaskSet
 	if err != nil {
 		return nil, err
 	}
+	if err := urlAccess(req, nil, call); err != nil {
+		return nil, err
+	}
 	var n int
 	if err := c.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks").Scan(&n); err != nil {
 		return nil, err
@@ -396,6 +398,9 @@ func (c *Core) tasksUpdate(ctx context.Context, call *rpc.Call, req *rpc.TaskSet
 	}
 	sched, err := c.checkTask(ctx, req)
 	if err != nil {
+		return nil, err
+	}
+	if err := urlAccess(req, &old.TaskSettings, call); err != nil {
 		return nil, err
 	}
 	id := req.ID
@@ -714,6 +719,12 @@ func (c *Core) execShell(ctx context.Context, t rpc.Task, run int64) (string, er
 		"--property=StandardInput=null",
 		"--property=Nice=10",
 		"--property=IOSchedulingClass=idle",
+		"--property=CPUWeight=20",
+		// When memory runs out the kernel kills a task before the projects
+		// (+300), and a runaway task cannot take more than this share.
+		"--property=OOMScoreAdjust=500",
+		"--property=TasksMax=1024",
+		"--property=MemoryMax=" + c.taskMemoryMax(),
 		"--property=RuntimeMaxSec=" + strconv.Itoa(t.TimeoutSec),
 		"--property=WorkingDirectory=/www/wwwroot",
 		"--setenv=HOME=/root",
@@ -727,6 +738,41 @@ func (c *Core) execShell(ctx context.Context, t rpc.Task, run int64) (string, er
 	return c.waitShell(ctx, run, c.now().Add(time.Duration(t.TimeoutSec)*time.Second+5*time.Minute))
 }
 
+// taskMemoryMax is the most memory one shell task may use: three quarters
+// of the RAM, so the panel and the database keep room to breathe.
+func (c *Core) taskMemoryMax() string {
+	c.mu.RLock()
+	mem := c.hw.MemTotalMB
+	c.mu.RUnlock()
+	if mem <= 0 {
+		return "infinity"
+	}
+	return strconv.Itoa(max(256, mem*3/4)) + "M"
+}
+
+// maxLiveLog bounds a running task's log file. Past it, the file is cut
+// back to its tail: a command that prints without end must not fill the
+// disk under everything else.
+const maxLiveLog = 8 << 20
+
+// capLog cuts name back to its last maxTaskLog bytes once it is larger than
+// limit. The unit writes with O_APPEND, so it carries on at the new end.
+func capLog(name string, limit int64) {
+	fi, err := os.Stat(name)
+	if err != nil || fi.Size() <= limit {
+		return
+	}
+	tail := readTail(name, maxTaskLog)
+	f, err := os.OpenFile(name, os.O_WRONLY, 0)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if f.Truncate(0) == nil {
+		_, _ = f.WriteString(tail)
+	}
+}
+
 // waitShell follows the unit of a run until it ends and returns its output.
 func (c *Core) waitShell(ctx context.Context, run int64, deadline time.Time) (string, error) {
 	unit, logPath := taskUnit(run), c.taskLogPath(run)
@@ -738,6 +784,7 @@ func (c *Core) waitShell(ctx context.Context, run int64, deadline time.Time) (st
 			return "", errShutdown
 		case <-tick.C:
 		}
+		capLog(logPath, maxLiveLog)
 		done, err := c.unitEnded(ctx, unit)
 		if !done && time.Now().After(deadline) {
 			_, _ = c.run.Run(ctx, "systemctl", "stop", unit)
@@ -805,6 +852,137 @@ func readTail(name string, max int64) string {
 	return head + string(b)
 }
 
+// ---- where a url task may go ----
+//
+// The request comes from the core, which runs as root and sits inside the
+// provider's network, and its answer is shown in the run's log. Without a
+// check a signed-in session without the 2FA re-check could read the cloud
+// metadata service (instance credentials, user-data) or anything listening
+// only on this machine or the private network.
+
+type addrClass int
+
+const (
+	addrPublic  addrClass = iota
+	addrLocal             // this machine or a private network: needs the 2FA re-check
+	addrBlocked           // metadata, link-local, multicast, unspecified: never
+)
+
+var (
+	// Metadata services that do not sit in link-local space.
+	metadataAddrs = []netip.Addr{
+		netip.MustParseAddr("100.100.100.200"), // Alibaba Cloud
+		netip.MustParseAddr("fd00:ec2::254"),   // AWS over IPv6
+	}
+	thisNetwork = netip.MustParsePrefix("0.0.0.0/8")
+	cgnat       = netip.MustParsePrefix("100.64.0.0/10")
+	nat64       = netip.MustParsePrefix("64:ff9b::/96")
+	broadcast   = netip.MustParseAddr("255.255.255.255")
+
+	errAddrLocal = errors.New("đây là địa chỉ của chính máy này hoặc mạng nội bộ: " +
+		"hãy mở tác vụ, bấm Lưu và xác nhận 2FA để cho phép")
+	errAddrBlocked = errors.New("không được gọi địa chỉ metadata của nhà cung cấp cloud, link-local hay multicast")
+)
+
+func classifyAddr(a netip.Addr) addrClass {
+	a = a.Unmap()
+	if nat64.Contains(a) {
+		// 64:ff9b::a.b.c.d reaches a.b.c.d through the NAT64 gateway.
+		b := a.As16()
+		a = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
+	}
+	for _, m := range metadataAddrs {
+		if a == m {
+			return addrBlocked
+		}
+	}
+	switch {
+	case !a.IsValid(), a.IsUnspecified(), thisNetwork.Contains(a), a == broadcast,
+		a.IsLinkLocalUnicast(), a.IsMulticast(), a.IsLinkLocalMulticast(), a.IsInterfaceLocalMulticast():
+		return addrBlocked
+	case a.IsLoopback(), a.IsPrivate(), cgnat.Contains(a):
+		return addrLocal
+	}
+	return addrPublic
+}
+
+// urlHostClass classifies what can be told from the URL alone: an address
+// or a localhost name. A domain is checked when the request connects.
+func urlHostClass(raw string) addrClass {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return addrPublic
+	}
+	h := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return addrLocal
+	}
+	if a, err := netip.ParseAddr(h); err == nil {
+		return classifyAddr(a)
+	}
+	return addrPublic
+}
+
+// urlAccess decides AllowLocal for a task being saved. prev is the task as
+// it was (nil when creating): an unchanged URL keeps what it was granted.
+func urlAccess(s *rpc.TaskSettings, prev *rpc.TaskSettings, call *rpc.Call) error {
+	if s.Kind != rpc.TaskURL {
+		s.AllowLocal = false
+		return nil
+	}
+	kept := prev != nil && prev.Kind == rpc.TaskURL && prev.URL == s.URL && prev.AllowLocal
+	switch urlHostClass(s.URL) {
+	case addrBlocked:
+		return rpc.Invalid("Không được gọi địa chỉ metadata của nhà cung cấp cloud, link-local hay multicast")
+	case addrLocal:
+		if !elevated(call) && !kept {
+			return rpc.ErrElevation
+		}
+	}
+	s.AllowLocal = elevated(call) || kept
+	return nil
+}
+
+// urlClient is the client for one run. Every connection, the ones made for
+// redirects included, is checked against the address actually dialled, so
+// neither a redirect nor a DNS answer can lead it somewhere it may not go.
+func urlClient(allowLocal bool) *http.Client {
+	d := &net.Dialer{
+		Timeout: 15 * time.Second,
+		Control: func(_, address string, _ syscall.RawConn) error {
+			ap, err := netip.ParseAddrPort(address)
+			if err != nil {
+				return err
+			}
+			switch classifyAddr(ap.Addr()) {
+			case addrBlocked:
+				return errAddrBlocked
+			case addrLocal:
+				if !allowLocal {
+					return errAddrLocal
+				}
+			}
+			return nil
+		},
+	}
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:                  nil,
+			DialContext:            d.DialContext,
+			ForceAttemptHTTP2:      true,
+			TLSHandshakeTimeout:    15 * time.Second,
+			MaxResponseHeaderBytes: 64 << 10,
+			DisableKeepAlives:      true,
+		},
+		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("chuyển hướng quá nhiều lần")
+			}
+			return nil
+		},
+	}
+}
+
 func (c *Core) execURL(ctx context.Context, t rpc.Task) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(t.TimeoutSec)*time.Second)
 	defer cancel()
@@ -813,9 +991,14 @@ func (c *Core) execURL(ctx context.Context, t rpc.Task) (string, error) {
 		return "", err
 	}
 	req.Header.Set("User-Agent", "VPanel-Cron/"+version.Version)
-	resp, err := c.tasks.httpc.Do(req)
+	resp, err := urlClient(t.AllowLocal).Do(req)
 	if err != nil {
-		if cctx.Err() != nil && ctx.Err() == nil {
+		switch {
+		case errors.Is(err, errAddrBlocked):
+			return "", fmt.Errorf("Không gọi: %w", errAddrBlocked)
+		case errors.Is(err, errAddrLocal):
+			return "", fmt.Errorf("Không gọi: %w", errAddrLocal)
+		case cctx.Err() != nil && ctx.Err() == nil:
 			return "", fmt.Errorf("Quá %d giây không có phản hồi", t.TimeoutSec)
 		}
 		return "", fmt.Errorf("Không gọi được địa chỉ: %v", err)
