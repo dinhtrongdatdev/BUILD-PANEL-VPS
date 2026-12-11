@@ -577,6 +577,26 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/files/trash/restore", post[rpc.TrashIDReq](s, rpc.MFilesRestore))
 	mux.Handle("POST /api/files/trash/purge", post[rpc.TrashIDReq](s, rpc.MFilesPurge))
 
+	// Scheduled tasks.
+	mux.Handle("GET /api/tasks", get(s, rpc.MTasksList))
+	mux.Handle("POST /api/tasks", post[rpc.TaskSettings](s, rpc.MTasksCreate))
+	mux.Handle("POST /api/tasks/preview", post[rpc.TaskPreviewReq](s, rpc.MTasksPreview))
+	mux.Handle("GET /api/tasks/{name}", named[rpc.TaskIDReq](s, rpc.MTasksGet, false))
+	mux.Handle("POST /api/tasks/{name}", named[rpc.TaskSettings](s, rpc.MTasksUpdate, true))
+	mux.Handle("POST /api/tasks/{name}/delete", named[rpc.TaskIDReq](s, rpc.MTasksDelete, true))
+	mux.Handle("POST /api/tasks/{name}/toggle", named[rpc.TaskToggleReq](s, rpc.MTasksToggle, true))
+	mux.Handle("POST /api/tasks/{name}/run", named[rpc.TaskIDReq](s, rpc.MTasksRun, true))
+	mux.Handle("GET /api/tasks/{name}/runs/{run}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(r.PathValue("name"), 10, 64)
+		run, _ := strconv.ParseInt(r.PathValue("run"), 10, 64)
+		data, err := rpc.InvokeRaw(r.Context(), s.core, rpc.MTasksRunLog, s.meta(r), &rpc.TaskRunReq{ID: id, Run: run})
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+		writeRaw(w, r, data)
+	}))
+
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, rpc.ErrNotFound)
 	})

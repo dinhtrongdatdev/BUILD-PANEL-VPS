@@ -317,4 +317,31 @@ CREATE TABLE site_nginx_history (
 );
 CREATE INDEX site_nginx_history_site ON site_nginx_history(site, id);
 `,
+	// 10: scheduled tasks. settings is the JSON of rpc.TaskSettings; each
+	// run keeps the tail of its output.
+	`
+CREATE TABLE tasks (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  settings   TEXT NOT NULL,
+  enabled    INTEGER NOT NULL DEFAULT 1,
+  next_run   INTEGER NOT NULL DEFAULT 0,
+  last_run   INTEGER NOT NULL DEFAULT 0,
+  last_state TEXT NOT NULL DEFAULT '',
+  last_error TEXT NOT NULL DEFAULT '',
+  last_ok    INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE task_runs (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id  INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  started  INTEGER NOT NULL,
+  finished INTEGER NOT NULL DEFAULT 0,
+  state    TEXT NOT NULL,
+  trigger  TEXT NOT NULL,
+  error    TEXT NOT NULL DEFAULT '',
+  log      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX task_runs_task ON task_runs(task_id, id);
+CREATE INDEX task_runs_state ON task_runs(state);
+`,
 }

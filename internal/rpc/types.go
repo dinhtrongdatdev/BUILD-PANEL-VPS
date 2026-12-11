@@ -954,7 +954,7 @@ const (
 // is the panel page where it can be dealt with.
 type HealthCheck struct {
 	Key    string `json:"key"`
-	Group  string `json:"group"` // system, services, mariadb, redis, security
+	Group  string `json:"group"` // system, services, mariadb, redis, web, tasks, security
 	Where  string `json:"where"`
 	Title  string `json:"title"`
 	Level  string `json:"level"`

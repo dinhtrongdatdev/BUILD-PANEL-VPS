@@ -1338,3 +1338,90 @@ export interface DomainCheck {
   server_ips: string[]
   error: string
 }
+
+// ---- scheduled tasks (cron) ----
+
+export type ScheduleType = 'minutes' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'cron'
+
+/** When a task runs, read in the server's timezone. */
+export interface ScheduleSpec {
+  type: ScheduleType
+  /** minutes: 1, 2, 3, 4, 5, 6, 10, 12, 15, 20 or 30; hourly: 1, 2, 3, 4, 6, 8 or 12 */
+  every: number
+  minute: number
+  hour: number
+  /** 0 = Sunday … 6 = Saturday */
+  weekdays: number[]
+  /** 1–28, 0 = the last day of the month */
+  day: number
+  /** five-field cron expression */
+  expr: string
+}
+
+export type TaskKind = 'shell' | 'url' | 'builtin'
+export type TaskAction = 'project_restart' | 'service_restart' | 'clean_files'
+export type TaskRunState = 'running' | 'ok' | 'failed' | 'skipped'
+
+/** What the administrator sets; the fields of other kinds are empty. */
+export interface TaskSettings {
+  id: number
+  name: string
+  kind: TaskKind
+  schedule: ScheduleSpec
+  enabled: boolean
+  /** shell: a bash command, run as root */
+  command: string
+  url: string
+  method: 'GET' | 'POST' | ''
+  action: TaskAction | ''
+  /** project name, service name or folder */
+  target: string
+  days: number
+  pattern: string
+  /** 0 = the default for the kind */
+  timeout_sec: number
+}
+
+export interface Task extends TaskSettings {
+  describe: string
+  next_run: number
+  last_run: number
+  last_state: TaskRunState | ''
+  last_error: string
+  last_ok: number
+  running: boolean
+  created_at: number
+}
+
+export interface TasksResp {
+  tasks: Task[]
+  timezone: string
+}
+
+/** trigger: schedule, manual or catchup (the panel was down when it was due) */
+export interface TaskRun {
+  id: number
+  task_id: number
+  started: number
+  finished: number
+  state: TaskRunState
+  trigger: 'schedule' | 'manual' | 'catchup' | (string & {})
+  error: string
+}
+
+export interface TaskDetail {
+  task: Task
+  runs: TaskRun[]
+}
+
+export interface TaskRunLog {
+  run: TaskRun
+  log: string
+}
+
+export interface TaskPreview {
+  describe: string
+  /** formatted in the server's timezone */
+  next: string[]
+  timezone: string
+}

@@ -31,6 +31,8 @@ Hệ điều hành hỗ trợ: **Ubuntu 24.04 / 26.04 LTS**.
 
 - **Hệ thống**: kernel đang chạy và kernel mới đã cài, danh sách gói có bản mới (đánh dấu bản vá bảo mật), cài riêng bản vá bảo mật hoặc cập nhật tất cả (kèm gỡ kernel cũ) với log trực tiếp. Việc cập nhật chạy tách khỏi panel nên không bị cắt ngang khi panel tự khởi động lại. Khởi động lại VPS ngay hoặc hẹn giờ (hủy được).
 
+- **Tác vụ định kỳ (cron)**: chạy lệnh shell (bằng root, cần nhập lại mã 2FA khi tạo/sửa), gọi URL (GET/POST), hoặc tác vụ có sẵn (khởi động lại project hay nginx/MariaDB/Redis, xóa file cũ hơn N ngày trong một thư mục của `/www/wwwroot`). Lịch chọn bằng form (mỗi N phút/giờ, hằng ngày, hằng tuần, hằng tháng) hoặc biểu thức cron 5 trường, xem trước các lần chạy tới. Lệnh shell chạy trong một unit systemd riêng (ưu tiên CPU/IO thấp, có giới hạn thời gian) nên không bị cắt khi panel khởi động lại hay tự cập nhật. Không chạy chồng; lỡ lịch khi panel tắt thì chạy bù một lần. Lưu 50 lần chạy gần nhất kèm 64 KB kết quả cuối; tác vụ thất bại hiện trên trang Giám sát.
+
 - **Khi một project bị hack**: trang Giám sát báo file chạy bị thay ngoài panel, chương trình lạ chạy bên trong project, port lạ, kết nối tới pool đào coin, kết nối ra ngoài tăng vọt, CPU kịch trần. Mỗi project có thể dùng user Redis riêng chỉ thấy khóa của mình (không FLUSHALL, KEYS, CONFIG…), nên project bị hack không đọc hay xóa được dữ liệu Redis của project khác.
 
 Chưa có (theo thứ tự sẽ làm): phpMyAdmin, báo cáo ngày/tuần.

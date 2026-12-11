@@ -99,6 +99,12 @@ func TestProblems(t *testing.T) {
 		{"firewall down", func(s *Snapshot) { s.Security.FirewallUp = false }, "sec:firewall", Crit},
 		{"panel guessing", func(s *Snapshot) { s.Security.PanelFails, s.Security.PanelFailIPs = 12, 2 }, "sec:panel", Warn},
 		{"ssh scanning, keys only", func(s *Snapshot) { s.Security.SSHFails = 200 }, "sec:ssh", Info},
+		{"task fine", func(s *Snapshot) { s.Tasks = []TaskWatch{{ID: 7, Name: "Ping", LastState: "ok"}} }, "task:7", OK},
+		{"task never ran", func(s *Snapshot) { s.Tasks = []TaskWatch{{ID: 7, Name: "Ping"}} }, "task:7", OK},
+		{"task failed", func(s *Snapshot) {
+			s.Tasks = []TaskWatch{{ID: 7, Name: "Ping", LastState: "failed", LastError: "Máy chủ trả về 502"}}
+		}, "task:7", Warn},
+		{"scheduler stuck", func(s *Snapshot) { s.Tasks = []TaskWatch{{ID: 7, Name: "Ping", LastState: "ok", LateMin: 45}} }, "task:7", Crit},
 		{"ssh guessing, passwords on", func(s *Snapshot) { s.Security.SSHFails, s.Security.SSHPassword = 200, true }, "sec:ssh", Warn},
 	}
 	for _, tc := range cases {

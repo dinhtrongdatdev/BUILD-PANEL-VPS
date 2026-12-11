@@ -264,6 +264,7 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 				DaysLeft: float64(r.cert.NotAfter-now.Unix()) / 86400, LastError: r.cert.LastError})
 		}
 	}
+	s.Tasks = c.taskWatch(ctx, now)
 
 	// The history kept below is only touched here, under runMu; m.mu
 	// guards what other goroutines read (last, open, sshPw, the SSH guard).

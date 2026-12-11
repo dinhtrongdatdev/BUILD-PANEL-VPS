@@ -81,6 +81,7 @@ type Core struct {
 	sys         *sysPlan
 	acme        *acme.Manager
 	upd         *updater
+	tasks       *taskRunner
 	projMu      sync.Mutex // serialises changes to projects
 	// decoy holds the cost parameters of the stored password hash; the
 	// unknown-user decoy check is made to cost exactly the same.
@@ -123,6 +124,7 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 		mon:    newMonitor(),
 		upd:    newUpdater(),
 		sys:    &sysPlan{},
+		tasks:  newTaskRunner(ctx),
 	}
 	fsm, err := files.New(paths.WWWBase(), !dev)
 	if err != nil {
@@ -281,6 +283,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	go c.sampler.Run(ctx)
 	go c.janitor(ctx)
 	go c.autoBackups(ctx)
+	go c.runTasks(ctx)
 	go c.watchHealth(ctx)
 	go c.watchUpdates(ctx)
 	go c.watchCerts(ctx)
@@ -445,6 +448,18 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MFilesPurge, rpc.LevelSession, c.filesPurge)
 	rpc.RegisterStream(s, rpc.MFilesUpload, rpc.LevelSession, 2<<30+1, c.filesUpload)
 	rpc.RegisterDownload(s, rpc.MFilesDownload, rpc.LevelSession, c.filesDownload)
+
+	// Scheduled tasks. Creating or changing a shell task (a root command)
+	// checks for the 2FA re-check itself: other kinds do not need it.
+	rpc.Register(s, rpc.MTasksList, rpc.LevelSession, c.tasksList)
+	rpc.Register(s, rpc.MTasksGet, rpc.LevelSession, c.tasksGet)
+	rpc.Register(s, rpc.MTasksCreate, rpc.LevelSession, c.tasksCreate)
+	rpc.Register(s, rpc.MTasksUpdate, rpc.LevelSession, c.tasksUpdate)
+	rpc.Register(s, rpc.MTasksDelete, rpc.LevelSession, c.tasksDelete)
+	rpc.Register(s, rpc.MTasksToggle, rpc.LevelSession, c.tasksToggle)
+	rpc.Register(s, rpc.MTasksRun, rpc.LevelSession, c.tasksRun)
+	rpc.Register(s, rpc.MTasksRunLog, rpc.LevelSession, c.tasksRunLog)
+	rpc.Register(s, rpc.MTasksPreview, rpc.LevelSession, c.tasksPreview)
 }
 
 // janitor prunes rows that have outlived their purpose.
@@ -485,6 +500,8 @@ func (c *Core) prune(ctx context.Context) {
 		// alone must not be what bounds them.
 		{"DELETE FROM security_events WHERE id <= (SELECT MAX(id) FROM security_events) - ?", []any{maxEventRows}},
 		{"DELETE FROM login_attempts WHERE id <= (SELECT MAX(id) FROM login_attempts) - ?", []any{maxEventRows}},
+		{`DELETE FROM task_runs WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY id DESC) AS n
+		   FROM task_runs) WHERE n > ?)`, []any{maxTaskRuns}},
 	}
 	for _, s := range stmts {
 		if _, err := c.db.ExecContext(ctx, s.q, s.args...); err != nil && ctx.Err() == nil {

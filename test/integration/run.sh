@@ -327,6 +327,70 @@ expect "project actions are in the audit log"      'project.create' "$audit"
 expect "file actions are in the audit log"         'file.upload' "$audit"
 
 # ---------------------------------------------------------------------------
+step "Scheduled tasks (cron)"
+papi() { vps bash /root/vpanel/papi.sh "$PORT" "$@"; }
+# run_wait <task> <run>: wait for a run to end; echo its log reply.
+run_wait() {
+  local out=""
+  for _ in $(seq 1 90); do
+    out="$(papi GET "/api/tasks/$1/runs/$2")"
+    grep -q '"state":"running"' <<<"$out" || break
+    sleep 1
+  done
+  printf '%s' "$out"
+}
+task_id() { grep -oE '"id":[0-9]+' | head -1 | cut -d: -f2; }
+run_id()  { grep -oE '"run":\{"id":[0-9]+' | grep -oE '[0-9]+$'; }
+
+papi elevate >/dev/null
+TK="$(papi POST /api/tasks '{"name":"ci cron","kind":"shell","enabled":true,"schedule":{"type":"minutes","every":1},"command":"echo cron-ok-$(id -u) > /tmp/task-ran; pwd; echo task=$VPANEL_TASK"}')"
+expect "a shell task is created"                   '"describe":"Mỗi phút"' "$TK"
+T1="$(task_id <<<"$TK")"
+R="$(run_wait "$T1" "$(papi POST "/api/tasks/$T1/run" | run_id)")"
+expect "a manual run succeeds"                     '"state":"ok"' "$R"
+expect "it runs in /www/wwwroot"                   '/www/wwwroot' "$R"
+expect "and knows which task it is"                "task=$T1" "$R"
+expect "it ran as root"                            'cron-ok-0' "$(vsh 'cat /tmp/task-ran')"
+
+TK="$(papi POST /api/tasks '{"name":"ci fail","kind":"shell","enabled":true,"schedule":{"type":"daily"},"command":"echo boom; exit 3"}')"
+T2="$(task_id <<<"$TK")"
+R="$(run_wait "$T2" "$(papi POST "/api/tasks/$T2/run" | run_id)")"
+expect "a failing command fails the run"           '"state":"failed"' "$R"
+expect "with its exit code"                        'mã lỗi 3' "$R"
+expect "and its output"                            'boom' "$R"
+expect "the health page reports it"                '"where":"Tác vụ ci fail","title":"Tác vụ thất bại ở lần chạy gần nhất","level":"warn"' "$(papi GET /api/health)"
+
+TK="$(papi POST /api/tasks '{"name":"ci slow","kind":"shell","schedule":{"type":"daily"},"command":"sleep 60","timeout_sec":10}')"
+T3="$(task_id <<<"$TK")"
+R="$(run_wait "$T3" "$(papi POST "/api/tasks/$T3/run" | run_id)")"
+expect "a run past its time limit is stopped"      'Quá thời gian' "$R"
+
+# A panel restart in the middle of a run does not cut it short.
+TK="$(papi POST /api/tasks '{"name":"ci survive","kind":"shell","schedule":{"type":"daily"},"command":"sleep 12; echo survived"}')"
+T4="$(task_id <<<"$TK")"
+RID="$(papi POST "/api/tasks/$T4/run" | run_id)"
+sleep 3
+vsh 'systemctl restart vpanel-core'
+sleep 3
+R="$(run_wait "$T4" "$RID")"
+expect "a run outlives a restart of the core"      '"state":"ok"' "$R"
+expect "and its output is kept"                    'survived' "$R"
+
+# The every-minute task also runs by itself.
+sched=""
+for _ in $(seq 1 100); do
+  sched="$(papi GET "/api/tasks/$T1")"
+  grep -q '"trigger":"schedule"' <<<"$sched" && break
+  sleep 1
+done
+expect "the scheduler starts a due task"           '"trigger":"schedule"' "$sched"
+expect "a URL outside http(s) is refused"          '"code":"invalid"' "$(papi POST /api/tasks '{"name":"x","kind":"url","url":"file:///etc/shadow","schedule":{"type":"daily"}}')"
+expect "cleaning outside /www/wwwroot is refused"  '"code":"invalid"' "$(papi POST /api/tasks '{"name":"x","kind":"builtin","action":"clean_files","target":"/etc","days":1,"schedule":{"type":"daily"}}')"
+for t in "$T1" "$T2" "$T3" "$T4"; do papi POST "/api/tasks/$t/delete" >/dev/null; done
+expect "tasks are gone after delete"               '"tasks":[]' "$(papi GET /api/tasks)"
+expect "task changes are in the audit log"         'task.create' "$(api '/api/audit?q=task&limit=50')"
+
+# ---------------------------------------------------------------------------
 step "MariaDB and Redis"
 papi() { vps bash /root/vpanel/papi.sh "$PORT" "$@"; }
 # job_wait <id>: wait for a background job; echo its final state.

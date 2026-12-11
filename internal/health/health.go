@@ -120,6 +120,8 @@ type Snapshot struct {
 	SecurityUpdates int
 	// Certs are the websites' certificates.
 	Certs []Cert
+	// Tasks are the enabled scheduled tasks.
+	Tasks []TaskWatch
 	// PanelUpdate is a newer release's tag; PanelUpdateFailed what went
 	// wrong with an update in the last day.
 	PanelUpdate       string
@@ -234,6 +236,35 @@ func certCheck(c Cert) rpc.HealthCheck {
 	return ch
 }
 
+// TaskWatch is an enabled scheduled task as the checks see it.
+type TaskWatch struct {
+	ID        int64
+	Name      string
+	LastState string // ok, failed, skipped, running or "" (never ran)
+	LastError string
+	// LateMin is how many minutes past its time a run has not started:
+	// the scheduler is stuck. 0 when on time.
+	LateMin float64
+}
+
+func taskCheck(t TaskWatch) rpc.HealthCheck {
+	ch := rpc.HealthCheck{Key: fmt.Sprintf("task:%d", t.ID), Group: "tasks", Where: "Tác vụ " + t.Name,
+		Title: "Tác vụ chạy bình thường", Link: "/tasks"}
+	switch {
+	case t.LateMin > 0:
+		ch.Level, ch.Title = Crit, "Tác vụ không chạy đúng lịch"
+		ch.Value = fmt.Sprintf("trễ %.0f phút", t.LateMin)
+		ch.Detail = "Đã quá giờ chạy mà tác vụ chưa được khởi chạy: bộ lập lịch của panel có thể đã dừng."
+		ch.Hint = "Khởi động lại panel (systemctl restart vpanel-core) rồi xem nhật ký của nó nếu vẫn trễ."
+	case t.LastState == "failed":
+		ch.Level, ch.Title = Warn, "Tác vụ thất bại ở lần chạy gần nhất"
+		ch.Value = t.LastError
+		ch.Detail = "Lần chạy gần nhất kết thúc với lỗi; lần tới vẫn chạy theo lịch."
+		ch.Hint = "Mở Tác vụ định kỳ → Lịch sử chạy để xem kết quả in ra, sửa rồi bấm Chạy ngay để thử lại."
+	}
+	return ch
+}
+
 // Evaluate returns every check, worst first.
 func Evaluate(s Snapshot) []rpc.HealthCheck {
 	var out []rpc.HealthCheck
@@ -295,6 +326,11 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 	// ---- websites ----
 	for _, c := range s.Certs {
 		add(certCheck(c))
+	}
+
+	// ---- scheduled tasks ----
+	for _, t := range s.Tasks {
+		add(taskCheck(t))
 	}
 
 	// ---- services ----

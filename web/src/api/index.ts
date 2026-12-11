@@ -83,6 +83,14 @@ import type {
   SitesResp,
   SiteSslReq,
   SiteSslResp,
+  ScheduleSpec,
+  Task,
+  TaskDetail,
+  TaskPreview,
+  TaskRun,
+  TaskRunLog,
+  TaskSettings,
+  TasksResp,
   StageResp,
   SystemLogParams,
   SystemLogResp,
@@ -334,6 +342,13 @@ function siteNginx(r: SiteNginxResp): SiteNginxResp {
     history: list(r.history),
   }
 }
+
+function task(t: Task): Task {
+  t.schedule.weekdays = list(t.schedule.weekdays)
+  return t
+}
+
+const taskUrl = (id: number, rest = ''): string => `/api/tasks/${id}${rest}`
 
 export const api = {
   // ---- auth ----
@@ -803,4 +818,26 @@ export const api = {
   redisUserSet: async (req: RedisUserSetReq) => redisUser(await post<RedisUser>('/api/redis/users', req)),
   /** Needs 2FA. The keys stay; so do the REDIS_* variables already in the project's environment. */
   redisUserDelete: (name: string) => post<unknown>('/api/redis/users/delete', { name }),
+
+  // ---- scheduled tasks (cron) ----
+  tasks: async (opts?: RequestOptions): Promise<TasksResp> => {
+    const r = await get<TasksResp>('/api/tasks', undefined, opts)
+    return { tasks: list(r.tasks).map(task), timezone: r.timezone || '' }
+  },
+  task: async (id: number, opts?: RequestOptions): Promise<TaskDetail> => {
+    const r = await get<TaskDetail>(taskUrl(id), undefined, opts)
+    return { task: task(r.task), runs: list(r.runs) }
+  },
+  /** A shell task needs 2FA (the API layer asks for it). */
+  createTask: async (s: TaskSettings) => task(await post<Task>('/api/tasks', s)),
+  updateTask: async (s: TaskSettings) => task(await post<Task>(taskUrl(s.id), s)),
+  deleteTask: (id: number) => post<unknown>(taskUrl(id, '/delete'), {}),
+  toggleTask: async (id: number, enabled: boolean) => task(await post<Task>(taskUrl(id, '/toggle'), { enabled })),
+  runTask: async (id: number): Promise<TaskRun> => (await post<{ run: TaskRun }>(taskUrl(id, '/run'), {})).run,
+  taskRunLog: (id: number, run: number, opts?: RequestOptions) =>
+    get<TaskRunLog>(taskUrl(id, `/runs/${run}`), undefined, opts),
+  taskPreview: async (schedule: ScheduleSpec, opts?: RequestOptions): Promise<TaskPreview> => {
+    const r = await post<TaskPreview>('/api/tasks/preview', { schedule }, opts)
+    return { ...r, next: list(r.next) }
+  },
 }
