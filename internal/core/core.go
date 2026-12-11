@@ -405,6 +405,8 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MSitesNginxPreview, rpc.LevelSession, c.sitesNginxPreview)
 	rpc.Register(s, rpc.MSitesNginxVersion, rpc.LevelSession, c.sitesNginxVersion)
 	rpc.Register(s, rpc.MAttackerDetail, rpc.LevelSession, c.attackerDetail)
+	rpc.Register(s, rpc.MGuardSettings, rpc.LevelSession, c.guardSettingsGet)
+	rpc.Register(s, rpc.MGuardSettingsSet, rpc.LevelElevated, c.guardSettingsSet)
 	rpc.Register(s, rpc.MUpdateApply, rpc.LevelElevated, c.updateApply)
 	rpc.Register(s, rpc.MUpdateSettings, rpc.LevelElevated, c.updateSettingsSet)
 	rpc.Register(s, rpc.MHealthIncidents, rpc.LevelSession, c.healthIncidents)

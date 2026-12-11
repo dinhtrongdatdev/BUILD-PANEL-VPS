@@ -460,6 +460,8 @@ func (s *Server) routes() http.Handler {
 		r.Limit, _ = strconv.Atoi(q.Get("limit"))
 		r.Offset, _ = strconv.Atoi(q.Get("offset"))
 	}))
+	mux.Handle("GET /api/security/guard", get(s, rpc.MGuardSettings))
+	mux.Handle("POST /api/security/guard", post[rpc.GuardSettings](s, rpc.MGuardSettingsSet))
 	mux.Handle("GET /api/security/attackers", query(s, rpc.MAttackers, func(q url.Values, r *rpc.AttackersReq) {
 		r.Hours, _ = strconv.Atoi(q.Get("hours"))
 		r.Query = q.Get("q")

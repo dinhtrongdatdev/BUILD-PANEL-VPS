@@ -29,6 +29,9 @@ import type {
   FirewallRules,
   FirewallRulesSet,
   FirewallStatus,
+  GuardRule,
+  GuardSettings,
+  GuardSettingsResp,
   HealthHistory,
   HealthRange,
   HealthResp,
@@ -271,6 +274,18 @@ function bulkResp(r: FirewallBulkResp): FirewallBulkResp {
     done: r.done || 0,
     results: list(r.results).map((x) => ({ ip: x.ip || '', ok: !!x.ok, error: x.error || '' })),
   }
+}
+
+function guardRules(rs: GuardRule[] | null | undefined): GuardRule[] {
+  return list(rs).map((r) => ({ fails: r.fails || 0, window: r.window || 0, ban: r.ban || 0 }))
+}
+
+function guardSettings(s: GuardSettings | null | undefined): GuardSettings {
+  return { ssh: guardRules(s?.ssh), panel: guardRules(s?.panel), probe: guardRules(s?.probe) }
+}
+
+function guardResp(r: GuardSettingsResp): GuardSettingsResp {
+  return { settings: guardSettings(r.settings), defaults: guardSettings(r.defaults) }
 }
 
 function rootInfo(r: RootInfo | null | undefined): RootInfo {
@@ -579,6 +594,13 @@ export const api = {
     bulkResp(await post<FirewallBulkResp>('/api/firewall/ban-many', req)),
   firewallUnbanMany: async (ips: string[]) =>
     bulkResp(await post<FirewallBulkResp>('/api/firewall/unban-many', { ips })),
+
+  // ---- automatic bans: thresholds ----
+  securityGuard: async (opts?: RequestOptions): Promise<GuardSettingsResp> =>
+    guardResp(await get<GuardSettingsResp>('/api/security/guard', undefined, opts)),
+  /** Needs 2FA; the server checks every rule. */
+  securityGuardSet: async (settings: GuardSettings): Promise<GuardSettingsResp> =>
+    guardResp(await post<GuardSettingsResp>('/api/security/guard', settings)),
 
   // ---- attacking addresses ----
   securityAttackers: async (p: AttackersParams, opts?: RequestOptions): Promise<AttackersResp> => {

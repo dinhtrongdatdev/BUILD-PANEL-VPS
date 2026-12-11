@@ -1279,6 +1279,36 @@ const (
 	MFirewallBans      = "Firewall.Bans"           // GET  /api/firewall/bans?q=&limit=&offset=
 )
 
+// ---- automatic bans: thresholds ----
+
+const (
+	MGuardSettings    = "Security.GuardSettings"    // GET  /api/security/guard
+	MGuardSettingsSet = "Security.GuardSettingsSet" // POST /api/security/guard (2FA)
+)
+
+// GuardRule: an address that fails Fails times within Window minutes is
+// banned for Ban minutes; each repeat offence is banned for longer (4×, 24×,
+// then 96× Ban, at most 30 days).
+type GuardRule struct {
+	Fails  int `json:"fails"`
+	Window int `json:"window"`
+	Ban    int `json:"ban"`
+}
+
+// GuardSettings: the rules for each kind of attack (1-3 each). Any rule
+// that matches bans; when several do, the longest ban wins.
+type GuardSettings struct {
+	SSH   []GuardRule `json:"ssh"`
+	Panel []GuardRule `json:"panel"`
+	Probe []GuardRule `json:"probe"`
+}
+
+// GuardSettingsResp: the settings in force and the defaults.
+type GuardSettingsResp struct {
+	Settings GuardSettings `json:"settings"`
+	Defaults GuardSettings `json:"defaults"`
+}
+
 // BansReq lists the bans in force, longest first. Query: part of the
 // address or of the reason. Limit 1-200 (default 50).
 type BansReq struct {

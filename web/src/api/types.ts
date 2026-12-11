@@ -508,6 +508,29 @@ export interface AttackerRow {
   paths: string[]
 }
 
+/**
+ * An automatic-ban rule: `fails` failures within `window` minutes ban the
+ * address for `ban` minutes; each repeat offence is banned for longer (4×,
+ * 24×, then 96× `ban`, at most 30 days).
+ */
+export interface GuardRule {
+  fails: number
+  window: number
+  ban: number
+}
+
+/** 1-3 rules for each kind of attack; when several match, the longest ban wins. */
+export interface GuardSettings {
+  ssh: GuardRule[]
+  panel: GuardRule[]
+  probe: GuardRule[]
+}
+
+export interface GuardSettingsResp {
+  settings: GuardSettings
+  defaults: GuardSettings
+}
+
 /** Most attacks first, then the most recent. `total` counts every matching address. */
 export interface AttackersResp {
   total: number

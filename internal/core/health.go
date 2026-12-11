@@ -73,15 +73,9 @@ type monitor struct {
 	sshPwAt  time.Time
 
 	// SSH guard state.
-	sshCursor string
-	sshSeen   map[string]time.Time
-	sshFails  map[string][]sshFail
-}
-
-type sshFail struct {
-	t    time.Time
-	addr string
-	user string
+	sshCursor       string
+	sshCursorLoaded bool
+	sshSeen         map[string]time.Time
 }
 
 // healthMaxAge: a page view gets an evaluation at most this old.
@@ -102,7 +96,6 @@ func newMonitor() *monitor {
 		open:     map[string]openIncident{},
 		okRuns:   map[string]int{},
 		sshSeen:  map[string]time.Time{},
-		sshFails: map[string][]sshFail{},
 	}
 }
 

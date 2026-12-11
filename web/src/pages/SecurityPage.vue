@@ -16,6 +16,7 @@ import AttackersCard from './security/AttackersCard.vue'
 import BanDialog from './security/BanDialog.vue'
 import BansCard from './security/BansCard.vue'
 import FirewallRules from './security/FirewallRules.vue'
+import GuardCard from './security/GuardCard.vue'
 import { canonicalAddr } from './security/net'
 
 const route = useRoute()
@@ -187,6 +188,8 @@ function onBanned(): void {
       <FirewallRules @changed="load" @loaded="onRules" />
 
       <AttackersCard v-model:detail="detailIp" :your-ip="yourIp" :refresh-key="attackersKey" @changed="bansKey++" />
+
+      <GuardCard />
 
       <BansCard :refresh-key="bansKey" @ban="banOpen = true" @changed="attackersKey++" />
     </div>

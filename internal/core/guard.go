@@ -14,20 +14,14 @@ import (
 	"vpanel/internal/validate"
 )
 
+// How many failed sign-ins or probes ban an address, within what time and
+// for how long, is set on the security page: see guardrules.go.
 const (
-	failWindow     = 15 * time.Minute
-	maxLoginFails  = 5 // wrong passwords / codes from one key before a ban
 	maxCodeFails   = 5 // wrong 2FA codes before the session is destroyed
-	probeWindow    = 10 * time.Minute
-	maxProbes      = 30 // wrong entrance paths from one key before a ban
 	maxEventDetail = 200
 	// maxEventRows caps the tables that grow with attacker activity.
 	maxEventRows = 200_000
 )
-
-// banSteps is how long a key is banned on its 1st, 2nd, 3rd and later
-// offence.
-var banSteps = []time.Duration{15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour}
 
 var (
 	errBanned        = rpc.NewError(http.StatusTooManyRequests, "banned", "Địa chỉ IP của bạn đang bị tạm khóa do thử sai quá nhiều lần")
@@ -91,7 +85,8 @@ func (c *Core) knownAdminKey(ctx context.Context, key string) bool {
 // softNote is appended to the reason of a ban that only locks sign-in.
 const softNote = " (chỉ khóa đăng nhập: địa chỉ này là của quản trị viên)"
 
-// ban blocks the key ip belongs to, for longer each time it reoffends.
+// ban blocks the key ip belongs to, for base the first time and for longer
+// each time it reoffends (see banFor).
 //
 // What a ban does is deliberately narrow. Every ban here is decided from
 // what the web tier reports (failed logins, probes), and the web tier is the
@@ -105,13 +100,13 @@ const softNote = " (chỉ khóa đăng nhập: địa chỉ này là của quả
 //     mistyped password in a second tab does not cut a working session.
 //   - Bans are rate-capped, so a flood of fabricated reports cannot fill the
 //     firewall set or the database.
-func (c *Core) ban(ctx context.Context, ip, reason string) {
-	c.banScope(ctx, ip, reason, firewall.ScopePanel)
+func (c *Core) ban(ctx context.Context, ip, reason string, base time.Duration) {
+	c.banScope(ctx, ip, reason, firewall.ScopePanel, base)
 }
 
 // banScope is ban with a scope. ScopeAll is only for evidence the core saw
 // itself (the SSH log); an administrator's key is then not banned at all.
-func (c *Core) banScope(ctx context.Context, ip, reason string, scope firewall.Scope) {
+func (c *Core) banScope(ctx context.Context, ip, reason string, scope firewall.Scope, base time.Duration) {
 	addr, err := validate.IP(ip)
 	if err != nil || addr.IsUnspecified() {
 		return
@@ -131,7 +126,7 @@ func (c *Core) banScope(ctx context.Context, ip, reason string, scope firewall.S
 		return
 	}
 	count++
-	d := banSteps[min(count-1, len(banSteps)-1)]
+	d := banFor(base, count)
 	now := c.now()
 	soft := 0
 	if c.knownAdminKey(ctx, key) {
@@ -143,11 +138,17 @@ func (c *Core) banScope(ctx context.Context, ip, reason string, scope firewall.S
 		soft = 1
 		reason += softNote
 	}
+	// The cleared ids make the counters start afresh after this ban, as
+	// after an unban: what led to it has been dealt with, and an address must
+	// not be banned again by the same failures once it lapses.
 	if _, err := c.db.ExecContext(ctx,
-		`INSERT INTO bans(ip, reason, until, count, created_at, soft, addr, scope) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO bans(ip, reason, until, count, created_at, soft, addr, scope, cleared_login_id, cleared_event_id)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?,
+		   COALESCE((SELECT MAX(id) FROM login_attempts), 0), COALESCE((SELECT MAX(id) FROM security_events), 0))
 		 ON CONFLICT(ip) DO UPDATE SET reason = excluded.reason, until = excluded.until,
 		   count = excluded.count, soft = excluded.soft, addr = excluded.addr,
-		   scope = MAX(bans.scope, excluded.scope)`,
+		   scope = MAX(bans.scope, excluded.scope),
+		   cleared_login_id = excluded.cleared_login_id, cleared_event_id = excluded.cleared_event_id`,
 		key, reason, now.Add(d).Unix(), count, now.Unix(), soft, addr.String(), int(scope)); err != nil {
 		c.log.Error("ban insert failed", "err", err)
 		return
@@ -163,7 +164,7 @@ func (c *Core) banScope(ctx context.Context, ip, reason string, scope firewall.S
 	if _, err := c.db.ExecContext(ctx,
 		"INSERT INTO security_events(ts, ip, ipkey, kind, detail, count) VALUES(?, ?, ?, 'ban', ?, 1)",
 		now.Unix(), addr.String(), key,
-		validate.Clip(fmt.Sprintf("%s; khóa %s (lần %d)", reason, d, count), maxEventDetail)); err != nil {
+		validate.Clip(fmt.Sprintf("%s; khóa %s (lần %d)", reason, viDuration(d), count), maxEventDetail)); err != nil {
 		c.log.Error("record ban event failed", "err", err)
 	}
 	c.log.Info("address banned", "key", key, "ip", addr.String(), "reason", reason, "for", d.String(), "soft", soft == 1)
@@ -216,24 +217,30 @@ func (c *Core) recordAttempt(ctx context.Context, m rpc.Meta, username string, o
 }
 
 // failedAttempt records a failure and bans the key once it has failed too
-// often since its last success. It returns the error to hand back.
+// often (see the panel rules in guardrules.go) since its last success, its
+// last ban and the last time it was unbanned. It returns the error to hand
+// back.
 func (c *Core) failedAttempt(ctx context.Context, m rpc.Meta, username, reason string, fallback *rpc.Error) error {
 	c.recordAttempt(ctx, m, username, false, reason)
 	now := c.now().Unix()
 	key := validate.KeyOf(m.ClientIP)
-	var fails int
-	err := c.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM login_attempts
-		 WHERE ipkey = ? AND ok = 0 AND ts > ?
-		   AND ts > COALESCE((SELECT MAX(ts) FROM login_attempts WHERE ipkey = ? AND ok = 1), 0)
-		   AND id > COALESCE((SELECT cleared_login_id FROM bans WHERE ip = ?), 0)`,
-		key, now-int64(failWindow.Seconds()), key, key).Scan(&fails)
+	rule, n, hit, err := guardMatch(c.guardSettings(ctx).Panel, func(r rpc.GuardRule) (int64, error) {
+		var fails int64
+		err := c.db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM login_attempts
+			 WHERE ipkey = ?1 AND ok = 0 AND ts > ?2
+			   AND ts > COALESCE((SELECT MAX(ts) FROM login_attempts WHERE ipkey = ?1 AND ok = 1), 0)
+			   AND id > COALESCE((SELECT cleared_login_id FROM bans WHERE ip = ?1), 0)`,
+			key, now-int64(r.Window)*60).Scan(&fails)
+		return fails, err
+	})
 	if err != nil {
 		c.log.Error("count failures", "err", err)
 		return fallback
 	}
-	if fails >= maxLoginFails {
-		c.ban(ctx, m.ClientIP, "đăng nhập panel sai nhiều lần")
+	if hit {
+		c.ban(ctx, m.ClientIP, fmt.Sprintf("đăng nhập panel sai %d lần trong %s", n, viMinutes(rule.Window)),
+			time.Duration(rule.Ban)*time.Minute)
 		if c.isBanned(ctx, m.ClientIP) {
 			return errBanned
 		}
@@ -260,15 +267,22 @@ func (c *Core) guardReport(ctx context.Context, _ *rpc.Call, req *rpc.GuardRepor
 		return nil, err
 	}
 	if req.Kind == "entrance_probe" && !c.isBanned(ctx, ip) {
-		var total sql.NullInt64
-		if err := c.db.QueryRowContext(ctx,
-			`SELECT SUM(count) FROM security_events WHERE ipkey = ? AND kind = 'entrance_probe' AND ts > ?
-			   AND id > COALESCE((SELECT cleared_event_id FROM bans WHERE ip = ?), 0)`,
-			key, now-int64(probeWindow.Seconds()), key).Scan(&total); err != nil {
+		// Probes count since the address's last ban and the last time it was
+		// unbanned: what came before has been dealt with.
+		rule, n, hit, err := guardMatch(c.guardSettings(ctx).Probe, func(r rpc.GuardRule) (int64, error) {
+			var total sql.NullInt64
+			err := c.db.QueryRowContext(ctx,
+				`SELECT SUM(count) FROM security_events WHERE ipkey = ?1 AND kind = 'entrance_probe' AND ts > ?2
+				   AND id > COALESCE((SELECT cleared_event_id FROM bans WHERE ip = ?1), 0)`,
+				key, now-int64(r.Window)*60).Scan(&total)
+			return total.Int64, err
+		})
+		if err != nil {
 			return nil, err
 		}
-		if total.Int64 >= maxProbes {
-			c.ban(ctx, ip, "dò đường dẫn panel")
+		if hit {
+			c.ban(ctx, ip, fmt.Sprintf("dò đường dẫn panel (%d lần trong %s)", n, viMinutes(rule.Window)),
+				time.Duration(rule.Ban)*time.Minute)
 		}
 	}
 	return &rpc.Empty{}, nil

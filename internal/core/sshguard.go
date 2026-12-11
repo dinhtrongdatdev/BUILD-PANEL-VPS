@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sort"
 	"strconv"
@@ -11,20 +12,27 @@ import (
 	"vpanel/internal/firewall"
 	"vpanel/internal/goapp"
 	"vpanel/internal/health"
+	"vpanel/internal/rpc"
 	"vpanel/internal/validate"
 )
 
-// The SSH guard reads the SSH server's log every 20 seconds. An address
-// whose connections fail sshMaxFails times within sshWindow is dropped by
-// the firewall on every port (the core saw the evidence itself, so the
-// narrow panel-only scope does not apply), for longer each time it comes
-// back. Addresses the administrator signed in from, over SSH or into the
-// panel, in the last 30 days are never banned this way.
+// The SSH guard reads the SSH server's log every 20 seconds and records
+// each failed connection in the event table. An address whose failures
+// reach one of the SSH rules (guardrules.go: by default 10 within 10
+// minutes, or 5 within a day) is dropped by the firewall on every port (the
+// core saw the evidence itself, so the narrow panel-only scope does not
+// apply), for longer each time it comes back. Failures are counted from the
+// table, so a slow scanner is still caught across a restart of the panel;
+// they count since the address's last ban (or last spared ban) and the last
+// time it was unbanned. Addresses the administrator signed in from, over
+// SSH or into the panel, in the last 30 days are never banned this way.
 
-const (
-	sshWindow   = 10 * time.Minute
-	sshMaxFails = 10
-)
+// keySSHCursor keeps the journal position across restarts, so the same
+// failures are not read (and counted) twice.
+const keySSHCursor = "ssh.cursor"
+
+// sshSeenFor: how long a connection is remembered to count it once.
+const sshSeenFor = 20 * time.Minute
 
 // sshIdentifiers are the names sshd logs under: sshd on 24.04, and the
 // per-connection sshd-session / sshd-auth of OpenSSH 9.8 and later.
@@ -33,8 +41,14 @@ var sshIdentifiers = []string{"sshd", "sshd-session", "sshd-auth"}
 func (c *Core) sshScan(ctx context.Context) {
 	m := c.mon
 	m.mu.Lock()
-	cursor := m.sshCursor
+	cursor, loaded := m.sshCursor, m.sshCursorLoaded
 	m.mu.Unlock()
+	if !loaded {
+		cursor, _, _ = c.db.Setting(ctx, keySSHCursor)
+		m.mu.Lock()
+		m.sshCursor, m.sshCursorLoaded = cursor, true
+		m.mu.Unlock()
+	}
 
 	// The identifier is a name the writer of a line gives itself: any
 	// program on the machine, a hosted project included, can log as "sshd".
@@ -60,22 +74,19 @@ func (c *Core) sshScan(ctx context.Context) {
 			m.mu.Lock()
 			m.sshCursor = ""
 			m.mu.Unlock()
+			_ = c.db.SetSetting(ctx, keySSHCursor, "")
 		}
 		return
 	}
 	entries, next := goapp.ParseJournal(res.Stdout)
 	now := c.now()
 
-	type batch struct {
-		addr  string
-		n     int
-		users []string
-	}
-	fails := map[string]*batch{}
+	fails := map[string]*sshBatch{}
 	var logins []health.SSHEvent
 
 	m.mu.Lock()
-	if next != "" {
+	moved := next != "" && next != m.sshCursor
+	if moved {
 		m.sshCursor = next
 	}
 	for _, e := range entries {
@@ -84,7 +95,7 @@ func (c *Core) sshScan(ctx context.Context) {
 			continue
 		}
 		t := now
-		if e.Time > 0 {
+		if e.Time > 0 && time.UnixMilli(e.Time).Before(now) {
 			t = time.UnixMilli(e.Time)
 		}
 		// One connection logs several lines; count it once.
@@ -107,50 +118,29 @@ func (c *Core) sshScan(ctx context.Context) {
 		if key == validate.LoopbackKey {
 			continue
 		}
-		m.sshFails[key] = append(m.sshFails[key], sshFail{t: t, addr: ev.Addr.String(), user: ev.User})
 		b := fails[key]
 		if b == nil {
-			b = &batch{addr: ev.Addr.String()}
+			b = &sshBatch{addr: ev.Addr.String()}
 			fails[key] = b
 		}
 		b.n++
+		if t.After(b.last) {
+			b.last = t
+		}
 		if ev.User != "" && len(b.users) < 5 && !contains(b.users, ev.User) {
 			b.users = append(b.users, ev.User)
 		}
 	}
 	// Forget what is too old to matter.
 	for k, t := range m.sshSeen {
-		if now.Sub(t) > 2*sshWindow {
+		if now.Sub(t) > sshSeenFor {
 			delete(m.sshSeen, k)
 		}
 	}
-	var toBan []string
-	for key, fs := range m.sshFails {
-		i := 0
-		for i < len(fs) && now.Sub(fs[i].t) > sshWindow {
-			i++
-		}
-		fs = fs[i:]
-		if len(fs) == 0 {
-			delete(m.sshFails, key)
-			continue
-		}
-		m.sshFails[key] = fs
-		if len(fs) >= sshMaxFails {
-			toBan = append(toBan, key)
-		}
-	}
-	banAddr := map[string]string{}
-	banCount := map[string]int{}
-	for _, key := range toBan {
-		fs := m.sshFails[key]
-		banAddr[key], banCount[key] = fs[len(fs)-1].addr, len(fs)
-		// Start counting afresh: a banned address cannot reach SSH, and one
-		// that was spared (an administrator's) should not be re-checked on
-		// every scan.
-		delete(m.sshFails, key)
-	}
 	m.mu.Unlock()
+	if moved {
+		_ = c.db.SetSetting(ctx, keySSHCursor, next)
+	}
 
 	for _, ev := range logins {
 		c.recordEvent(ctx, ev.Addr.String(), "ssh_login", "đăng nhập SSH thành công: "+ev.User, 1)
@@ -167,19 +157,63 @@ func (c *Core) sshScan(ctx context.Context) {
 		if len(b.users) > 0 {
 			detail += "; thử user: " + strings.Join(b.users, ", ")
 		}
-		c.recordEvent(ctx, b.addr, "ssh_fail", detail, b.n)
+		c.recordEventAt(ctx, b.last, b.addr, "ssh_fail", detail, b.n)
 	}
-	sort.Strings(toBan)
-	for _, key := range toBan {
-		reason := fmt.Sprintf("dò mật khẩu SSH (%d kết nối thất bại trong %d phút)", banCount[key], int(sshWindow.Minutes()))
-		c.banScope(ctx, banAddr[key], reason, firewall.ScopeAll)
+	c.sshJudge(ctx, fails)
+}
+
+// sshBatch: one address's failed connections in one read of the log.
+type sshBatch struct {
+	addr  string
+	n     int
+	last  time.Time
+	users []string
+}
+
+// sshJudge bans the addresses among fails (keyed by validate.AddrKey) whose
+// recorded failures reach an SSH rule.
+func (c *Core) sshJudge(ctx context.Context, fails map[string]*sshBatch) {
+	if len(fails) == 0 {
+		return
+	}
+	rules := c.guardSettings(ctx).SSH
+	now := c.now().Unix()
+	keys := make([]string, 0, len(fails))
+	for k := range fails {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		rule, n, hit, err := guardMatch(rules, func(r rpc.GuardRule) (int64, error) {
+			var total sql.NullInt64
+			err := c.db.QueryRowContext(ctx,
+				`SELECT SUM(count) FROM security_events WHERE ipkey = ?1 AND kind = 'ssh_fail' AND ts > ?2
+				   AND id > COALESCE((SELECT cleared_event_id FROM bans WHERE ip = ?1), 0)
+				   AND id > COALESCE((SELECT MAX(id) FROM security_events WHERE ipkey = ?1 AND kind = 'ssh_spared'), 0)`,
+				key, now-int64(r.Window)*60).Scan(&total)
+			return total.Int64, err
+		})
+		if err != nil {
+			c.log.Error("count ssh failures", "err", err)
+			return
+		}
+		if !hit {
+			continue
+		}
+		reason := fmt.Sprintf("dò mật khẩu SSH (%d kết nối thất bại trong %s)", n, viMinutes(rule.Window))
+		c.banScope(ctx, fails[key].addr, reason, firewall.ScopeAll, time.Duration(rule.Ban)*time.Minute)
 	}
 }
 
 func (c *Core) recordEvent(ctx context.Context, ip, kind, detail string, count int) {
+	c.recordEventAt(ctx, c.now(), ip, kind, detail, count)
+}
+
+// recordEventAt is recordEvent for something that happened at t.
+func (c *Core) recordEventAt(ctx context.Context, t time.Time, ip, kind, detail string, count int) {
 	if _, err := c.db.ExecContext(ctx,
 		"INSERT INTO security_events(ts, ip, ipkey, kind, detail, count) VALUES(?, ?, ?, ?, ?, ?)",
-		c.now().Unix(), ip, validate.KeyOf(ip), kind, validate.Clip(detail, maxEventDetail), count); err != nil {
+		t.Unix(), ip, validate.KeyOf(ip), kind, validate.Clip(detail, maxEventDetail), count); err != nil {
 		c.log.Error("record security event failed", "err", err)
 	}
 }

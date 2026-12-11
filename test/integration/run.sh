@@ -842,7 +842,8 @@ FRAMED=203.0.113.77; FRAMED2=203.0.113.78; SENDER="$(ip_of "$OBS")"
 obs "for i in 1 2 3; do ssh -n -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
        -o ConnectTimeout=4 -l \"x from $FRAMED port \$i\" $IP true; done >/dev/null 2>&1; true"
 vsh "for i in \$(seq 1 12); do runuser -u nobody -- logger -t sshd \"Failed password for root from $FRAMED2 port \$i ssh2\"; done"
-# A few more than the threshold: the SSH rate limit may drop some.
+# A few more than the fast threshold (10): the SSH rate limit may drop some,
+# and the slow rule (5 a day) may ban it before the last ones get through.
 att "for i in \$(seq 1 14); do ssh -n -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
        -o ConnectTimeout=4 guess\$i@$IP true; done >/dev/null 2>&1; true"
 banned=""
@@ -860,7 +861,7 @@ refute "the SSH guesser is cut off from SSH"     att "nc -z -w 3 $IP 22"
 check  "other machines still reach SSH"          obs "nc -z -w 3 $IP 22"
 H="$(papi GET /api/health)"
 SF="$(grep -oE '"ssh_fails":[0-9]+' <<<"$H" | cut -d: -f2)"
-[[ "${SF:-0}" -ge 10 ]] && ok "the health page counts the SSH failures ($SF)" || bad "the health page counts ${SF:-no} SSH failures"
+[[ "${SF:-0}" -ge 5 ]] && ok "the health page counts the SSH failures ($SF)" || bad "the health page counts ${SF:-no} SSH failures"
 expect "and names the attacker"                  "\"ip\":\"$AIP\"" "$H"
 expect "the reason is in the ban list"           'SSH' "$(api /api/firewall/status)"
 expect "the ban list finds it by address"        "\"ip\":\"$AIP\"" "$(api "/api/firewall/bans?q=$AIP")"
@@ -1001,6 +1002,27 @@ expect "with a reason for each refusal"            '"ok":false' "$BM"
 refute "the bulk-banned address is cut off"        obs "nc -z -w 3 $IP 22"
 expect "and unbanned at once"                      '"done":1' "$(papi POST /api/firewall/unban-many "{\"ips\":[\"$OIP\"]}")"
 check  "it can connect again"                      obs "nc -z -w 3 $IP 22"
+# The thresholds of the automatic bans: a slow SSH scanner that stays under
+# the fast rule is caught by a slower one.
+expect "the ban thresholds can be read"            '"window":1440' "$(papi GET /api/security/guard)"
+papi elevate >/dev/null
+expect "a threshold that bans on a typo is refused" '"code":"invalid"' \
+  "$(papi POST /api/security/guard '{"ssh":[{"fails":1,"window":10,"ban":15}],"panel":[{"fails":5,"window":15,"ban":15}],"probe":[{"fails":30,"window":10,"ban":15}]}')"
+expect "new thresholds are saved"                  '"fails":3,"window":60,"ban":2' \
+  "$(papi POST /api/security/guard '{"ssh":[{"fails":10,"window":10,"ban":15},{"fails":3,"window":60,"ban":2}],"panel":[{"fails":5,"window":15,"ban":15}],"probe":[{"fails":30,"window":10,"ban":15}]}')"
+expect "and audited"                               'security.guard_settings' "$(api '/api/audit?q=guard')"
+obs "for i in 1 2 3; do ssh -n -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+       -o ConnectTimeout=4 slow\$i@$IP true; sleep 4; done >/dev/null 2>&1; true"
+banned=""
+for _ in $(seq 1 20); do
+  if vps nft list set inet vpanel_ban ban4 2>/dev/null | grep -qF "$OIP"; then banned=1; break; fi
+  sleep 3
+done
+[[ -n "$banned" ]] && ok "a slow SSH scanner is banned by the slower rule" || bad "the slow SSH scanner was not banned"
+expect "the reason names the rule"                 'trong 1 giờ' "$(api "/api/firewall/bans?q=$OIP")"
+papi POST /api/firewall/unban "{\"ip\":\"$OIP\"}" >/dev/null
+check  "and it can connect again after unban"      obs "nc -z -w 3 $IP 22"
+papi POST /api/security/guard '{"ssh":[{"fails":10,"window":10,"ban":15},{"fails":5,"window":1440,"ban":1440}],"panel":[{"fails":5,"window":15,"ban":15},{"fails":10,"window":1440,"ban":1440}],"probe":[{"fails":30,"window":10,"ban":15},{"fails":100,"window":1440,"ban":1440}]}' >/dev/null
 
 # ---------------------------------------------------------------------------
 step "Operating system updates and reboot"

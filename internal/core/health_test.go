@@ -99,19 +99,19 @@ func TestSSHBanSparesTheAdministrator(t *testing.T) {
 	c := h.core
 	// The administrator signed in over SSH from this address.
 	c.recordEvent(ctx, "203.0.113.5", "ssh_login", "root", 1)
-	c.banScope(ctx, "203.0.113.5", "dò mật khẩu SSH", firewall.ScopeAll)
+	c.banScope(ctx, "203.0.113.5", "dò mật khẩu SSH", firewall.ScopeAll, 15*time.Minute)
 	var n int
 	_ = h.db.QueryRow("SELECT COUNT(*) FROM bans WHERE ip = '203.0.113.5'").Scan(&n)
 	if n != 0 {
 		t.Fatal("an administrator's address was banned")
 	}
-	c.banScope(ctx, "198.51.100.9", "dò mật khẩu SSH", firewall.ScopeAll)
+	c.banScope(ctx, "198.51.100.9", "dò mật khẩu SSH", firewall.ScopeAll, 15*time.Minute)
 	var scope int
 	if err := h.db.QueryRow("SELECT scope FROM bans WHERE ip = '198.51.100.9'").Scan(&scope); err != nil || scope != 1 {
 		t.Fatalf("scope %d, err %v", scope, err)
 	}
 	// A later panel-only ban does not narrow it.
-	c.ban(ctx, "198.51.100.9", "dò đường dẫn panel")
+	c.ban(ctx, "198.51.100.9", "dò đường dẫn panel", 15*time.Minute)
 	_ = h.db.QueryRow("SELECT scope FROM bans WHERE ip = '198.51.100.9'").Scan(&scope)
 	if scope != 1 {
 		t.Fatal("a panel ban narrowed an SSH ban")
