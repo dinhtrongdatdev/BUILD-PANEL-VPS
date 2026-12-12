@@ -3,6 +3,11 @@ name: CI
 # Every push is built and tested, including a real installation on Ubuntu.
 # Pushing a tag vX.Y.Z additionally publishes a GitHub Release, but only if
 # all of that passed: the one-line installer never serves an untested build.
+#
+# A small update may skip the installation on Ubuntu (~30 minutes): write
+# [skip ubuntu] in the tag's message (git tag -a vX.Y.Z -m "vX.Y.Z [skip ubuntu]")
+# or, for a push to main, in the commit message. Build, vet and unit tests
+# always run, and the release notes say which tests the build passed.
 
 on:
   push:
@@ -18,6 +23,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    name: Choose the tests
+    runs-on: ubuntu-24.04
+    outputs:
+      ubuntu: ${{ steps.plan.outputs.ubuntu }}
+    steps:
+      - uses: actions/checkout@v7
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          fetch-depth: 1
+      - id: plan
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          msg="${COMMIT_MSG}"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            # The checkout fetched the tag itself; its own message decides.
+            git fetch --no-tags --depth=1 origin "+${GITHUB_REF}:${GITHUB_REF}"
+            msg="$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}")"
+          fi
+          if [[ "${msg}" == *"[skip ubuntu]"* ]]; then
+            echo "ubuntu=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Cập nhật nhỏ::Bỏ qua test cài đặt trên Ubuntu ([skip ubuntu])."
+          else
+            echo "ubuntu=true" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: Build and unit tests
     runs-on: ubuntu-24.04
@@ -68,7 +100,8 @@ jobs:
   integration:
     name: Install on Ubuntu ${{ matrix.ubuntu }}
     runs-on: ubuntu-24.04
-    needs: test
+    needs: [plan, test]
+    if: needs.plan.outputs.ubuntu == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -100,8 +133,13 @@ jobs:
 
   release:
     name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, integration]
+    # A skipped installation test is a choice ([skip ubuntu]); a failed one
+    # stops the release.
+    if: >-
+      always() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.plan.result == 'success' && needs.test.result == 'success' &&
+      (needs.integration.result == 'success' || (needs.integration.result == 'skipped' && needs.plan.outputs.ubuntu == 'false'))
+    needs: [plan, test, integration]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -117,11 +155,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          UBUNTU_TESTED: ${{ needs.plan.outputs.ubuntu }}
         run: |
+          if [[ "${UBUNTU_TESTED}" == true ]]; then
+            tested="Bản này đã qua test đơn vị và test cài đặt thật trên Ubuntu 24.04 và 26.04 trong CI."
+          else
+            tested="Cập nhật nhỏ: bản này đã qua build và test đơn vị trong CI; không chạy test cài đặt trên Ubuntu."
+          fi
           gh release create "${GITHUB_REF_NAME}" \
             dist/vpanel-linux-amd64 dist/vpanel-linux-arm64 dist/install.sh dist/SHA256SUMS dist/vpanel-*-linux.tar.gz \
             --title "VPanel ${GITHUB_REF_NAME}" \
             --notes "Cài đặt: \`curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/deploy/install.sh | sudo bash\`
 
-          Bản này đã qua test đơn vị và test cài đặt thật trên Ubuntu 24.04 và 26.04 trong CI." \
+          ${tested}" \
             --verify-tag
