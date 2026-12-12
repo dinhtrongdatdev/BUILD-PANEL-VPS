@@ -17,6 +17,7 @@ import { toast } from '../state/toast'
 import { dateTime } from '../utils/format'
 import SiteDanger from './websites/SiteDanger.vue'
 import SiteNginx from './websites/SiteNginx.vue'
+import SitePhpCard from './websites/SitePhpCard.vue'
 import SiteSettingsCard from './websites/SiteSettingsCard.vue'
 import SiteSsl from './websites/SiteSsl.vue'
 import SiteSslBadge from './websites/SiteSslBadge.vue'
@@ -190,6 +191,22 @@ const LOG_SOURCES: LogSource[] = [
   },
 ]
 
+const PHP_LOG_SOURCES: LogSource[] = [
+  {
+    id: 'php',
+    label: 'Lỗi PHP',
+    subtitle: 'Lỗi và cảnh báo do mã PHP của website ghi (error_log); không hiện cho khách truy cập.',
+    empty: 'Chưa có lỗi PHP nào được ghi lại.',
+  },
+  {
+    id: 'slow',
+    label: 'Yêu cầu PHP chậm',
+    subtitle: 'Yêu cầu chạy quá 5 giây, kèm chỗ trong mã đang chạy lúc đó (slowlog của php-fpm).',
+    empty: 'Chưa có yêu cầu chậm nào.',
+  },
+]
+const logSources = computed(() => (site.value?.kind === 'php' ? [...LOG_SOURCES, ...PHP_LOG_SOURCES] : LOG_SOURCES))
+
 const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
 </script>
 
@@ -307,11 +324,11 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
                 </dd>
               </div>
               <div>
-                <dt>{{ site.kind === 'static' ? 'Thư mục' : 'Gửi tới' }}</dt>
+                <dt>{{ site.kind === 'static' || site.kind === 'php' ? 'Thư mục' : 'Gửi tới' }}</dt>
                 <dd>
                   <code class="target">{{ site.target || '–' }}</code>
                   <RouterLink
-                    v-if="site.kind === 'static' && site.target"
+                    v-if="(site.kind === 'static' || site.kind === 'php') && site.target"
                     class="side-link"
                     :to="{ name: 'files', query: { path: site.target } }"
                   >
@@ -338,6 +355,8 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
               </div>
             </dl>
           </BaseCard>
+
+          <SitePhpCard v-if="site.kind === 'php'" :site="site" @changed="refresh" />
 
           <div class="grid">
             <SiteSettingsCard
@@ -374,7 +393,7 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
           :key="`logs-${site.name}`"
           :load="loadLogs"
           :label="`Nhật ký của ${main}`"
-          :sources="LOG_SOURCES"
+          :sources="logSources"
           writer="nginx"
         />
       </div>

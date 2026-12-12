@@ -32,7 +32,7 @@ func TestSites(t *testing.T) {
 		"root outside":    {Domains: []string{"b.com"}, Kind: "static", Root: "/etc"},
 		"bad upstream":    {Domains: []string{"b.com"}, Kind: "proxy", Upstream: "file:///etc/passwd"},
 		"unknown project": {Domains: []string{"b.com"}, Kind: "project", Project: "nope"},
-		"unknown kind":    {Domains: []string{"b.com"}, Kind: "php"},
+		"unknown kind":    {Domains: []string{"b.com"}, Kind: "perl"},
 		"bad name":        {Name: "Bad Name", Domains: []string{"b.com"}, Kind: "static"},
 	} {
 		if _, err := c.sitesCreate(ctx, call, &bad); err == nil {

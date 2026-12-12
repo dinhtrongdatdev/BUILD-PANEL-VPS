@@ -104,6 +104,20 @@ func Compute(hw Hardware, profile Profile) Plan {
 	default:
 		php.MaxChildren = 4
 	}
+	// ---- PHP websites: each runs its own php-fpm ----
+	php.PM = "ondemand"
+	switch {
+	case mem < 1500:
+		php.SiteMaxChildren, php.SiteMemoryLimitMB, php.OpcacheMB = 4, 128, 64
+	case mem < 3000:
+		php.SiteMaxChildren, php.SiteMemoryLimitMB, php.OpcacheMB = 6, 256, 96
+	case mem < 6000:
+		php.SiteMaxChildren, php.SiteMemoryLimitMB, php.OpcacheMB, php.PM = 10, 256, 128, "dynamic"
+	case mem < 12000:
+		php.SiteMaxChildren, php.SiteMemoryLimitMB, php.OpcacheMB, php.PM = 16, 256, 192, "dynamic"
+	default:
+		php.SiteMaxChildren, php.SiteMemoryLimitMB, php.OpcacheMB, php.PM = 24, 512, 256, "dynamic"
+	}
 
 	// ---- the panel itself ----
 	pn := Panel{Argon2Threads: 1, WebMemLimitMB: 48}
@@ -166,4 +180,13 @@ func Compute(hw Hardware, profile Profile) Plan {
 		Kernel:   kn,
 		Journald: jd,
 	}
+}
+
+// PHPSiteMemoryMax is the memory cgroup limit of one PHP website: every
+// worker at its memory_limit plus OPcache and the master, never more than
+// 70% of the RAM. A runaway website is stopped by the kernel before the
+// rest of the VPS suffers.
+func PHPSiteMemoryMax(memMB, children, memoryLimitMB, opcacheMB int) int {
+	want := children*memoryLimitMB + opcacheMB + 64
+	return clamp(want, 128, max(128, memMB*7/10))
 }

@@ -39,7 +39,9 @@ const rows = computed(() =>
       job,
       /** the last install failed and nothing runs now */
       failed: !s.installed && !job && isInstallJob(s.job) && s.job.state === 'failed',
-      to: { name: 'app-detail', params: { name: s.name } },
+      /** PHP has its own page: versions are installed and removed one by one there */
+      own: s.name === 'php',
+      to: s.name === 'php' ? { name: 'app-php' } : { name: 'app-detail', params: { name: s.name } },
     }
   }),
 )
@@ -179,7 +181,7 @@ function closeJob(): void {
                   data-label="Tự chạy khi khởi động máy"
                 >
                   <ServiceBootSwitch
-                    v-if="r.s.installed"
+                    v-if="r.s.installed && !r.own"
                     compact
                     :name="r.s.name"
                     :title="r.title"
@@ -194,15 +196,19 @@ function closeJob(): void {
                     <BaseButton v-if="r.job" size="sm" @click="openJob(r.s.name, r.s.installed, r.job)">
                       Xem tiến trình
                     </BaseButton>
+                    <RouterLink v-else-if="r.own && !r.s.installed" class="btn btn-primary btn-sm" :to="r.to">
+                      <AppIcon name="download" :size="14" />
+                      <span class="btn-label">Cài đặt</span>
+                    </RouterLink>
                     <ServiceControls
-                      v-else-if="r.s.installed"
+                      v-else-if="r.s.installed && !r.own"
                       compact
                       :name="r.s.name"
                       :title="r.title"
                       :running="r.up"
                       @done="refresh"
                     />
-                    <BaseButton v-else variant="primary" size="sm" @click="installing = r.s.name">
+                    <BaseButton v-else-if="!r.s.installed" variant="primary" size="sm" @click="installing = r.s.name">
                       <template #icon><AppIcon name="download" :size="14" /></template>
                       Cài đặt
                     </BaseButton>

@@ -405,6 +405,78 @@ type PythonVersion struct {
 	Projects []string `json:"projects"`
 }
 
+// ---- PHP ----
+
+const (
+	MPHP             = "PHP.Info"         // GET  /api/php
+	MPHPInstall      = "PHP.Install"      // POST /api/php/install
+	MPHPUpgrade      = "PHP.Upgrade"      // POST /api/php/upgrade
+	MPHPUninstall    = "PHP.Uninstall"    // POST /api/php/uninstall (2FA re-check)
+	MPHPExtensions   = "PHP.Extensions"   // GET  /api/php/extensions?version=
+	MPHPExtensionSet = "PHP.ExtensionSet" // POST /api/php/extensions
+	MPHPConfig       = "PHP.Config"       // GET  /api/php/config?version=
+	MPHPConfigSet    = "PHP.ConfigSet"    // POST /api/php/config (2FA re-check)
+)
+
+// PHPInfo. Source says where packages come from; Repo whether the
+// packages.sury.org repository is configured yet. Installed: newest first.
+// Available: versions that can be installed (before the repository is
+// added, the usual list). Brotli: nginx compresses with brotli too.
+type PHPInfo struct {
+	Source    string       `json:"source"`
+	Repo      bool         `json:"repo"`
+	Installed []PHPVersion `json:"installed"`
+	Available []string     `json:"available"`
+	Job       *Job         `json:"job"`
+	Brotli    bool         `json:"brotli"`
+}
+
+// PHPVersion is an installed PHP: Minor "8.3", Version "8.3.14"; Upgrade
+// a newer release apt can install; EOL: no more security fixes from PHP;
+// Sites use it.
+type PHPVersion struct {
+	Minor   string   `json:"minor"`
+	Version string   `json:"version"`
+	Upgrade string   `json:"upgrade"`
+	EOL     bool     `json:"eol"`
+	Sites   []string `json:"sites"`
+}
+
+// PHPVersionReq.Version is a minor version ("8.3").
+type PHPVersionReq struct {
+	Version string `json:"version"`
+}
+
+// PHPExtension is one extension of a version. Builtin ones are always on.
+type PHPExtension struct {
+	Module    string `json:"module"`
+	Label     string `json:"label"`
+	Package   string `json:"package"`
+	Installed bool   `json:"installed"`
+	Enabled   bool   `json:"enabled"`
+	Builtin   bool   `json:"builtin"`
+}
+
+type PHPExtensionsResp struct {
+	Version    string         `json:"version"`
+	Extensions []PHPExtension `json:"extensions"`
+}
+
+// PHPExtensionSetReq switches an extension on (installing its package if
+// needed) or off; the websites on the version restart.
+type PHPExtensionSetReq struct {
+	Version string `json:"version"`
+	Module  string `json:"module"`
+	Enabled bool   `json:"enabled"`
+}
+
+// PHPConfigSetReq: like ServiceConfigSetReq, for one version.
+type PHPConfigSetReq struct {
+	Version string            `json:"version"`
+	Values  map[string]string `json:"values"`
+	Custom  string            `json:"custom"`
+}
+
 // PythonVersionReq.Version is a minor version ("3.13").
 type PythonVersionReq struct {
 	Version string `json:"version"`
@@ -1437,7 +1509,20 @@ const (
 	MSitesSSL    = "Sites.SSL"    // POST /api/sites/{name}/ssl
 	MSitesLogs   = "Sites.Logs"   // GET  /api/sites/{name}/logs?source=access|error&lines=&after=
 	MSitesCheck  = "Sites.Check"  // GET  /api/sites/check?domain=
+	// PHP websites: restart the website's php-fpm or empty its page cache
+	// (Action "restart" | "purge"); give its folder back to its account
+	// (2FA re-check: it changes owners of files).
+	MSitesPHPAction = "Sites.PHPAction" // POST /api/sites/{name}/php
+	MSitesFixPerms  = "Sites.FixPerms"  // POST /api/sites/{name}/fix-perms
 )
+
+// SitePHPActionReq. Action: "restart" or "purge" (the FastCGI cache).
+type SitePHPActionReq struct {
+	Name   string `json:"name"`
+	Action string `json:"action"`
+}
+
+func (r *SitePHPActionReq) SetName(n string) { r.Name = n }
 
 // SiteSettings is what the administrator sets. Kind: "static" (files from
 // Root, inside /www/wwwroot; default /www/wwwroot/<first domain>), "proxy"
@@ -1460,6 +1545,22 @@ type SiteSettings struct {
 	MaxBodyMB  int      `json:"max_body_mb"`
 	TimeoutSec int      `json:"timeout_sec"`
 	Streaming  bool     `json:"streaming"`
+	// Kind "php": files from Root, .php run by the website's own php-fpm on
+	// PHP (a minor version, "8.3"), as its own account. MaxBodyMB is also
+	// PHP's upload limit, TimeoutSec its execution limit. PHPMemoryMB
+	// (memory_limit per request) and PHPChildren (worker processes): 0 =
+	// sized for the VPS. PHPAllowExec turns the dangerous functions (exec,
+	// shell_exec, proc_open…) back on. FastCGICache caches pages for
+	// anonymous visitors for CacheMinutes (0 = 10). NoExecDirs: folders,
+	// relative to Root, where .php never runs, beside the usual upload
+	// folders.
+	PHP          string   `json:"php"`
+	PHPMemoryMB  int      `json:"php_memory_mb"`
+	PHPChildren  int      `json:"php_children"`
+	PHPAllowExec bool     `json:"php_allow_exec"`
+	FastCGICache bool     `json:"fastcgi_cache"`
+	CacheMinutes int      `json:"cache_minutes"`
+	NoExecDirs   []string `json:"noexec_dirs"`
 }
 
 func (s *SiteSettings) SetName(n string) { s.Name = n }
@@ -1492,6 +1593,35 @@ type Site struct {
 	CreatedAt int64    `json:"created_at"`
 	Cert      SiteCert `json:"cert"`
 	Job       *Job     `json:"job"`
+	// PHPState: PHP websites only.
+	PHPState *SitePHP `json:"php_state,omitempty"`
+}
+
+// SitePHP is a PHP website's php-fpm: the PHP release, its account and
+// service, the memory it uses and its limits as applied. CacheMB is the
+// size of its page cache.
+type SitePHP struct {
+	Version       string `json:"version"`
+	Installed     bool   `json:"installed"`
+	User          string `json:"user"`
+	Unit          string `json:"unit"`
+	State         string `json:"state"`
+	MemoryMB      int    `json:"memory_mb"`
+	MemoryMaxMB   int    `json:"memory_max_mb"`
+	MemoryLimitMB int    `json:"memory_limit_mb"`
+	Children      int    `json:"children"`
+	PM            string `json:"pm"`
+	CacheMB       int    `json:"cache_mb"`
+}
+
+// SitePHPDefaults: the PHP versions installed (newest first) and the
+// limits a new PHP website gets on this VPS.
+type SitePHPDefaults struct {
+	Versions      []string `json:"versions"`
+	MemoryLimitMB int      `json:"memory_limit_mb"`
+	Children      int      `json:"children"`
+	PM            string   `json:"pm"`
+	NoExecDirs    []string `json:"noexec_dirs"`
 }
 
 // WebServer is nginx's state for the Websites page. ServerIPs are this
@@ -1504,8 +1634,9 @@ type WebServer struct {
 }
 
 type SitesResp struct {
-	Sites  []Site    `json:"sites"`
-	Server WebServer `json:"server"`
+	Sites  []Site          `json:"sites"`
+	Server WebServer       `json:"server"`
+	PHP    SitePHPDefaults `json:"php"`
 }
 
 type SiteNameReq struct {
@@ -1602,7 +1733,7 @@ type SiteNginxPreviewResp struct {
 
 type SiteLogsReq struct {
 	Name   string `json:"name"`
-	Source string `json:"source"` // access (default) or error
+	Source string `json:"source"` // access (default), error; PHP websites: php (PHP errors), slow
 	Lines  int    `json:"lines"`
 	After  string `json:"after"`
 }

@@ -58,6 +58,8 @@ import type {
   ProjectLogsResp,
   ProjectSettings,
   ProjectStatus,
+  PhpExtension,
+  PhpInfo,
   PythonInfo,
   RecoveryCodesResp,
   RedisSettingsReq,
@@ -327,6 +329,14 @@ function site(s: Site): Site {
     max_body_mb: s.max_body_mb || 0,
     timeout_sec: s.timeout_sec || 0,
     streaming: !!s.streaming,
+    php: s.php || '',
+    php_memory_mb: s.php_memory_mb || 0,
+    php_children: s.php_children || 0,
+    php_allow_exec: !!s.php_allow_exec,
+    fastcgi_cache: !!s.fastcgi_cache,
+    cache_minutes: s.cache_minutes || 0,
+    noexec_dirs: list(s.noexec_dirs),
+    php_state: s.php_state ?? null,
     target: s.target || '',
     created_at: s.created_at || 0,
     cert: siteCert(s.cert),
@@ -657,6 +667,35 @@ export const api = {
   installPython: (version: string) => post<JobStartResp>('/api/python/install', { version }),
   upgradePython: (version: string) => post<JobStartResp>('/api/python/upgrade', { version }),
   uninstallPython: (version: string) => post<JobStartResp>('/api/python/uninstall', { version }),
+  php: async (opts?: RequestOptions): Promise<PhpInfo> => {
+    const r = await get<PhpInfo>('/api/php', undefined, opts)
+    return {
+      source: r.source || '',
+      repo: !!r.repo,
+      installed: list(r.installed).map((v) => ({ ...v, upgrade: v.upgrade || '', eol: !!v.eol, sites: list(v.sites) })),
+      available: list(r.available),
+      job: r.job ?? null,
+      brotli: !!r.brotli,
+    }
+  },
+  /** `version` is a minor version ("8.3"); each answers with a job. Uninstalling needs 2FA. */
+  installPhp: (version: string) => post<JobStartResp>('/api/php/install', { version }),
+  upgradePhp: (version: string) => post<JobStartResp>('/api/php/upgrade', { version }),
+  uninstallPhp: (version: string) => post<JobStartResp>('/api/php/uninstall', { version }),
+  phpExtensions: async (version: string, opts?: RequestOptions): Promise<PhpExtension[]> =>
+    list((await get<{ extensions: PhpExtension[] }>('/api/php/extensions', { version }, opts)).extensions),
+  /** Switching an extension on may install its package: a job; the version's websites restart. */
+  setPhpExtension: (version: string, module: string, enabled: boolean) =>
+    post<JobStartResp>('/api/php/extensions', { version, module, enabled }),
+  phpConfig: async (version: string, opts?: RequestOptions) =>
+    serviceConfig(await get<ServiceConfig>('/api/php/config', { version }, opts)),
+  /** Needs 2FA. php-fpm -t refuses it: the previous files stay. The version's websites reload. */
+  phpConfigSet: async (version: string, req: ServiceConfigSetReq) =>
+    serviceConfig(await post<ServiceConfig>('/api/php/config', { version, ...req })),
+  /** PHP websites: restart its php-fpm, or empty its page cache. */
+  sitePhpAction: (name: string, action: 'restart' | 'purge') => post<unknown>(siteUrl(name, '/php'), { action }),
+  /** Needs 2FA. Gives the PHP website's folder back to its own account. */
+  siteFixPerms: (name: string) => post<unknown>(siteUrl(name, '/fix-perms')),
   project: async (name: string, opts?: RequestOptions) => project(await get<Project>(projectUrl(name), undefined, opts)),
   createProject: async (settings: ProjectSettings) => project(await post<Project>('/api/projects', settings)),
   updateProject: async (name: string, settings: ProjectSettings) => project(await post<Project>(projectUrl(name), settings)),
@@ -675,7 +714,18 @@ export const api = {
   // ---- websites (nginx) ----
   sites: async (opts?: RequestOptions): Promise<SitesResp> => {
     const r = await get<SitesResp>('/api/sites', undefined, opts)
-    return { sites: list(r.sites).map(site), server: webServer(r.server) }
+    const p = r.php
+    return {
+      sites: list(r.sites).map(site),
+      server: webServer(r.server),
+      php: {
+        versions: list(p?.versions),
+        memory_limit_mb: p?.memory_limit_mb || 0,
+        children: p?.children || 0,
+        pm: p?.pm || '',
+        noexec_dirs: list(p?.noexec_dirs),
+      },
+    }
   },
   site: async (name: string, opts?: RequestOptions) => site(await get<Site>(siteUrl(name), undefined, opts)),
   /** An empty `name` is made from the first domain. */

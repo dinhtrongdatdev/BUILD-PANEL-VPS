@@ -80,6 +80,12 @@ func (m *Manager) Install(ctx context.Context, log pkgs.Log, t tuner.Nginx) erro
 	if v, ok := m.Installed(ctx); ok {
 		log.Printf("Đã cài nginx %s", v)
 	}
+	// Brotli compresses text better than gzip; optional (universe).
+	if m.pk.Candidate(ctx, brotliModule) {
+		if err := m.pk.Install(ctx, log, brotliModule); err != nil {
+			log.Printf("Không cài được module brotli (%v): chỉ nén gzip", err)
+		}
+	}
 	for _, d := range []string{SitesDir, ACMERoot, CertDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
@@ -103,6 +109,7 @@ func (m *Manager) Install(ctx context.Context, log pkgs.Log, t tuner.Nginx) erro
 	if err := m.Apply(ctx, map[string]string{
 		MainConf:                             RenderMain(t),
 		filepath.Join(SitesDir, DefaultFile): RenderDefault(m.HostOptions(ctx)),
+		BrotliConf:                           brotliFile(),
 	}); err != nil {
 		return err
 	}
@@ -117,6 +124,7 @@ func (m *Manager) ApplyMain(ctx context.Context, t tuner.Nginx) error {
 	return m.Apply(ctx, map[string]string{
 		MainConf:                             RenderMain(t),
 		filepath.Join(SitesDir, DefaultFile): RenderDefault(m.HostOptions(ctx)),
+		BrotliConf:                           brotliFile(),
 	})
 }
 
@@ -276,4 +284,61 @@ func ErrorLog(name string) string  { return filepath.Join(LogDir, name+".error.l
 func (m *Manager) Uninstall(ctx context.Context, log pkgs.Log) error {
 	_, _ = m.run.Run(ctx, "systemctl", "disable", "--now", Unit)
 	return m.pk.Remove(ctx, log, "nginx", "nginx-core", "nginx-full", "nginx-light")
+}
+
+// BrotliConf switches brotli compression on (beside gzip) when the
+// module is loaded; it is removed otherwise, or nginx -t would fail.
+const BrotliConf = "/etc/nginx/conf.d/vpanel-brotli.conf"
+
+// brotliModule is Ubuntu's package of the brotli filter (universe).
+const brotliModule = "libnginx-mod-http-brotli-filter"
+
+// BrotliLoaded reports whether the brotli filter module is enabled.
+func BrotliLoaded() bool {
+	m, _ := filepath.Glob("/etc/nginx/modules-enabled/*brotli-filter*.conf")
+	return len(m) > 0
+}
+
+// RenderBrotli is BrotliConf: the same types as gzip, level 5 (a good
+// trade between CPU and size for on-the-fly compression).
+func RenderBrotli() string {
+	return "# Managed by VPanel: brotli compression (browsers that do not support it get gzip).\n" +
+		"brotli on;\n" +
+		"brotli_comp_level 5;\n" +
+		"brotli_min_length 1024;\n" +
+		"brotli_types text/plain text/css text/xml text/javascript application/json application/javascript application/xml application/rss+xml application/wasm image/svg+xml;\n"
+}
+
+// brotliFile is the BrotliConf entry of an Apply: its text, or "" (removed).
+func brotliFile() string {
+	if BrotliLoaded() {
+		return RenderBrotli()
+	}
+	return ""
+}
+
+// EnsureBrotli installs the brotli module when the archive has it and
+// switches compression on. Without it, gzip alone stays.
+func (m *Manager) EnsureBrotli(ctx context.Context, log pkgs.Log) error {
+	if m.Dry {
+		return nil
+	}
+	if _, ok := m.Installed(ctx); !ok {
+		return nil
+	}
+	if !BrotliLoaded() {
+		if !m.pk.Candidate(ctx, brotliModule) {
+			log.Printf("Kho Ubuntu không có %s: chỉ nén gzip", brotliModule)
+			return nil
+		}
+		if err := m.pk.Install(ctx, log, brotliModule); err != nil {
+			log.Printf("Không cài được module brotli (%v): chỉ nén gzip", err)
+			return nil
+		}
+	}
+	if !BrotliLoaded() {
+		return nil
+	}
+	log.Printf("Bật nén brotli cho nginx")
+	return m.Apply(ctx, map[string]string{BrotliConf: RenderBrotli()})
 }

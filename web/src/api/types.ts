@@ -779,6 +779,34 @@ export interface PythonInfo {
   job: Job | null
 }
 
+/** An installed PHP: `eol` = no more security fixes from PHP; `sites` use it. */
+export interface PhpVersion {
+  minor: string
+  version: string
+  upgrade: string
+  eol: boolean
+  sites: string[]
+}
+
+/** PHP for PHP websites (Ứng dụng → PHP). `repo`: packages.sury.org is configured. */
+export interface PhpInfo {
+  source: string
+  repo: boolean
+  installed: PhpVersion[]
+  available: string[]
+  job: Job | null
+  brotli: boolean
+}
+
+export interface PhpExtension {
+  module: string
+  label: string
+  package: string
+  installed: boolean
+  enabled: boolean
+  builtin: boolean
+}
+
 export interface ProjectListResp {
   projects: Project[]
   defaults: ProjectDefaults
@@ -1240,8 +1268,8 @@ export type UpgradeLogResp = LogsResp
 // Every change is written, checked with nginx -t and reloaded; a failure puts
 // the previous files back and comes back as a 400 with a Vietnamese message.
 
-/** static: files from `root`; proxy: to `upstream`; project: to a Go project's port. */
-export type SiteKind = 'static' | 'proxy' | 'project'
+/** static: files from `root`; php: `root` run by the site's own php-fpm; proxy: to `upstream`; project: to a Go project's port. */
+export type SiteKind = 'static' | 'php' | 'proxy' | 'project'
 
 /** Body of create and update (on update the name comes from the URL). */
 export interface SiteSettings {
@@ -1265,6 +1293,45 @@ export interface SiteSettings {
   timeout_sec: number
   /** proxy buffering off (server-sent events, long polling) */
   streaming: boolean
+  /** php: the PHP version (minor, "8.3"); max_body_mb is also PHP's upload limit, timeout_sec its run time */
+  php: string
+  /** php: memory_limit per request, MB; 0 = sized for the VPS */
+  php_memory_mb: number
+  /** php: worker processes; 0 = sized for the VPS */
+  php_children: number
+  /** php: exec, shell_exec, proc_open… back on */
+  php_allow_exec: boolean
+  /** php: cache pages for anonymous visitors (nginx FastCGI cache) */
+  fastcgi_cache: boolean
+  /** 0 = 10 minutes */
+  cache_minutes: number
+  /** php: extra folders (relative to root) where .php never runs */
+  noexec_dirs: string[]
+}
+
+/** A PHP website's own php-fpm, as it runs. */
+export interface SitePhp {
+  /** the PHP release ("8.3.14") */
+  version: string
+  installed: boolean
+  user: string
+  unit: string
+  state: string
+  memory_mb: number
+  memory_max_mb: number
+  memory_limit_mb: number
+  children: number
+  pm: string
+  cache_mb: number
+}
+
+/** The installed PHP versions (newest first) and what a new PHP website gets on this VPS. */
+export interface SitePhpDefaults {
+  versions: string[]
+  memory_limit_mb: number
+  children: number
+  pm: string
+  noexec_dirs: string[]
 }
 
 /** "" = no certificate (HTTP only); custom = uploaded. */
@@ -1297,6 +1364,8 @@ export interface Site extends SiteSettings {
   cert: SiteCert
   /** the latest certificate job (kind "ssl"), running or not */
   job: Job | null
+  /** PHP websites only */
+  php_state?: SitePhp | null
 }
 
 /** nginx as the Websites page sees it; `server_ips` are this VPS's public addresses (for DNS). */
@@ -1310,6 +1379,7 @@ export interface WebServer {
 export interface SitesResp {
   sites: Site[]
   server: WebServer
+  php: SitePhpDefaults
 }
 
 /**

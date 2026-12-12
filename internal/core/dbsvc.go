@@ -155,12 +155,12 @@ func (c *Core) servicesList(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rp
 	}
 	rd.Job = c.jobs.Latest("install:redis")
 	rd.LogSources = logSources("redis")
-	out.Services = []rpc.Service{md, rd, c.nginxService(ctx)}
+	out.Services = []rpc.Service{md, rd, c.nginxService(ctx), c.phpService(ctx)}
 	return out, nil
 }
 
 func (c *Core) installRunning() bool {
-	for _, k := range []string{"install:mariadb", "install:redis", "install:nginx"} {
+	for _, k := range []string{"install:mariadb", "install:redis", "install:nginx", phpJobKey} {
 		if j := c.jobs.Latest(k); j != nil && j.State == "running" {
 			return true
 		}

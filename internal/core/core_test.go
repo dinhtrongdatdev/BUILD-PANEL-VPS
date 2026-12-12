@@ -963,7 +963,7 @@ func TestDatabaseServicesAreGuarded(t *testing.T) {
 
 	// Nothing is installed on a development machine.
 	sv, err := call[rpc.Empty, rpc.ServicesResp](h, rpc.MServicesList, m, &rpc.Empty{})
-	if err != nil || len(sv.Services) != 3 || sv.Services[0].Installed || sv.Services[1].State != "absent" || sv.Services[2].Name != "nginx" {
+	if err != nil || len(sv.Services) != 4 || sv.Services[0].Installed || sv.Services[1].State != "absent" || sv.Services[2].Name != "nginx" || sv.Services[3].Name != "php" || sv.Services[3].Installed {
 		t.Fatalf("services: %+v %v", sv, err)
 	}
 	st, err := call[rpc.Empty, rpc.MariaDBStatus](h, rpc.MMariaDB, m, &rpc.Empty{})

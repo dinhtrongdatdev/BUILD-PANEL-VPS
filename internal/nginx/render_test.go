@@ -105,7 +105,7 @@ func TestRenderSites(t *testing.T) {
 		"root traversal":  {Name: "a", Domains: []string{"a.com"}, Kind: KindStatic, Root: "/www/wwwroot/../../etc"},
 		"root injection":  {Name: "a", Domains: []string{"a.com"}, Kind: KindStatic, Root: "/www/wwwroot/a;include /etc/shadow"},
 		"bad upstream":    {Name: "a", Domains: []string{"a.com"}, Kind: KindProxy, Upstream: "http://a.com;evil"},
-		"unknown kind":    {Name: "a", Domains: []string{"a.com"}, Kind: "php"},
+		"unknown kind":    {Name: "a", Domains: []string{"a.com"}, Kind: "perl"},
 		"huge body limit": {Name: "a", Domains: []string{"a.com"}, Kind: KindStatic, Root: "/www/wwwroot/a", MaxBodyMB: 99999},
 	} {
 		if _, err := RenderSite(bad, old); err == nil {
@@ -138,5 +138,73 @@ func TestParseVersion(t *testing.T) {
 	}
 	if v, _ := ParseVersion("nginx version: nginx/1.25.1"); !v.http2Directive() {
 		t.Fatal("1.25.1 uses http2 on")
+	}
+}
+
+func TestRenderPHPSite(t *testing.T) {
+	s := Site{Name: "shop", Domains: []string{"shop.example.com"}, Kind: KindPHP, Root: "/www/wwwroot/shop",
+		PHPSocket: "/run/vpanel-php/shop/fpm.sock", MaxBodyMB: 128, TimeoutSec: 120, HTTPS: true, HSTS: true,
+		NoExecDirs: []string{"wp-content/cache", "uploads", "/data/"}}
+	out, err := RenderSite(s, Options{Version: Version{1, 26, 0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"root /www/wwwroot/shop;",
+		"index index.php index.html index.htm;",
+		"try_files $uri $uri/ /index.php$is_args$args;",
+		"fastcgi_pass unix:/run/vpanel-php/shop/fpm.sock;",
+		"fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;",
+		"fastcgi_param HTTP_PROXY \"\";",
+		"fastcgi_read_timeout 120s;",
+		"client_max_body_size 128m;",
+		`location ~* ^/(?:wp-content/uploads|uploads|storage|files|media|wp-content/cache|data)/.*\.(?:php[0-9]?|phtml|phar|pht)$ {`,
+		"expires 30d;",
+		"location ~ /\\.(?!well-known/) {",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "fastcgi_cache") {
+		t.Error("cache rendered while off")
+	}
+	// The upload-folder rule must come before the PHP location (regex
+	// locations match in order).
+	if strings.Index(out, "/.*\\.(?:php[0-9]?") > strings.Index(out, "location ~ \\.php$") {
+		t.Error("upload folders are checked after the PHP location")
+	}
+
+	s.FastCGICache, s.CacheMinutes = true, 30
+	out, err = RenderSite(s, Options{Version: Version{1, 26, 0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"fastcgi_cache_path /var/cache/nginx/vpanel/shop levels=1:2 keys_zone=vpanel_shop:16m",
+		"fastcgi_cache vpanel_shop;",
+		"fastcgi_cache_valid 200 301 302 30m;",
+		"fastcgi_cache_bypass $vpanel_nocache;",
+		"wordpress_logged_in",
+		"add_header X-Cache $upstream_cache_status;",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Count(out, "fastcgi_cache_path") != 1 {
+		t.Error("the cache zone must be declared once per file")
+	}
+
+	for name, bad := range map[string]Site{
+		"socket outside /run": {Name: "a", Domains: []string{"a.com"}, Kind: KindPHP, Root: "/www/wwwroot/a", PHPSocket: "/tmp/x.sock"},
+		"socket escape":       {Name: "a", Domains: []string{"a.com"}, Kind: KindPHP, Root: "/www/wwwroot/a", PHPSocket: "/run/../etc/x.sock"},
+		"root outside":        {Name: "a", Domains: []string{"a.com"}, Kind: KindPHP, Root: "/etc", PHPSocket: "/run/vpanel-php/a/fpm.sock"},
+		"noexec escape":       {Name: "a", Domains: []string{"a.com"}, Kind: KindPHP, Root: "/www/wwwroot/a", PHPSocket: "/run/vpanel-php/a/fpm.sock", NoExecDirs: []string{"../x"}},
+		"noexec regex":        {Name: "a", Domains: []string{"a.com"}, Kind: KindPHP, Root: "/www/wwwroot/a", PHPSocket: "/run/vpanel-php/a/fpm.sock", NoExecDirs: []string{"a|b"}},
+	} {
+		if _, err := RenderSite(bad, Options{}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

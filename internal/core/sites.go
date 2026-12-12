@@ -21,6 +21,7 @@ import (
 	"vpanel/internal/acme"
 	"vpanel/internal/jobs"
 	"vpanel/internal/nginx"
+	"vpanel/internal/phprt"
 	"vpanel/internal/rpc"
 	"vpanel/internal/tail"
 )
@@ -97,7 +98,7 @@ func (c *Core) saveCert(ctx context.Context, name string, cert rpc.SiteCert) err
 // target is where a site's requests go.
 func (c *Core) siteTarget(ctx context.Context, s rpc.SiteSettings) (string, error) {
 	switch s.Kind {
-	case nginx.KindStatic:
+	case nginx.KindStatic, nginx.KindPHP:
 		return s.Root, nil
 	case nginx.KindProxy:
 		return s.Upstream, nil
@@ -131,9 +132,15 @@ func (c *Core) renderPanelSite(ctx context.Context, r siteRow) (string, error) {
 	ns := nginx.Site{Name: r.s.Name, Domains: r.s.Domains, Kind: r.s.Kind, HTTPS: r.cert.Mode != "",
 		ForceHTTPS: r.s.ForceHTTPS, HSTS: r.s.HSTS, MaxBodyMB: r.s.MaxBodyMB, TimeoutSec: r.s.TimeoutSec, Streaming: r.s.Streaming,
 		CustomServer: r.ng.Server, CustomLocation: r.ng.Location}
-	if r.s.Kind == nginx.KindStatic {
+	switch r.s.Kind {
+	case nginx.KindStatic:
 		ns.Root = target
-	} else {
+	case nginx.KindPHP:
+		ns.Root, ns.PHPSocket, ns.FastCGICache, ns.CacheMinutes, ns.NoExecDirs =
+			target, phprt.Socket(r.s.Name), r.s.FastCGICache, r.s.CacheMinutes, r.s.NoExecDirs
+		// PHP's own limit stops a script first; nginx waits a little longer.
+		ns.TimeoutSec = c.sitePHP(ctx, r.s).TimeoutSec + 10
+	default:
 		ns.Upstream = target
 	}
 	return nginx.RenderSite(ns, c.web.HostOptions(ctx))
@@ -180,6 +187,34 @@ func (c *Core) normalizeSite(ctx context.Context, s rpc.SiteSettings, existing s
 			s.Root = nginx.WebRoot + "/" + doms[0]
 		}
 		s.Upstream, s.Project = "", ""
+	case nginx.KindPHP:
+		if strings.TrimSpace(s.Root) == "" {
+			s.Root = nginx.WebRoot + "/" + doms[0]
+		}
+		s.Upstream, s.Project, s.Streaming = "", "", false
+		if !phprt.ValidMinor(s.PHP) {
+			return s, rpc.Invalid("Hãy chọn phiên bản PHP cho website")
+		}
+		if !c.php.IsInstalled(s.PHP) && !c.dev {
+			return s, rpc.Invalid("Chưa cài PHP " + s.PHP + ": cài trong Ứng dụng → PHP trước")
+		}
+		if s.PHPMemoryMB != 0 && (s.PHPMemoryMB < 32 || s.PHPMemoryMB > 4096) {
+			return s, rpc.Invalid("Giới hạn RAM mỗi yêu cầu PHP phải từ 32 đến 4096 MB")
+		}
+		if s.PHPChildren < 0 || s.PHPChildren > 256 {
+			return s, rpc.Invalid("Số tiến trình PHP phải từ 1 đến 256")
+		}
+		if s.TimeoutSec != 0 && (s.TimeoutSec < 5 || s.TimeoutSec > 3600) {
+			return s, rpc.Invalid("Thời gian chạy tối đa của PHP phải từ 5 đến 3600 giây")
+		}
+		if s.CacheMinutes < 0 || s.CacheMinutes > 1440 {
+			return s, rpc.Invalid("Thời gian giữ cache phải từ 1 đến 1440 phút")
+		}
+		dirs, err := nginx.NormalizeNoExec(s.NoExecDirs)
+		if err != nil {
+			return s, rpc.Invalid(err.Error())
+		}
+		s.NoExecDirs = dirs
 	case nginx.KindProxy:
 		u, err := nginx.NormalizeUpstream(s.Upstream)
 		if err != nil {
@@ -192,7 +227,11 @@ func (c *Core) normalizeSite(ctx context.Context, s rpc.SiteSettings, existing s
 		}
 		s.Root, s.Upstream = "", ""
 	default:
-		return s, rpc.Invalid("Loại website phải là static, proxy hoặc project")
+		return s, rpc.Invalid("Loại website phải là static, php, proxy hoặc project")
+	}
+	if s.Kind != nginx.KindPHP {
+		s.PHP, s.PHPMemoryMB, s.PHPChildren, s.PHPAllowExec = "", 0, 0, false
+		s.FastCGICache, s.CacheMinutes, s.NoExecDirs = false, 0, nil
 	}
 	// Every domain belongs to one site only.
 	all, err := c.allSites(ctx)
@@ -211,7 +250,8 @@ func (c *Core) normalizeSite(ctx context.Context, s rpc.SiteSettings, existing s
 	}
 	// Let the renderer check the rest (paths, sizes, timeouts).
 	if _, err := nginx.RenderSite(nginx.Site{Name: s.Name, Domains: s.Domains, Kind: s.Kind, Root: s.Root,
-		Upstream: firstNonEmpty(s.Upstream, "http://127.0.0.1:1"), MaxBodyMB: s.MaxBodyMB, TimeoutSec: s.TimeoutSec}, nginx.Options{}); err != nil {
+		Upstream: firstNonEmpty(s.Upstream, "http://127.0.0.1:1"), MaxBodyMB: s.MaxBodyMB, TimeoutSec: s.TimeoutSec,
+		PHPSocket: phprt.Socket(s.Name), NoExecDirs: s.NoExecDirs, CacheMinutes: s.CacheMinutes}, nginx.Options{}); err != nil {
 		return s, rpc.Invalid(err.Error())
 	}
 	return s, nil
@@ -234,7 +274,24 @@ func (c *Core) siteView(ctx context.Context, r siteRow) rpc.Site {
 		v.Cert.Domains = []string{}
 	}
 	v.Job = c.jobs.Latest(certJobKeyBase + r.s.Name)
+	if v.NoExecDirs == nil {
+		v.NoExecDirs = []string{}
+	}
+	if r.s.Kind == nginx.KindPHP {
+		v.PHPState = c.sitePHPState(ctx, r.s)
+	}
 	return v
+}
+
+// sitePHPDefaults: what the form offers for a new PHP website.
+func (c *Core) sitePHPDefaults(ctx context.Context) rpc.SitePHPDefaults {
+	p := c.phpPlan()
+	out := rpc.SitePHPDefaults{Versions: []string{}, MemoryLimitMB: p.SiteMemoryLimitMB, Children: p.SiteMaxChildren,
+		PM: p.PM, NoExecDirs: nginx.DefaultNoExecDirs}
+	for _, v := range c.php.Installed(ctx) {
+		out.Versions = append(out.Versions, v.Minor)
+	}
+	return out
 }
 
 // serverIPs are this machine's global addresses.
@@ -275,7 +332,7 @@ func (c *Core) sitesList(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.S
 	if err != nil {
 		return nil, err
 	}
-	out := &rpc.SitesResp{Sites: []rpc.Site{}, Server: c.webServer(ctx)}
+	out := &rpc.SitesResp{Sites: []rpc.Site{}, Server: c.webServer(ctx), PHP: c.sitePHPDefaults(ctx)}
 	for _, r := range all {
 		out.Sites = append(out.Sites, c.siteView(ctx, r))
 	}
@@ -293,10 +350,14 @@ func (c *Core) sitesGet(ctx context.Context, _ *rpc.Call, req *rpc.SiteNameReq) 
 
 // prepareRoot creates a static site's folder with a placeholder page.
 func (c *Core) prepareRoot(s rpc.SiteSettings) {
-	if s.Kind != nginx.KindStatic || c.dev {
+	if (s.Kind != nginx.KindStatic && s.Kind != nginx.KindPHP) || c.dev {
 		return
 	}
 	if err := c.fs.MkdirAll(s.Root); err != nil {
+		return
+	}
+	if s.Kind == nginx.KindPHP {
+		c.preparePHPRoot(s)
 		return
 	}
 	idx := s.Root + "/index.html"
@@ -328,14 +389,28 @@ func (c *Core) sitesCreate(ctx context.Context, call *rpc.Call, req *rpc.SiteSet
 		return nil, rpc.Invalid(err.Error())
 	}
 	c.prepareRoot(s)
+	if s.Kind == nginx.KindPHP {
+		if err := c.applySitePHP(ctx, s, true); err != nil {
+			c.record(ctx, call, "site.create", s.Name, firstLineOf(err), false)
+			c.dropSitePHP(ctx, s)
+			return nil, rpc.Invalid(err.Error())
+		}
+	}
+	undoPHP := func() {
+		if s.Kind == nginx.KindPHP {
+			c.dropSitePHP(ctx, s)
+		}
+	}
 	if err := c.web.Apply(ctx, map[string]string{nginx.SiteFile(s.Name): conf}); err != nil {
 		c.record(ctx, call, "site.create", s.Name, firstLineOf(err), false)
+		undoPHP()
 		return nil, rpc.Invalid(err.Error())
 	}
 	b, _ := json.Marshal(s)
 	if _, err := c.db.ExecContext(ctx, "INSERT INTO sites(name, settings, cert, created_at) VALUES(?, ?, '{}', ?)",
 		s.Name, string(b), r.created); err != nil {
 		_ = c.web.Apply(ctx, map[string]string{nginx.SiteFile(s.Name): ""})
+		undoPHP()
 		return nil, err
 	}
 	c.record(ctx, call, "site.create", s.Name, strings.Join(s.Domains, ", ")+" → "+s.Kind, true)
@@ -362,9 +437,33 @@ func (c *Core) sitesUpdate(ctx context.Context, call *rpc.Call, req *rpc.SiteSet
 		return nil, rpc.Invalid(err.Error())
 	}
 	c.prepareRoot(s)
+	wasPHP, isPHP := r.s.Kind == nginx.KindPHP, s.Kind == nginx.KindPHP
+	if isPHP {
+		if err := c.applySitePHP(ctx, s, !wasPHP || r.s.Root != s.Root); err != nil {
+			c.record(ctx, call, "site.update", s.Name, firstLineOf(err), false)
+			if wasPHP {
+				_ = c.applySitePHP(ctx, r.s, false)
+			}
+			return nil, rpc.Invalid(err.Error())
+		}
+	}
 	if err := c.web.Apply(ctx, map[string]string{nginx.SiteFile(s.Name): conf}); err != nil {
 		c.record(ctx, call, "site.update", s.Name, firstLineOf(err), false)
+		if wasPHP {
+			_ = c.applySitePHP(ctx, r.s, false)
+		} else if isPHP {
+			c.dropSitePHP(ctx, s)
+		}
 		return nil, rpc.Invalid(err.Error())
+	}
+	if wasPHP && (!isPHP || r.s.Root != s.Root) {
+		// The old folder is not the website's any more.
+		if !isPHP {
+			c.dropSitePHP(ctx, r.s)
+		} else if !c.dev {
+			_ = c.fs.ChownTree(r.s.Root, 0, 0)
+			_ = os.Chmod(c.apps.ExecPath(r.s.Root), 0o755)
+		}
 	}
 	b, _ := json.Marshal(s)
 	if _, err := c.db.ExecContext(ctx, "UPDATE sites SET settings = ? WHERE name = ?", string(b), s.Name); err != nil {
@@ -388,7 +487,10 @@ func (c *Core) sitesDelete(ctx context.Context, call *rpc.Call, req *rpc.SiteDel
 	if !c.dev {
 		_ = os.RemoveAll(nginx.SiteCertDir(r.s.Name))
 	}
-	if req.DeleteFiles && r.s.Kind == nginx.KindStatic && r.s.Root != nginx.WebRoot {
+	if r.s.Kind == nginx.KindPHP {
+		c.dropSitePHP(ctx, r.s)
+	}
+	if req.DeleteFiles && (r.s.Kind == nginx.KindStatic || r.s.Kind == nginx.KindPHP) && r.s.Root != nginx.WebRoot {
 		if err := c.fs.Delete(&rpc.FileDeleteReq{Paths: []string{r.s.Root}}); err != nil {
 			c.log.Warn("site files not moved to the recycle bin", "site", r.s.Name, "err", err)
 		}
@@ -701,10 +803,15 @@ func (c *Core) sitesLogs(ctx context.Context, _ *rpc.Call, req *rpc.SiteLogsReq)
 		return nil, err
 	}
 	p := nginx.AccessLog(r.s.Name)
-	if req.Source == "error" {
+	switch {
+	case req.Source == "error":
 		p = nginx.ErrorLog(r.s.Name)
-	} else if req.Source != "" && req.Source != "access" {
-		return nil, rpc.Invalid("Nguồn nhật ký phải là access hoặc error")
+	case req.Source == "php" && r.s.Kind == nginx.KindPHP:
+		p = phprt.ErrorLog(r.s.Name)
+	case req.Source == "slow" && r.s.Kind == nginx.KindPHP:
+		p = phprt.SlowLog(r.s.Name)
+	case req.Source != "" && req.Source != "access":
+		return nil, rpc.Invalid("Nguồn nhật ký không hợp lệ")
 	}
 	if !tail.ValidCursor(req.After) {
 		return nil, rpc.Invalid("Con trỏ nhật ký không hợp lệ")
@@ -716,7 +823,12 @@ func (c *Core) sitesLogs(ctx context.Context, _ *rpc.Call, req *rpc.SiteLogsReq)
 	out := &rpc.ServiceLogsResp{Entries: make([]rpc.LogEntry, 0, len(got)), Cursor: cursor}
 	for _, l := range got {
 		pri := 6
-		if req.Source == "error" {
+		if req.Source == "php" {
+			pri = 4
+			if strings.Contains(l, "Fatal error") || strings.Contains(l, "Parse error") {
+				pri = 3
+			}
+		} else if req.Source == "error" {
 			pri = 3
 			if strings.Contains(l, "[warn]") || strings.Contains(l, "[notice]") {
 				pri = 4

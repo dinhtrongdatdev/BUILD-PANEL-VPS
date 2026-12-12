@@ -30,6 +30,7 @@ import (
 	"vpanel/internal/jobs"
 	"vpanel/internal/mariadb"
 	"vpanel/internal/nginx"
+	"vpanel/internal/phprt"
 	"vpanel/internal/pyrt"
 	"vpanel/internal/redisd"
 	"vpanel/internal/rpc"
@@ -72,6 +73,7 @@ type Core struct {
 	banCap      *rateCap
 	apps        *goapp.Manager
 	py          *pyrt.Manager
+	php         *phprt.Manager
 	jobs        *jobs.Manager
 	maria       *mariadb.Manager
 	redis       *redisd.Manager
@@ -93,10 +95,10 @@ type Core struct {
 
 // NewRunner returns the command runner with every program the core may start.
 func NewRunner() *execx.Runner {
-	return execx.New("nft", "systemctl", "systemd-run", "sshd", "ss", "sysctl",
+	return execx.New(append([]string{"nft", "systemctl", "systemd-run", "sshd", "ss", "sysctl",
 		"useradd", "userdel", "usermod", "ufw", "swapon", "mkswap", "fallocate", "journalctl",
 		"apt-get", "apt-cache", "dpkg-query", "gpg", "chown", "mariadb", "mariadb-dump", "mariadb-upgrade",
-		"passwd", "chpasswd", "nginx")
+		"passwd", "chpasswd", "nginx"}, phprt.Programs()...)...)
 }
 
 // New builds a Core on an open database.
@@ -135,6 +137,7 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 	// units; only files under the development directory.
 	c.apps = goapp.NewManager(run, fsm, paths.AppEnvDir(), runtime.GOARCH, dev)
 	c.py = pyrt.New(run, runtime.GOARCH, dev)
+	c.php = phprt.New(run, dev)
 	c.jobs = jobs.New(ctx, log)
 	c.maria = mariadb.NewManager(run, filepath.Join(paths.DataDir, "backups", "mariadb"))
 	c.redis = redisd.NewManager(run)
@@ -383,6 +386,18 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MPythonInstall, rpc.LevelSession, c.pythonInstall)
 	rpc.Register(s, rpc.MPythonUpgrade, rpc.LevelSession, c.pythonUpgrade)
 	rpc.Register(s, rpc.MPythonUninstall, rpc.LevelElevated, c.pythonUninstall)
+	// PHP: installing extensions and versions is like Python's; removing a
+	// version and changing php.ini need the 2FA re-check.
+	rpc.Register(s, rpc.MPHP, rpc.LevelSession, c.phpInfo)
+	rpc.Register(s, rpc.MPHPInstall, rpc.LevelSession, c.phpInstall)
+	rpc.Register(s, rpc.MPHPUpgrade, rpc.LevelSession, c.phpUpgrade)
+	rpc.Register(s, rpc.MPHPUninstall, rpc.LevelElevated, c.phpUninstall)
+	rpc.Register(s, rpc.MPHPExtensions, rpc.LevelSession, c.phpExtensions)
+	rpc.Register(s, rpc.MPHPExtensionSet, rpc.LevelSession, c.phpExtensionSet)
+	rpc.Register(s, rpc.MPHPConfig, rpc.LevelSession, c.phpConfig)
+	rpc.Register(s, rpc.MPHPConfigSet, rpc.LevelElevated, c.phpConfigSet)
+	rpc.Register(s, rpc.MSitesPHPAction, rpc.LevelSession, c.sitesPHPAction)
+	rpc.Register(s, rpc.MSitesFixPerms, rpc.LevelElevated, c.sitesFixPerms)
 	rpc.Register(s, rpc.MRedisUsers, rpc.LevelSession, c.redisUsers)
 	rpc.Register(s, rpc.MRedisUserSet, rpc.LevelElevated, c.redisUserSet)
 	rpc.Register(s, rpc.MRedisUserDelete, rpc.LevelElevated, c.redisUserDelete)

@@ -11,6 +11,10 @@ export const MAX_BODY_MB = 10240
 export const MAX_TIMEOUT_SEC = 86400
 export const DEFAULT_BODY_MB = 64
 export const DEFAULT_TIMEOUT_SEC = 60
+/** PHP's run time: 5 s to an hour */
+export const PHP_MAX_TIMEOUT_SEC = 3600
+export const MAX_CACHE_MINUTES = 1440
+export const DEFAULT_CACHE_MINUTES = 10
 
 /** Numbers are kept as typed text so that "abc" can be reported. */
 export interface SiteForm {
@@ -25,6 +29,16 @@ export interface SiteForm {
   maxBody: string
   timeout: string
   streaming: boolean
+  /** PHP websites */
+  php: string
+  /** "" or "0" = sized for the VPS */
+  phpMemory: string
+  phpChildren: string
+  phpAllowExec: boolean
+  fastcgiCache: boolean
+  cacheMinutes: string
+  /** one folder per line, relative to the website's folder */
+  noExecDirs: string
 }
 
 export interface SiteFormErrors {
@@ -35,15 +49,34 @@ export interface SiteFormErrors {
   project: string
   maxBody: string
   timeout: string
+  php: string
+  phpMemory: string
+  phpChildren: string
+  cacheMinutes: string
+  noExecDirs: string
 }
 
 export function emptySiteErrors(): SiteFormErrors {
-  return { name: '', domains: '', root: '', upstream: '', project: '', maxBody: '', timeout: '' }
+  return {
+    name: '',
+    domains: '',
+    root: '',
+    upstream: '',
+    project: '',
+    maxBody: '',
+    timeout: '',
+    php: '',
+    phpMemory: '',
+    phpChildren: '',
+    cacheMinutes: '',
+    noExecDirs: '',
+  }
 }
 
 export interface SitePreset {
   kind?: SiteKind
   project?: string
+  php?: string
 }
 
 export function formForNewSite(preset: SitePreset = {}): SiteForm {
@@ -57,11 +90,18 @@ export function formForNewSite(preset: SitePreset = {}): SiteForm {
     maxBody: '0',
     timeout: '0',
     streaming: false,
+    php: preset.php ?? '',
+    phpMemory: '0',
+    phpChildren: '0',
+    phpAllowExec: false,
+    fastcgiCache: false,
+    cacheMinutes: '0',
+    noExecDirs: '',
   }
 }
 
 function asKind(k: string): SiteKind {
-  return k === 'proxy' || k === 'project' ? k : 'static'
+  return k === 'proxy' || k === 'project' || k === 'php' ? k : 'static'
 }
 
 export function formFromSite(s: Site): SiteForm {
@@ -75,17 +115,56 @@ export function formFromSite(s: Site): SiteForm {
     maxBody: String(s.max_body_mb),
     timeout: String(s.timeout_sec),
     streaming: s.streaming,
+    php: s.php,
+    phpMemory: String(s.php_memory_mb),
+    phpChildren: String(s.php_children),
+    phpAllowExec: s.php_allow_exec,
+    fastcgiCache: s.fastcgi_cache,
+    cacheMinutes: String(s.cache_minutes),
+    noExecDirs: s.noexec_dirs.join('\n'),
   }
 }
 
 /** What the server stores for a site (bar the HTTPS switches), as one comparable string. */
 export function siteSettingsKey(s: SiteSettings): string {
-  return JSON.stringify([s.domains, s.kind, s.root, s.upstream, s.project, s.max_body_mb, s.timeout_sec, s.streaming])
+  return JSON.stringify([
+    s.domains,
+    s.kind,
+    s.root,
+    s.upstream,
+    s.project,
+    s.max_body_mb,
+    s.timeout_sec,
+    s.streaming,
+    s.php,
+    s.php_memory_mb,
+    s.php_children,
+    s.php_allow_exec,
+    s.fastcgi_cache,
+    s.cache_minutes,
+    s.noexec_dirs,
+  ])
 }
 
 /** The form as typed, as one comparable string (to tell whether it was edited). */
 export function siteFormKey(f: SiteForm): string {
-  return JSON.stringify([f.domains, f.kind, f.root, f.upstream, f.project, f.maxBody, f.timeout, f.streaming])
+  return JSON.stringify([
+    f.domains,
+    f.kind,
+    f.root,
+    f.upstream,
+    f.project,
+    f.maxBody,
+    f.timeout,
+    f.streaming,
+    f.php,
+    f.phpMemory,
+    f.phpChildren,
+    f.phpAllowExec,
+    f.fastcgiCache,
+    f.cacheMinutes,
+    f.noExecDirs,
+  ])
 }
 
 // ---- domains ----
@@ -243,9 +322,19 @@ export function validateSiteForm(
   let root = ''
   let upstream = ''
   let project = ''
-  if (kind === 'static') {
+  let noExec: string[] = []
+  if (kind === 'static' || kind === 'php') {
     root = cleanPath(f.root)
     if (root) errors.root = rootError(root)
+  }
+  if (kind === 'static') {
+    // the folder is all a static site needs
+  } else if (kind === 'php') {
+    if (!f.php) errors.php = 'Chọn phiên bản PHP (cài trong Ứng dụng → PHP nếu chưa có).'
+    noExec = parseNoExec(f.noExecDirs)
+    const bad = noExec.find((d) => !NOEXEC.test(d) || d.split('/').includes('..'))
+    if (bad) errors.noExecDirs = `Thư mục không hợp lệ: ${bad} (đường dẫn tương đối, chỉ chữ, số, . _ - và /).`
+    else if (noExec.length > 20) errors.noExecDirs = 'Tối đa 20 thư mục.'
   } else if (kind === 'proxy') {
     const u = normalizeUpstream(f.upstream)
     upstream = u.value
@@ -259,14 +348,31 @@ export function validateSiteForm(
   if (maxBody === null || maxBody > MAX_BODY_MB) {
     errors.maxBody = `Nhập số MB nguyên từ 0 đến ${MAX_BODY_MB} (0 = ${DEFAULT_BODY_MB} MB).`
   }
-  // the timeout only matters for proxied requests: a static site keeps 0
+  // the timeout only matters for proxied requests and PHP: a static site keeps 0
   const timeout = kind === 'static' ? 0 : uint(f.timeout)
-  if (timeout === null || timeout > MAX_TIMEOUT_SEC) {
+  if (kind === 'php') {
+    if (timeout === null || (timeout !== 0 && (timeout < 5 || timeout > PHP_MAX_TIMEOUT_SEC))) {
+      errors.timeout = `Nhập số giây từ 5 đến ${PHP_MAX_TIMEOUT_SEC} (0 = ${DEFAULT_TIMEOUT_SEC} giây).`
+    }
+  } else if (timeout === null || timeout > MAX_TIMEOUT_SEC) {
     errors.timeout = `Nhập số giây nguyên từ 0 đến ${MAX_TIMEOUT_SEC} (0 = ${DEFAULT_TIMEOUT_SEC} giây).`
+  }
+  const php = kind === 'php'
+  const phpMemory = php ? uint(f.phpMemory || '0') : 0
+  if (phpMemory === null || (phpMemory !== 0 && (phpMemory < 32 || phpMemory > 4096))) {
+    errors.phpMemory = 'Nhập số MB từ 32 đến 4096 (0 = theo VPS).'
+  }
+  const phpChildren = php ? uint(f.phpChildren || '0') : 0
+  if (phpChildren === null || phpChildren > 256) errors.phpChildren = 'Nhập số từ 1 đến 256 (0 = theo VPS).'
+  const cacheMinutes = php && f.fastcgiCache ? uint(f.cacheMinutes || '0') : 0
+  if (cacheMinutes === null || cacheMinutes > MAX_CACHE_MINUTES) {
+    errors.cacheMinutes = `Nhập số phút từ 1 đến ${MAX_CACHE_MINUTES} (0 = ${DEFAULT_CACHE_MINUTES} phút).`
   }
 
   const invalid = Object.values(errors).some(Boolean)
-  if (invalid || maxBody === null || timeout === null) return null
+  if (invalid || maxBody === null || timeout === null || phpMemory === null || phpChildren === null || cacheMinutes === null) {
+    return null
+  }
 
   return {
     name,
@@ -279,6 +385,25 @@ export function validateSiteForm(
     hsts: https.hsts,
     max_body_mb: maxBody,
     timeout_sec: timeout,
-    streaming: kind !== 'static' && f.streaming,
+    streaming: (kind === 'proxy' || kind === 'project') && f.streaming,
+    php: php ? f.php : '',
+    php_memory_mb: phpMemory,
+    php_children: phpChildren,
+    php_allow_exec: php && f.phpAllowExec,
+    fastcgi_cache: php && f.fastcgiCache,
+    cache_minutes: cacheMinutes,
+    noexec_dirs: php ? noExec : [],
   }
+}
+
+const NOEXEC = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}(\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}){0,7}$/
+
+/** One folder per line (commas work too), without leading or trailing slashes. */
+export function parseNoExec(text: string): string[] {
+  const out: string[] = []
+  for (const raw of text.split(/[\n,]+/)) {
+    const d = raw.trim().replace(/^\/+|\/+$/g, '')
+    if (d && !out.includes(d)) out.push(d)
+  }
+  return out
 }

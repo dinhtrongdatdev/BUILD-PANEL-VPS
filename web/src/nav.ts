@@ -59,6 +59,7 @@ export const navItems: NavItem[] = [
     component: () => import('./pages/AppsPage.vue'),
     subPages: [
       { name: 'app-python', path: 'apps/python', component: () => import('./pages/PythonPage.vue') },
+      { name: 'app-php', path: 'apps/php', component: () => import('./pages/PhpPage.vue') },
       { name: 'app-detail', path: 'apps/:name', component: () => import('./pages/AppDetailPage.vue') },
     ],
   },

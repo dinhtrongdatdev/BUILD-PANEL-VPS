@@ -34,6 +34,11 @@ func (c *Core) unitOf(ctx context.Context, name string) string {
 		if _, ok := c.web.Installed(ctx); ok {
 			return nginx.Unit
 		}
+	case "php":
+		// Every PHP website's php-fpm (journalctl takes the pattern).
+		if len(c.php.Installed(ctx)) > 0 {
+			return "vpanel-php-*.service"
+		}
 	}
 	return ""
 }
@@ -49,11 +54,15 @@ func logSources(name string) []string {
 		return []string{"journal", "slow"}
 	case "nginx":
 		return []string{"journal", "error"}
+	case "php":
+		return []string{"journal"}
 	}
 	return []string{"journal", "file"}
 }
 
-func knownService(name string) bool { return name == "mariadb" || name == "redis" || name == "nginx" }
+func knownService(name string) bool {
+	return name == "mariadb" || name == "redis" || name == "nginx" || name == "php"
+}
 
 // ---- logs ----
 
@@ -256,6 +265,9 @@ func overridesText(v map[string]string) string {
 // ---- uninstall ----
 
 func (c *Core) serviceUninstall(ctx context.Context, call *rpc.Call, req *rpc.ServiceUninstallReq) (*rpc.JobStartResp, error) {
+	if req.Name == "php" {
+		return nil, rpc.Invalid("PHP được gỡ theo từng phiên bản trong Ứng dụng → PHP")
+	}
 	if c.installRunning() {
 		return nil, errJobBusy
 	}

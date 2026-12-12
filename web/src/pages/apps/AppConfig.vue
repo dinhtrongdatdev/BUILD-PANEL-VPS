@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, reactive, ref, shallowRef } from 'vue'
 import { api } from '../../api'
 import { errorMessage, isHandled } from '../../api/http'
-import type { ConfigParam, ServiceConfig, ServiceInfo } from '../../api/types'
+import type { ConfigParam, ServiceConfig, ServiceConfigSetReq, ServiceInfo } from '../../api/types'
 import AlertBox from '../../components/ui/AlertBox.vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
@@ -13,21 +13,31 @@ import SkeletonBlock from '../../components/ui/SkeletonBlock.vue'
 import { confirmDialog } from '../../state/confirm'
 import { toast } from '../../state/toast'
 import { num } from '../../utils/format'
-import { appTitle } from './catalog'
+import { appTitle, type ConfigSource } from './catalog'
 
 // "Cấu hình" of an app: a form built from the parameters the server describes
 // (each one automatic unless overridden), extra raw configuration in the code
 // editor, and the file the panel generates, read-only. Saving restarts the
 // service; when it does not come back the server restores the old
 // configuration and says why.
-const props = defineProps<{ service: ServiceInfo }>()
+const props = defineProps<{ service?: ServiceInfo; source?: ConfigSource }>()
 const emit = defineEmits<{ saved: [] }>()
 
 // CodeMirror is a chunk of its own, loaded with this tab.
 const CodeEditor = defineAsyncComponent(() => import('../files/CodeEditor.vue'))
 type EditorHandle = { getValue: () => string; markSaved: () => void; setValue: (text: string) => void }
 
-const title = computed(() => appTitle(props.service))
+const title = computed(() => props.source?.title ?? (props.service ? appTitle(props.service) : ''))
+
+function loadConfig(): Promise<ServiceConfig> {
+  if (props.source) return props.source.load()
+  return api.serviceConfig(props.service?.name ?? '')
+}
+
+function saveConfig(req: ServiceConfigSetReq): Promise<ServiceConfig> {
+  if (props.source) return props.source.save(req)
+  return api.serviceConfigSet(props.service?.name ?? '', req)
+}
 
 const config = shallowRef<ServiceConfig | null>(null)
 const loadError = ref('')
@@ -63,7 +73,7 @@ async function load(): Promise<void> {
   loading.value = true
   loadError.value = ''
   try {
-    fill(await api.serviceConfig(props.service.name))
+    fill(await loadConfig())
   } catch (e) {
     if (!isHandled(e)) loadError.value = errorMessage(e)
   } finally {
@@ -154,7 +164,7 @@ async function save(): Promise<void> {
   if (!ok) return
   saving.value = true
   try {
-    const next = await api.serviceConfigSet(props.service.name, {
+    const next = await saveConfig({
       values: Object.fromEntries(c.params.map((p) => [p.key, (values[p.key] ?? '').trim()])),
       custom: editor.value?.getValue() ?? c.custom,
     })

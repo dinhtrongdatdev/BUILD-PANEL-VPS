@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, useId, watch } from 'vue'
 import { api } from '../../api'
 import { errorMessage, isHandled } from '../../api/http'
-import type { Project } from '../../api/types'
+import type { Project, SitePhpDefaults } from '../../api/types'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import FormField from '../../components/ui/FormField.vue'
@@ -13,12 +13,14 @@ import { stateInfo } from '../projects/shared'
 import DomainCheckList from './DomainCheckList.vue'
 import {
   DEFAULT_BODY_MB,
+  DEFAULT_CACHE_MINUTES,
   DEFAULT_TIMEOUT_SEC,
   derivedName,
   MAX_BODY_MB,
   MAX_DOMAINS,
   MAX_TIMEOUT_SEC,
   parseDomains,
+  PHP_MAX_TIMEOUT_SEC,
   type SiteForm,
   type SiteFormErrors,
 } from './form'
@@ -42,7 +44,8 @@ const props = withDefaults(
 const kindName = useId()
 const domainItems = computed(() => parseDomains(props.form.domains))
 const mainDomain = computed(() => domainItems.value.find((d) => !d.error)?.domain ?? '')
-const proxied = computed(() => props.form.kind !== 'static')
+const proxied = computed(() => props.form.kind === 'proxy' || props.form.kind === 'project')
+const isPhp = computed(() => props.form.kind === 'php')
 
 const domainHint = computed(
   () =>
@@ -91,6 +94,38 @@ watch(
   { immediate: true },
 )
 
+// ---- php: the installed versions and this VPS's defaults ----
+
+const phpInfo = shallowRef<SitePhpDefaults | null>(null)
+const phpError = ref('')
+let loadingPhp = false
+
+async function loadPhp(): Promise<void> {
+  if (loadingPhp) return
+  loadingPhp = true
+  phpError.value = ''
+  try {
+    phpInfo.value = (await api.sites()).php
+    // A new website gets the newest version.
+    if (!props.form.php && phpInfo.value.versions.length) props.form.php = phpInfo.value.versions[0]
+  } catch (e) {
+    if (!isHandled(e)) phpError.value = errorMessage(e)
+  } finally {
+    loadingPhp = false
+  }
+}
+
+watch(
+  () => props.form.kind,
+  (k) => {
+    if (k === 'php' && !phpInfo.value) void loadPhp()
+  },
+  { immediate: true },
+)
+
+/** the website's version was removed meanwhile */
+const phpMissing = computed(() => !!phpInfo.value && !!props.form.php && !phpInfo.value.versions.includes(props.form.php))
+
 /** the chosen project is not (or no longer) in the list */
 const projectMissing = computed(
   () => !!projects.value && !!props.form.project && !projects.value.some((p) => p.name === props.form.project),
@@ -106,7 +141,15 @@ function projectLabel(p: Project): string {
 
 const advOpen = ref(false)
 watch(
-  () => [props.errors.name, props.errors.maxBody, props.errors.timeout],
+  () => [
+    props.errors.name,
+    props.errors.maxBody,
+    props.errors.timeout,
+    props.errors.phpMemory,
+    props.errors.phpChildren,
+    props.errors.cacheMinutes,
+    props.errors.noExecDirs,
+  ],
   (errs) => {
     if (errs.some(Boolean)) advOpen.value = true
   },
@@ -161,12 +204,56 @@ watch(
       </div>
     </div>
 
+    <template v-if="isPhp">
+      <FormField
+        v-if="!phpInfo || phpInfo.versions.length > 0 || form.php"
+        v-slot="f"
+        label="Phiên bản PHP"
+        :error="errors.php || (phpMissing ? `PHP ${form.php} không còn được cài.` : '')"
+        hint="Đổi phiên bản sau này được: website khởi động lại PHP với bản mới. Thêm phiên bản ở Ứng dụng → PHP."
+      >
+        <select
+          :id="f.id"
+          v-model="form.php"
+          class="input"
+          :disabled="!phpInfo"
+          :aria-invalid="f.invalid || undefined"
+          :aria-describedby="f.describedby"
+          @change="errors.php = ''"
+        >
+          <option v-if="!phpInfo" :value="form.php">{{ form.php ? `PHP ${form.php}` : 'Đang tải…' }}</option>
+          <template v-else>
+            <option value="" disabled>Chọn phiên bản…</option>
+            <option v-if="phpMissing" :value="form.php">PHP {{ form.php }} (không còn)</option>
+            <option v-for="v in phpInfo.versions" :key="v" :value="v">PHP {{ v }}</option>
+          </template>
+        </select>
+      </FormField>
+      <div v-else class="noproj">
+        <p>
+          Chưa cài phiên bản PHP nào. Cài ở
+          <RouterLink :to="{ name: 'app-php' }">Ứng dụng → PHP</RouterLink> trước, rồi quay lại đây.
+        </p>
+      </div>
+      <p v-if="phpError" class="field-error" role="alert">
+        <AppIcon name="alert" :size="14" />
+        <span>
+          Không tải được danh sách phiên bản PHP: {{ phpError }}
+          <button type="button" class="link" @click="loadPhp">Thử lại</button>
+        </span>
+      </p>
+    </template>
+
     <FormField
-      v-if="form.kind === 'static'"
+      v-if="form.kind === 'static' || isPhp"
       v-slot="f"
       label="Thư mục website"
       :error="errors.root"
-      :hint="`Để trống: ${defaultRoot}. Panel tạo thư mục và một trang index.html mẫu nếu chưa có; file ẩn (bắt đầu bằng dấu chấm) không bao giờ được phục vụ.`"
+      :hint="
+        isPhp
+          ? `Để trống: ${defaultRoot}. Laravel, Symfony: chọn thư mục public bên trong. Thư mục thuộc user riêng của website; website khác không đọc được.`
+          : `Để trống: ${defaultRoot}. Panel tạo thư mục và một trang index.html mẫu nếu chưa có; file ẩn (bắt đầu bằng dấu chấm) không bao giờ được phục vụ.`
+      "
     >
       <div class="pick">
         <input
@@ -303,11 +390,15 @@ watch(
             />
           </FormField>
           <FormField
-            v-if="proxied"
+            v-if="proxied || isPhp"
             v-slot="f"
-            label="Thời gian chờ (giây)"
+            :label="isPhp ? 'Thời gian chạy tối đa (giây)' : 'Thời gian chờ (giây)'"
             :error="errors.timeout"
-            :hint="`Chờ ứng dụng trả lời tối đa bao lâu. 0 = ${DEFAULT_TIMEOUT_SEC} giây; tối đa ${MAX_TIMEOUT_SEC}.`"
+            :hint="
+              isPhp
+                ? `Một yêu cầu PHP chạy quá lâu thì bị dừng. 0 = ${DEFAULT_TIMEOUT_SEC} giây; từ 5 đến ${PHP_MAX_TIMEOUT_SEC}.`
+                : `Chờ ứng dụng trả lời tối đa bao lâu. 0 = ${DEFAULT_TIMEOUT_SEC} giây; tối đa ${MAX_TIMEOUT_SEC}.`
+            "
           >
             <input
               :id="f.id"
@@ -322,6 +413,110 @@ watch(
             />
           </FormField>
         </div>
+
+        <template v-if="isPhp">
+          <div class="sform-row">
+            <FormField
+              v-slot="f"
+              label="RAM mỗi yêu cầu PHP (MB)"
+              :error="errors.phpMemory"
+              :hint="`memory_limit. 0 = theo VPS (${phpInfo?.memory_limit_mb ?? '…'} MB).`"
+            >
+              <input
+                :id="f.id"
+                v-model="form.phpMemory"
+                class="input is-mono"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                :aria-invalid="f.invalid || undefined"
+                :aria-describedby="f.describedby"
+                @input="errors.phpMemory = ''"
+              />
+            </FormField>
+            <FormField
+              v-slot="f"
+              label="Số tiến trình PHP"
+              :error="errors.phpChildren"
+              :hint="`Số yêu cầu PHP chạy cùng lúc. 0 = theo VPS (${phpInfo?.children ?? '…'}, khởi động khi có truy cập).`"
+            >
+              <input
+                :id="f.id"
+                v-model="form.phpChildren"
+                class="input is-mono"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                :aria-invalid="f.invalid || undefined"
+                :aria-describedby="f.describedby"
+                @input="errors.phpChildren = ''"
+              />
+            </FormField>
+          </div>
+
+          <div class="field">
+            <label class="check">
+              <input v-model="form.fastcgiCache" type="checkbox" :aria-describedby="`${kindName}-cache`" />
+              <span>Cache trang (FastCGI cache)</span>
+            </label>
+            <p :id="`${kindName}-cache`" class="field-hint">
+              nginx giữ trang đã tạo cho khách chưa đăng nhập, PHP không phải chạy lại: nhanh hơn nhiều với WordPress
+              và trang ít đổi. Người đã đăng nhập, giỏ hàng, trang quản trị, POST và URL có tham số luôn tới PHP. Xoá
+              cache bằng nút trong trang website.
+            </p>
+          </div>
+          <FormField
+            v-if="form.fastcgiCache"
+            v-slot="f"
+            label="Giữ cache (phút)"
+            :error="errors.cacheMinutes"
+            :hint="`0 = ${DEFAULT_CACHE_MINUTES} phút.`"
+          >
+            <input
+              :id="f.id"
+              v-model="form.cacheMinutes"
+              class="input is-mono sform-short"
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              :aria-invalid="f.invalid || undefined"
+              :aria-describedby="f.describedby"
+              @input="errors.cacheMinutes = ''"
+            />
+          </FormField>
+
+          <FormField
+            v-slot="f"
+            label="Thư mục cấm chạy PHP"
+            :error="errors.noExecDirs"
+            :hint="`Mỗi dòng một thư mục (tính từ thư mục website). Luôn cấm sẵn: ${(phpInfo?.noexec_dirs ?? []).join(', ')}. File .php tải lên vào đây sẽ không chạy được.`"
+          >
+            <textarea
+              :id="f.id"
+              v-model="form.noExecDirs"
+              class="input is-mono sform-lines"
+              rows="2"
+              placeholder="wp-content/cache"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              :aria-invalid="f.invalid || undefined"
+              :aria-describedby="f.describedby"
+              @input="errors.noExecDirs = ''"
+            />
+          </FormField>
+
+          <div class="field">
+            <label class="check">
+              <input v-model="form.phpAllowExec" type="checkbox" :aria-describedby="`${kindName}-exec`" />
+              <span>Cho phép PHP chạy lệnh hệ thống</span>
+            </label>
+            <p :id="`${kindName}-exec`" class="field-hint">
+              Mặc định tắt exec, shell_exec, system, proc_open, popen…: mã độc tải lên không chạy được lệnh. Chỉ bật khi
+              ứng dụng thật sự cần (vài plugin sao lưu, xử lý ảnh bằng lệnh ngoài).
+            </p>
+          </div>
+        </template>
 
         <div v-if="proxied" class="field">
           <label class="check">
@@ -378,11 +573,14 @@ watch(
   flex: 1;
   min-width: 0;
 }
+.sform-short {
+  max-width: 160px;
+}
 
 /* the kind: three radio options drawn as cards */
 .kinds {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   min-width: 0;
 }

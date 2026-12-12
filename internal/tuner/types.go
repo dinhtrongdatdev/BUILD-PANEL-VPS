@@ -40,9 +40,20 @@ type Nginx struct {
 	SSLSessionCacheMB int `json:"ssl_session_cache_mb"`
 }
 
+// PHPFPM: MaxChildren/IdleTimeoutSec are the old phpMyAdmin pool's; the
+// Site* values are the defaults of each PHP website's own php-fpm.
 type PHPFPM struct {
 	MaxChildren    int `json:"max_children"`
 	IdleTimeoutSec int `json:"idle_timeout_sec"`
+	// SiteMaxChildren: worker processes per website.
+	SiteMaxChildren int `json:"site_max_children"`
+	// SiteMemoryLimitMB: PHP's memory_limit per request.
+	SiteMemoryLimitMB int `json:"site_memory_limit_mb"`
+	// OpcacheMB: OPcache memory of each website.
+	OpcacheMB int `json:"opcache_mb"`
+	// PM: "ondemand" (workers start with traffic and stop when idle: no RAM
+	// spent on quiet websites) or "dynamic" (a few kept warm).
+	PM string `json:"pm"`
 }
 
 // GoApp holds the defaults suggested for a new Go project.

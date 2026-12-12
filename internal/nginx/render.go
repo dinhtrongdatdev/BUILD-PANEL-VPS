@@ -37,6 +37,8 @@ const (
 	WebRoot = "/www/wwwroot"
 	// DefaultFile is the catch-all server.
 	DefaultFile = "00-default.conf"
+	// CacheDir holds each PHP website's FastCGI cache (<CacheDir>/<name>).
+	CacheDir = "/var/cache/nginx/vpanel"
 )
 
 // Version of nginx; it decides how HTTP/2 is switched on.
@@ -160,7 +162,12 @@ const (
 	KindStatic  = "static"  // files from Root
 	KindProxy   = "proxy"   // reverse proxy to Upstream
 	KindProject = "project" // reverse proxy to a Go project on 127.0.0.1
+	KindPHP     = "php"     // files from Root, .php through the website's php-fpm
 )
+
+// DefaultNoExecDirs: upload folders where a .php file is never run (a
+// shell uploaded through a form stays a dead file).
+var DefaultNoExecDirs = []string{"wp-content/uploads", "uploads", "storage", "files", "media"}
 
 // Site is what a server block is made from.
 type Site struct {
@@ -184,11 +191,19 @@ type Site struct {
 	// CustomLocation inside its "location /" (checked by CheckSnippet).
 	CustomServer   string
 	CustomLocation string
+	// PHP: the website's php-fpm socket, an optional FastCGI cache of
+	// pages (CacheMinutes long), and extra folders where .php never runs.
+	PHPSocket    string
+	FastCGICache bool
+	CacheMinutes int
+	NoExecDirs   []string
 }
 
 var (
-	reName  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	reLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	reSocket = regexp.MustCompile(`^/run/[a-z0-9][a-z0-9/._-]{0,200}\.sock$`)
+	reNoExec = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}){0,7}$`)
+	reName   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	reLabel  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
 // ValidName checks a site name (used in file names).
@@ -305,6 +320,25 @@ func (s Site) Normalize() (Site, error) {
 			return s, err
 		}
 		s.Upstream, s.Root = u, ""
+	case KindPHP:
+		r, err := cleanRoot(s.Root)
+		if err != nil {
+			return s, err
+		}
+		if !reSocket.MatchString(s.PHPSocket) || strings.Contains(s.PHPSocket, "..") {
+			return s, errors.New("socket PHP không hợp lệ")
+		}
+		dirs, err := NormalizeNoExec(s.NoExecDirs)
+		if err != nil {
+			return s, err
+		}
+		s.Root, s.Upstream, s.NoExecDirs = r, "", dirs
+		if s.CacheMinutes <= 0 {
+			s.CacheMinutes = 10
+		}
+		if s.CacheMinutes > 1440 {
+			return s, errors.New("thời gian giữ cache tối đa 1440 phút")
+		}
 	default:
 		return s, errors.New("loại website không hợp lệ")
 	}
@@ -318,6 +352,45 @@ func (s Site) Normalize() (Site, error) {
 		s.ForceHTTPS, s.HSTS = false, false
 	}
 	return s, nil
+}
+
+// NormalizeNoExec checks the extra folders where PHP must not run
+// (relative to the website's folder) and drops duplicates of the defaults.
+func NormalizeNoExec(dirs []string) ([]string, error) {
+	if len(dirs) > 20 {
+		return nil, errors.New("tối đa 20 thư mục cấm chạy PHP")
+	}
+	seen := map[string]bool{}
+	for _, d := range DefaultNoExecDirs {
+		seen[d] = true
+	}
+	out := []string{}
+	for _, d := range dirs {
+		d = strings.Trim(strings.TrimSpace(d), "/")
+		if d == "" {
+			continue
+		}
+		if !reNoExec.MatchString(d) || strings.Contains(d, "..") {
+			return nil, fmt.Errorf("thư mục cấm chạy PHP không hợp lệ: %s", d)
+		}
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+// zoneName is the FastCGI cache zone of a site.
+func zoneName(site string) string { return "vpanel_" + strings.ReplaceAll(site, "-", "_") }
+
+// regexDirs makes an alternation of folder names for a location regex.
+func regexDirs(dirs []string) string {
+	q := make([]string, 0, len(dirs))
+	for _, d := range dirs {
+		q = append(q, regexp.QuoteMeta(d))
+	}
+	return strings.Join(q, "|")
 }
 
 // RenderSite produces the site's file.
@@ -352,6 +425,79 @@ func RenderSite(s Site, o Options) (string, error) {
 		}
 		w("%s# Hết cấu hình bổ sung", prefix)
 	}
+	php := func() {
+		w("\troot %s;", s.Root)
+		w("\tindex index.php index.html index.htm;")
+		if s.FastCGICache {
+			// Pages are cached only for anonymous GET/HEAD requests without a
+			// query string; signed-in users, carts and admin pages always
+			// reach PHP. A response with Set-Cookie or "no-cache" is never
+			// stored (nginx honours PHP's headers).
+			w("\tset $vpanel_nocache 0;")
+			w("\tif ($request_method !~ ^(GET|HEAD)$) { set $vpanel_nocache 1; }")
+			w("\tif ($query_string != \"\") { set $vpanel_nocache 1; }")
+			w("\tif ($request_uri ~* \"/wp-admin/|/wp-login\\.php|/xmlrpc\\.php|/wp-json/|/admin|/login|/cart|/checkout|/my-account|/feed/|sitemap.*\\.xml\") { set $vpanel_nocache 1; }")
+			w("\tif ($http_cookie ~* \"wordpress_logged_in|wp-postpass|comment_author|woocommerce_items_in_cart|woocommerce_cart_hash|PHPSESSID|laravel_session|XSRF-TOKEN\") { set $vpanel_nocache 1; }")
+			w("\tadd_header X-Cache $upstream_cache_status;")
+		}
+		w("\tlocation / {")
+		w("\t\ttry_files $uri $uri/ /index.php$is_args$args;")
+		custom(s.CustomLocation, "\t\t")
+		w("\t}")
+		w("\t# Hidden files (.env, .git…), backups, logs and dependency lists are never served.")
+		w("\tlocation ~ /\\.(?!well-known/) {")
+		w("\t\tdeny all;")
+		w("\t}")
+		w("\tlocation ~* \\.(?:ini|log|sql|sqlite|bak|old|orig|swp|dist|sh|env)$ {")
+		w("\t\tdeny all;")
+		w("\t}")
+		w("\tlocation ~* (?:^|/)(?:composer\\.(?:json|lock)|package(?:-lock)?\\.json|auth\\.json|wp-config\\.php\\.\\w+)$ {")
+		w("\t\tdeny all;")
+		w("\t}")
+		w("\t# Upload folders: a .php file there is never run.")
+		w("\tlocation ~* ^/(?:%s)/.*\\.(?:php[0-9]?|phtml|phar|pht)$ {", regexDirs(append(append([]string{}, DefaultNoExecDirs...), s.NoExecDirs...)))
+		w("\t\tdeny all;")
+		w("\t}")
+		w("\tlocation ~ \\.php$ {")
+		// Only files that exist: no path-info tricks (cgi.fix_pathinfo is off too).
+		w("\t\ttry_files $uri =404;")
+		w("\t\tinclude fastcgi_params;")
+		// The resolved path: open_basedir and OPcache see the real file,
+		// and a deployment that swaps a symlink is picked up at once.
+		w("\t\tfastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;")
+		w("\t\tfastcgi_param DOCUMENT_ROOT $realpath_root;")
+		w("\t\tfastcgi_param HTTP_PROXY \"\";")
+		w("\t\tfastcgi_pass unix:%s;", s.PHPSocket)
+		w("\t\tfastcgi_index index.php;")
+		w("\t\tfastcgi_buffer_size 32k;")
+		w("\t\tfastcgi_buffers 16 16k;")
+		w("\t\tfastcgi_busy_buffers_size 64k;")
+		t := s.TimeoutSec
+		if t == 0 {
+			t = 60
+		}
+		w("\t\tfastcgi_connect_timeout 10s;")
+		w("\t\tfastcgi_send_timeout %ds;", t)
+		w("\t\tfastcgi_read_timeout %ds;", t)
+		if s.FastCGICache {
+			w("\t\tfastcgi_cache %s;", zoneName(s.Name))
+			w("\t\tfastcgi_cache_key \"$scheme$request_method$host$request_uri\";")
+			w("\t\tfastcgi_cache_valid 200 301 302 %dm;", s.CacheMinutes)
+			w("\t\tfastcgi_cache_valid 404 1m;")
+			w("\t\tfastcgi_cache_use_stale error timeout updating invalid_header http_500 http_503;")
+			w("\t\tfastcgi_cache_background_update on;")
+			w("\t\tfastcgi_cache_lock on;")
+			w("\t\tfastcgi_cache_bypass $vpanel_nocache;")
+			w("\t\tfastcgi_no_cache $vpanel_nocache;")
+		}
+		w("\t}")
+		w("\t# Static files: cached by browsers for 30 days, not logged.")
+		w("\tlocation ~* \\.(?:css|js|mjs|map|jpe?g|png|gif|webp|avif|ico|svg|woff2?|ttf|otf|eot|mp4|webm|mp3|ogg|pdf|txt|xml)$ {")
+		w("\t\texpires 30d;")
+		w("\t\taccess_log off;")
+		w("\t\ttry_files $uri /index.php$is_args$args;")
+		w("\t}")
+	}
 	content := func() {
 		custom(s.CustomServer, "\t")
 		if s.MaxBodyMB > 0 {
@@ -369,6 +515,8 @@ func RenderSite(s Site, o Options) (string, error) {
 			w("\tlocation ~ /\\.(?!well-known/) {")
 			w("\t\tdeny all;")
 			w("\t}")
+		case KindPHP:
+			php()
 		default:
 			t := s.TimeoutSec
 			if t == 0 {
@@ -400,6 +548,10 @@ func RenderSite(s Site, o Options) (string, error) {
 	}
 
 	w("# Managed by VPanel: website %s. Change it in the panel; this file is rewritten.", s.Name)
+	if s.Kind == KindPHP && s.FastCGICache {
+		w("fastcgi_cache_path %s/%s levels=1:2 keys_zone=%s:16m max_size=1024m inactive=%dm use_temp_path=off;",
+			CacheDir, s.Name, zoneName(s.Name), max(60, s.CacheMinutes*2))
+	}
 	w("server {")
 	w("\tlisten 80;")
 	if o.IPv6 {

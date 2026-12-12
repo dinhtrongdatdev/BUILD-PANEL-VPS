@@ -4,7 +4,7 @@
 // later still shows up (from /api/services) with the generic fallback.
 
 import type { RouteLocationRaw } from 'vue-router'
-import type { Job, ServiceInfo } from '../../api/types'
+import type { Job, ServiceConfig, ServiceConfigSetReq, ServiceInfo } from '../../api/types'
 import type { IconName } from '../../components/ui/icons'
 import type { Tone } from '../database/shared'
 
@@ -26,6 +26,13 @@ export interface AppInfo {
   dataLoss: string
   /** set when uninstalling never deletes anything: what stays, instead of the "Giữ lại dữ liệu" choice */
   keeps?: string
+}
+
+/** Where a configuration comes from other than a service's own endpoints (PHP: one per version). */
+export interface ConfigSource {
+  title: string
+  load: () => Promise<ServiceConfig>
+  save: (req: ServiceConfigSetReq) => Promise<ServiceConfig>
 }
 
 const APPS: Record<string, AppInfo> = {
@@ -80,6 +87,23 @@ const APPS: Record<string, AppInfo> = {
     dataLoss: 'gỡ nginx',
     keeps:
       'Các website và chứng chỉ SSL vẫn được panel giữ lại: cài lại nginx là chúng hoạt động trở lại. Trong lúc chưa cài lại, mọi website đều không truy cập được.',
+  },
+  php: {
+    description: 'Chạy website PHP, nhiều phiên bản song song (7.4 → mới nhất)',
+    icon: 'code',
+    points: [
+      'Cài từng phiên bản PHP từ packages.sury.org (kho PHP của người bảo trì PHP cho Debian, có kiểm tra khoá ký).',
+      'Mỗi website PHP chạy php-fpm riêng bằng user riêng, giới hạn RAM theo VPS, không đọc được file của website khác.',
+      'Tối ưu sẵn: OPcache, realpath cache, số tiến trình theo RAM; cache trang tuỳ chọn cho từng website.',
+      'Bật/tắt extension (mysqli, gd, imagick, intl, redis…) cho từng phiên bản.',
+    ],
+    next: {
+      text: 'Tạo website loại PHP và chọn phiên bản vừa cài.',
+      label: 'Thêm website',
+      to: { name: 'websites' },
+    },
+    dataLoss: 'gỡ phiên bản PHP',
+    keeps: 'Gỡ theo từng phiên bản trong trang PHP; phiên bản đang có website dùng thì không gỡ được.',
   },
 }
 

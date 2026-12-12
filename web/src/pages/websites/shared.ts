@@ -14,7 +14,7 @@ export const CRIT_DAYS = 7
 export const LE_AGREEMENT_URL = 'https://letsencrypt.org/repository/'
 
 export interface KindInfo {
-  value: 'static' | 'proxy' | 'project'
+  value: 'static' | 'php' | 'proxy' | 'project'
   label: string
   /** what it is for, under the label in the form */
   desc: string
@@ -27,6 +27,12 @@ export const KINDS: KindInfo[] = [
     label: 'Website tĩnh',
     desc: 'HTML, CSS, JS hoặc trang đã build sẵn, nằm trong một thư mục.',
     icon: 'folder',
+  },
+  {
+    value: 'php',
+    label: 'PHP',
+    desc: 'WordPress, Laravel… chạy bằng php-fpm riêng của website, phiên bản PHP tuỳ chọn.',
+    icon: 'code',
   },
   {
     value: 'proxy',
@@ -43,10 +49,12 @@ export const KINDS: KindInfo[] = [
 ]
 
 /** "Tĩnh", "Proxy", "Go project shop" */
-export function kindText(s: Pick<SiteSettings, 'kind' | 'project'>): string {
+export function kindText(s: Pick<SiteSettings, 'kind' | 'project'> & { php?: string }): string {
   switch (s.kind) {
     case 'static':
       return 'Tĩnh'
+    case 'php':
+      return s.php ? `PHP ${s.php}` : 'PHP'
     case 'proxy':
       return 'Proxy'
     case 'project':
@@ -96,6 +104,13 @@ export function settingsOf(s: Site): SiteSettings {
     max_body_mb: s.max_body_mb,
     timeout_sec: s.timeout_sec,
     streaming: s.streaming,
+    php: s.php,
+    php_memory_mb: s.php_memory_mb,
+    php_children: s.php_children,
+    php_allow_exec: s.php_allow_exec,
+    fastcgi_cache: s.fastcgi_cache,
+    cache_minutes: s.cache_minutes,
+    noexec_dirs: [...s.noexec_dirs],
   }
 }
 

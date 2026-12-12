@@ -684,6 +684,105 @@ expect "nginx changes are audited"                 'site.nginx' "$(api '/api/aud
 check  "and nginx -t still passes"                 vps nginx -t -q
 
 # ---------------------------------------------------------------------------
+step "PHP websites"
+# Two versions side by side: the newest-but-one series and an old one.
+PHP_NEW=8.4
+PHP_OLD=7.4
+[[ "$UBUNTU" == "26.04" ]] && PHP_OLD=8.2
+papi elevate >/dev/null
+expect "PHP versions are offered before anything is installed" '"available":["' "$(papi GET /api/php)"
+expect "PHP is listed with the apps"               '"name":"php","title":"PHP","installed":false' "$(papi GET /api/services)"
+J="$(papi POST /api/php/install "{\"version\":\"$PHP_NEW\"}" | job_id)"
+expect "PHP $PHP_NEW installed by the panel"       "done" "$(job_wait "$J")"
+check  "from packages.sury.org, its key bound to that repository" \
+  vsh 'grep -q "^URIs: https://packages.sury.org/php/" /etc/apt/sources.list.d/php-sury.sources && grep -q "^Signed-By: /etc/apt/keyrings/php-sury.gpg" /etc/apt/sources.list.d/php-sury.sources'
+expect "the key is the one the panel expects"      "15058500A0235D97F5D10063B188E2B695BD4743" \
+  "$(vsh 'gpg --homedir /tmp --show-keys --with-colons /etc/apt/keyrings/php-sury.gpg 2>/dev/null | grep ^fpr | head -1')"
+refute "the shared php$PHP_NEW-fpm service is off" vps systemctl is-active --quiet "php$PHP_NEW-fpm"
+check  "php.ini is tuned by the panel"             vsh "grep -q '^opcache.memory_consumption' /etc/php/$PHP_NEW/fpm/conf.d/99-vpanel.ini"
+J="$(papi POST /api/php/install "{\"version\":\"$PHP_OLD\"}" | job_id)"
+expect "PHP $PHP_OLD installed beside it"          "done" "$(job_wait "$J")"
+PI="$(papi GET /api/php)"
+expect "both are listed"                           "\"minor\":\"$PHP_OLD\"" "$PI"
+expect "PHP is an installed app now"               '"name":"php","title":"PHP","installed":true' "$(papi GET /api/services)"
+
+A=php-a-vpanel-test; B=php-b-vpanel-test
+DA=/www/wwwroot/php-a.vpanel.test; DB=/www/wwwroot/php-b.vpanel.test
+S="$(papi POST /api/sites "{\"domains\":[\"php-a.vpanel.test\"],\"kind\":\"php\",\"php\":\"$PHP_NEW\",\"fastcgi_cache\":true}")"
+expect "a PHP website is created"                  '"kind":"php"' "$S"
+expect "with its own php-fpm"                      "\"unit\":\"vpanel-php-$A.service\"" "$S"
+papi POST /api/sites "{\"domains\":[\"php-b.vpanel.test\"],\"kind\":\"php\",\"php\":\"$PHP_OLD\"}" >/dev/null
+check  "its php-fpm runs"                          vps systemctl is-active --quiet "vpanel-php-$A.service"
+expect "as the website's own account"              "web-$A" "$(vps systemctl show -p User --value "vpanel-php-$A.service")"
+expect "in a read-only system"                     "strict" "$(vps systemctl show -p ProtectSystem --value "vpanel-php-$A.service")"
+absent "with a memory limit"                       "infinity" "$(vps systemctl show -p MemoryMax --value "vpanel-php-$A.service")"
+expect "its folder is closed to other accounts"    "750 web-$A" "$(vps stat -c '%a %U' "$DA")"
+expect "the placeholder page runs PHP"             "PHP $PHP_NEW" "$(vsh "curl -s -m 10 -H 'Host: php-a.vpanel.test' http://127.0.0.1/")"
+expect "the other website runs PHP $PHP_OLD"       "PHP $PHP_OLD" "$(vsh "curl -s -m 10 -H 'Host: php-b.vpanel.test' http://127.0.0.1/")"
+vps bash -c "cat > $DA/info.php" <<'EOF'
+<?php
+header('Content-Type: text/plain');
+$df = ini_get('disable_functions');
+echo 'version=', PHP_MAJOR_VERSION, '.', PHP_MINOR_VERSION, "\n";
+echo 'user=', function_exists('posix_geteuid') ? posix_getpwuid(posix_geteuid())['name'] : get_current_user(), "\n";
+echo 'opcache=', (function_exists('opcache_get_status') && (opcache_get_status(false)['opcache_enabled'] ?? false)) ? 'on' : 'off', "\n";
+echo 'basedir=', ini_get('open_basedir'), "\n";
+echo 'exec=', strpos(",$df,", ',exec,') !== false ? 'disabled' : 'enabled', "\n";
+echo 'other=', @file_get_contents('/www/wwwroot/php-b.vpanel.test/index.php') === false ? 'blocked' : 'READ', "\n";
+echo 'passwd=', @file_get_contents('/etc/passwd') === false ? 'blocked' : 'READ', "\n";
+echo 'mysqli=', extension_loaded('mysqli') ? 'yes' : 'no', "\n";
+echo 'stamp=', uniqid(), "\n";
+EOF
+vps bash -c "mkdir -p $DA/uploads && echo '<?php echo \"pwned\";' > $DA/uploads/shell.php && echo '{}' > $DA/composer.json && echo '<?php trigger_error(\"vpanel-php-probe\", E_USER_WARNING); echo \"ok\";' > $DA/warn.php"
+INFO="$(vsh "curl -s -m 10 -H 'Host: php-a.vpanel.test' http://127.0.0.1/info.php")"
+expect "the website's PHP is $PHP_NEW"             "version=$PHP_NEW" "$INFO"
+expect "it runs as the website's account"          "user=web-$A" "$INFO"
+expect "with OPcache"                              "opcache=on" "$INFO"
+expect "confined to its folder (open_basedir)"     "basedir=$DA/" "$INFO"
+expect "with the dangerous functions off"          "exec=disabled" "$INFO"
+expect "it cannot read the other website"          "other=blocked" "$INFO"
+expect "nor system files"                          "passwd=blocked" "$INFO"
+expect "MySQL is there out of the box"             "mysqli=yes" "$INFO"
+refute "the other account cannot list the folder"  vps runuser -u "web-$B" -- ls "$DA"
+expect "a .php file in an upload folder never runs" "403" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: php-a.vpanel.test' http://127.0.0.1/uploads/shell.php")"
+expect "dependency lists are not served"           "403" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: php-a.vpanel.test' http://127.0.0.1/composer.json")"
+expect "a missing script is a 404, not a PHP error" "404" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: php-a.vpanel.test' http://127.0.0.1/nope.php")"
+absent "PHP does not announce itself"              "x-powered-by" "$(vsh "curl -sI -m 5 -H 'Host: php-a.vpanel.test' http://127.0.0.1/info.php" | tr 'A-Z' 'a-z')"
+expect "the page cache stores the first visit"     "x-cache: miss" "$(vsh "curl -s -m 5 -D - -o /dev/null -H 'Host: php-a.vpanel.test' http://127.0.0.1/info.php" | tr 'A-Z' 'a-z')"
+expect "and answers the next one"                  "x-cache: hit" "$(vsh "curl -s -m 5 -D - -o /dev/null -H 'Host: php-a.vpanel.test' http://127.0.0.1/info.php" | tr 'A-Z' 'a-z')"
+absent "but never for a signed-in visitor"         "x-cache: hit" "$(vsh "curl -s -m 5 -D - -o /dev/null -H 'Host: php-a.vpanel.test' -b 'wordpress_logged_in_x=1' http://127.0.0.1/info.php" | tr 'A-Z' 'a-z')"
+papi POST "/api/sites/$A/php" '{"action":"purge"}' >/dev/null
+expect "emptying the cache works"                  "x-cache: miss" "$(vsh "curl -s -m 5 -D - -o /dev/null -H 'Host: php-a.vpanel.test' http://127.0.0.1/info.php" | tr 'A-Z' 'a-z')"
+vsh "curl -s -m 5 -o /dev/null -H 'Host: php-a.vpanel.test' http://127.0.0.1/warn.php"
+expect "PHP errors are in the website's logs"      "vpanel-php-probe" "$(papi GET "/api/sites/$A/logs?source=php&lines=50")"
+expect "a version in use cannot be removed"        "$A" "$(papi POST /api/php/uninstall "{\"version\":\"$PHP_NEW\"}")"
+
+# Extensions, php.ini, changing version, permissions.
+J="$(papi POST /api/php/extensions "{\"version\":\"$PHP_NEW\",\"module\":\"redis\",\"enabled\":true}" | job_id)"
+expect "an extension is installed and switched on" "done" "$(job_wait "$J")"
+expect "PHP loads it"                              "redis" "$(vps "php$PHP_NEW" -m)"
+expect "the list says so"                          '"module":"redis","label":"Redis","package":"php'"$PHP_NEW"'-redis","installed":true,"enabled":true' "$(papi GET "/api/php/extensions?version=$PHP_NEW")"
+check  "the website came back after the restart"   vps systemctl is-active --quiet "vpanel-php-$A.service"
+papi elevate >/dev/null
+expect "php.ini settings are applied"              '"key":"opcache_mb"' "$(papi POST /api/php/config "{\"version\":\"$PHP_NEW\",\"values\":{\"opcache_mb\":\"80\"},\"custom\":\"max_input_vars = 3000\"}")"
+check  "and written"                               vsh "grep -q '^opcache.memory_consumption = 80' /etc/php/$PHP_NEW/fpm/conf.d/99-vpanel.ini && grep -q '^max_input_vars = 3000' /etc/php/$PHP_NEW/fpm/conf.d/98-vpanel-custom.ini"
+expect "a managed setting is refused there"        '"code":"invalid"' "$(papi POST /api/php/config "{\"version\":\"$PHP_NEW\",\"custom\":\"open_basedir = /\"}")"
+papi POST "/api/sites/$A" "{\"domains\":[\"php-a.vpanel.test\"],\"kind\":\"php\",\"php\":\"$PHP_OLD\",\"fastcgi_cache\":true}" >/dev/null
+expect "a website changes PHP version"             "version=$PHP_OLD" "$(vsh "curl -s -m 10 -H 'Host: php-a.vpanel.test' 'http://127.0.0.1/info.php?x=1'")"
+vps chown root:root "$DA/info.php"
+expect "fix-perms gives the folder back"           '{}' "$(papi POST "/api/sites/$A/fix-perms")"
+expect "and it did"                                "web-$A" "$(vps stat -c %U "$DA/info.php")"
+papi elevate >/dev/null
+papi POST "/api/sites/$B/delete" '{"delete_files":false}' >/dev/null
+refute "a deleted website's account is gone"       vps id "web-$B"
+refute "and its php-fpm"                           vps test -e "/etc/systemd/system/vpanel-php-$B.service"
+expect "its folder goes back to root"              "root" "$(vps stat -c %U "$DB")"
+check  "nginx -t still passes"                     vps nginx -t -q
+audit="$(api '/api/audit?q=php')"
+expect "PHP changes are audited"                   'php.install' "$audit"
+expect "extensions too"                            'php.extension' "$audit"
+
+# ---------------------------------------------------------------------------
 step "A project that gets hacked"
 # Its own Redis user: only its own keys, no wiping, no listing.
 papi elevate >/dev/null

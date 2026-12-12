@@ -99,3 +99,24 @@ func TestUnknownProfileFallsBack(t *testing.T) {
 		t.Errorf("profile = %q", p.Profile)
 	}
 }
+
+func TestPHPSiteDefaults(t *testing.T) {
+	prev := 0
+	for _, mem := range []int{480, 957, 1967, 3900, 7900, 16000, 64000} {
+		p := Compute(hw(mem, 2), ProfileBalanced).PHPFPM
+		if p.SiteMaxChildren < prev || p.SiteMaxChildren < 1 {
+			t.Errorf("mem=%d: children %d should grow with RAM", mem, p.SiteMaxChildren)
+		}
+		prev = p.SiteMaxChildren
+		if p.PM != "ondemand" && p.PM != "dynamic" {
+			t.Errorf("mem=%d: pm %q", mem, p.PM)
+		}
+		if mem < 3000 && p.PM != "ondemand" {
+			t.Errorf("mem=%d: small VPS must start workers on demand", mem)
+		}
+		lim := PHPSiteMemoryMax(mem, p.SiteMaxChildren, p.SiteMemoryLimitMB, p.OpcacheMB)
+		if lim > max(128, mem*7/10) || lim < 128 {
+			t.Errorf("mem=%d: site memory max %d out of bounds", mem, lim)
+		}
+	}
+}
