@@ -62,7 +62,7 @@ async function loadTuning(): Promise<void> {
 onMounted(loadTuning)
 
 /** first-load placeholders, same grid spans as the real cards below the charts */
-const SKELETON_SPANS = ['span-7', 'span-5', 'span-5', 'span-7', 'span-4']
+const SKELETON_SPANS = ['span-7', 'span-5', 'span-4', 'span-4', 'span-4']
 
 // ---- stat tiles ----
 
@@ -107,6 +107,21 @@ function serviceState(state: string): { label: string; tone: string } {
   return SERVICE_STATES[state] ?? { label: state, tone: 'off' }
 }
 
+/** "2 phân vùng · trống 11,2 GB" */
+const diskSummary = computed(() => {
+  const d = overview.value?.disks ?? []
+  if (!d.length) return undefined
+  const free = d.reduce((sum, x) => sum + x.free_gb, 0)
+  return `${d.length} phân vùng · trống ${fromGB(free)}`
+})
+
+/** "3/5 đang chạy", counting only the services that are installed */
+const serviceSummary = computed(() => {
+  const list = (overview.value?.services ?? []).filter((s) => s.state !== 'absent')
+  if (!list.length) return undefined
+  return `${list.filter((s) => s.state === 'active').length}/${list.length} đang chạy`
+})
+
 // ---- tuning ----
 
 const PROFILES: Record<string, string> = {
@@ -122,24 +137,24 @@ interface TuningGroup {
   rows: [key: string, value: string][]
 }
 
+/** the hardware the plan was computed from, in one line */
+const tuningSubtitle = computed(() => {
+  const h = tuning.value?.hardware
+  if (!h) return 'Các giá trị panel tính ra từ phần cứng của máy chủ này'
+  const parts = [`${h.cores} nhân`, `${fromMB(h.mem_total_mb)} RAM`]
+  if (h.swap_total_mb > 0) parts.push(`swap ${fromMB(h.swap_total_mb)}`)
+  parts.push(h.rotational ? 'ổ HDD' : 'ổ SSD / NVMe')
+  parts.push(`đĩa ${fromGB(h.disk_total_gb)}, trống ${fromGB(h.disk_free_gb)}`)
+  return `Tính từ phần cứng phát hiện được: ${parts.join(' · ')}`
+})
+
 const tuningGroups = computed<TuningGroup[]>(() => {
   const t = tuning.value
   if (!t) return []
-  const { hardware: h, plan: p } = t
+  const p = t.plan
   const onOff = (v: boolean): string => (v ? 'Bật' : 'Tắt')
   const mb = (v: number): string => `${v} MB`
   return [
-    {
-      title: 'Phần cứng phát hiện',
-      directives: false,
-      rows: [
-        ['Số nhân CPU', String(h.cores)],
-        ['RAM', fromMB(h.mem_total_mb)],
-        ['Swap', h.swap_total_mb > 0 ? fromMB(h.swap_total_mb) : 'Không có'],
-        ['Ổ đĩa', `${fromGB(h.disk_total_gb)}, trống ${fromGB(h.disk_free_gb)}`],
-        ['Loại ổ đĩa', h.rotational ? 'HDD (đĩa quay)' : 'SSD / NVMe'],
-      ],
-    },
     {
       title: 'MariaDB',
       directives: true,
@@ -215,7 +230,7 @@ const tuningGroups = computed<TuningGroup[]>(() => {
       </EmptyState>
     </div>
 
-    <div v-else class="grid">
+    <div v-else class="grid dash">
       <!-- Stat tiles -->
       <template v-if="overview">
         <StatTile
@@ -270,7 +285,7 @@ const tuningGroups = computed<TuningGroup[]>(() => {
       </template>
 
       <!-- History charts -->
-      <BaseCard class="span-6" title="CPU và RAM" :subtitle="historySpan">
+      <BaseCard class="span-6 is-fill" title="CPU và RAM" :subtitle="historySpan">
         <div class="chart-slot">
           <TimeChart
             v-if="history"
@@ -283,7 +298,7 @@ const tuningGroups = computed<TuningGroup[]>(() => {
           <SkeletonBlock v-else height="234px" />
         </div>
       </BaseCard>
-      <BaseCard class="span-6" title="Lưu lượng mạng" :subtitle="historySpan">
+      <BaseCard class="span-6 is-fill" title="Lưu lượng mạng" :subtitle="historySpan">
         <div class="chart-slot">
           <TimeChart
             v-if="history"
@@ -299,7 +314,7 @@ const tuningGroups = computed<TuningGroup[]>(() => {
 
       <template v-if="overview">
         <!-- Disks -->
-        <BaseCard class="span-7" title="Ổ đĩa">
+        <BaseCard class="span-7 is-fill" title="Ổ đĩa" :subtitle="diskSummary">
           <ul v-if="overview.disks.length" class="disks">
             <li v-for="d in overview.disks" :key="d.mount" class="disk">
               <div class="disk-head">
@@ -318,7 +333,7 @@ const tuningGroups = computed<TuningGroup[]>(() => {
         </BaseCard>
 
         <!-- Current network / disk I/O rates -->
-        <BaseCard class="span-5" title="Mạng và đĩa" subtitle="Tốc độ hiện tại">
+        <BaseCard class="span-5 is-fill" title="Mạng và đĩa" subtitle="Tốc độ hiện tại">
           <dl class="rates">
             <div class="rate">
               <dt><AppIcon name="arrow-down" :size="14" />Mạng nhận</dt>
@@ -342,7 +357,7 @@ const tuningGroups = computed<TuningGroup[]>(() => {
         </BaseCard>
 
         <!-- Services -->
-        <BaseCard class="span-5" title="Dịch vụ" flush>
+        <BaseCard class="span-4 is-fill" title="Dịch vụ" :subtitle="serviceSummary" flush>
           <ul v-if="overview.services.length" class="services">
             <li v-for="s in overview.services" :key="s.unit || s.name" class="service">
               <span class="dot" :class="`dot-${serviceState(s.state).tone}`" aria-hidden="true" />
@@ -357,7 +372,7 @@ const tuningGroups = computed<TuningGroup[]>(() => {
         </BaseCard>
 
         <!-- Top processes -->
-        <BaseCard class="span-7" title="Tiến trình dùng nhiều tài nguyên" flush>
+        <BaseCard class="span-4 is-fill" title="Tiến trình" subtitle="Dùng nhiều tài nguyên nhất" flush>
           <div v-if="overview.procs.length" class="table-wrap">
             <table class="table">
               <thead>
@@ -384,7 +399,7 @@ const tuningGroups = computed<TuningGroup[]>(() => {
         </BaseCard>
 
         <!-- Host -->
-        <BaseCard class="span-4" title="Máy chủ">
+        <BaseCard class="span-4 is-fill" title="Máy chủ" subtitle="Phần cứng và hệ điều hành">
           <dl class="kv">
             <div><dt>Tên máy</dt><dd>{{ overview.host.hostname }}</dd></div>
             <div><dt>Hệ điều hành</dt><dd>{{ overview.host.os }}</dd></div>
@@ -395,6 +410,7 @@ const tuningGroups = computed<TuningGroup[]>(() => {
             <div><dt>Khởi động lúc</dt><dd>{{ dateTime(overview.host.boot_time) }}</dd></div>
           </dl>
         </BaseCard>
+
       </template>
       <template v-else>
         <div v-for="(span, n) in SKELETON_SPANS" :key="n" class="card card-pad skeleton-stack" :class="span">
@@ -405,9 +421,9 @@ const tuningGroups = computed<TuningGroup[]>(() => {
 
       <!-- Tuning plan -->
       <BaseCard
-        class="span-8"
+        class="span-12"
         title="Cấu hình tối ưu theo VPS"
-        subtitle="Các giá trị panel tính ra từ phần cứng của máy chủ này"
+        :subtitle="tuningSubtitle"
       >
         <template v-if="tuning" #actions>
           <BaseBadge tone="accent">Hồ sơ: {{ PROFILES[tuning.plan.profile] ?? tuning.plan.profile }}</BaseBadge>
@@ -458,6 +474,11 @@ const tuningGroups = computed<TuningGroup[]>(() => {
 }
 .live.is-stale .live-dot {
   background: var(--meter-warn);
+}
+
+/* cards side by side in one row end at the same line */
+.dash > .is-fill {
+  align-self: stretch;
 }
 
 /* keeps the card from jumping while the chart chunk (uPlot) is still loading */
@@ -580,8 +601,8 @@ const tuningGroups = computed<TuningGroup[]>(() => {
 /* tuning plan */
 .tuning {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 18px 28px;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 18px 24px;
 }
 .tuning-title {
   margin: 0 0 6px;
