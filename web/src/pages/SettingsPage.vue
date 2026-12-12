@@ -172,6 +172,52 @@ async function regenerate(): Promise<void> {
   }
 }
 
+// ---- 2FA re-check before sensitive actions ----
+// Signing in always takes the 2FA code; this only decides whether sensitive
+// actions ask for it again. Changing it either way takes a code.
+
+const stepUp = computed(() => session.user?.step_up ?? false)
+const su = reactive({ open: false, enable: false, code: '', busy: false, error: '' })
+const suOtp = ref<InstanceType<typeof OtpInput> | null>(null)
+
+function openStepUp(): void {
+  Object.assign(su, { open: true, enable: !stepUp.value, code: '', busy: false, error: '' })
+}
+
+function closeStepUp(): void {
+  if (su.busy) return
+  su.open = false
+  su.code = ''
+}
+
+async function saveStepUp(): Promise<void> {
+  if (su.busy) return
+  if (!/^\d{6}$/.test(su.code)) {
+    su.error = 'Mã 2FA gồm 6 chữ số.'
+    suOtp.value?.focus()
+    return
+  }
+  su.busy = true
+  su.error = ''
+  try {
+    const r = await api.setStepUp(su.enable, su.code)
+    if (session.user) session.user.step_up = r.step_up
+    su.open = false
+    toast.success(r.step_up ? 'Đã bật xác nhận 2FA khi thao tác' : 'Đã tắt xác nhận 2FA khi thao tác')
+  } catch (e) {
+    if (isHandled(e)) {
+      su.open = false
+    } else {
+      su.error = errorMessage(e)
+      su.code = ''
+      await nextTick()
+      suOtp.value?.focus()
+    }
+  } finally {
+    su.busy = false
+  }
+}
+
 // ---- sessions ----
 
 const sessions = shallowRef<SessionInfo[] | null>(null)
@@ -346,6 +392,29 @@ onMounted(() => {
           </div>
         </div>
       </BaseCard>
+
+      <!-- 2FA re-check before sensitive actions -->
+      <BaseCard class="span-12" title="Xác nhận 2FA khi thao tác" subtitle="Sau khi đã đăng nhập">
+        <div class="stepup">
+          <label class="switch">
+            <input
+              type="checkbox"
+              role="switch"
+              :checked="stepUp"
+              aria-haspopup="dialog"
+              @click.prevent="openStepUp"
+            />
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb" /></span>
+            <span class="switch-text">
+              <span class="switch-label">Hỏi lại mã 2FA trước thao tác nhạy cảm</span>
+              <span class="switch-hint">
+                Khi bật, các thao tác như xoá website, cài/gỡ ứng dụng, đổi tường lửa, chạy lệnh bằng root… sẽ hỏi lại
+                mã 2FA (mỗi lần nhập có hiệu lực 15 phút). Đăng nhập thì luôn bắt buộc 2FA, dù bật hay tắt.
+              </span>
+            </span>
+          </label>
+        </div>
+      </BaseCard>
     </div>
 
     <!-- Sessions -->
@@ -420,6 +489,45 @@ onMounted(() => {
     <div v-show="tab === 'server'" id="tabpanel-server" class="tabpanel" role="tabpanel" aria-labelledby="tab-server">
       <RootPassword id="mat-khau-root" />
     </div>
+
+    <!-- Turn the 2FA re-check on or off -->
+    <BaseModal
+      :open="su.open"
+      :title="su.enable ? 'Bật xác nhận 2FA khi thao tác' : 'Tắt xác nhận 2FA khi thao tác'"
+      size="md"
+      :dismissible="!su.busy"
+      :close-on-backdrop="false"
+      @close="closeStepUp"
+    >
+      <form novalidate @submit.prevent="saveStepUp">
+        <p v-if="su.enable" class="modal-text">
+          Các thao tác nhạy cảm sẽ hỏi lại mã 2FA. Nhập mã 2FA để xác nhận.
+        </p>
+        <template v-else>
+          <AlertBox tone="warn">
+            Khi tắt, ai đang dùng được phiên đăng nhập này (ví dụ máy bạn bỏ quên chưa khoá) sẽ làm được mọi thao tác
+            nhạy cảm mà không cần mã 2FA.
+          </AlertBox>
+          <p class="modal-text">Nhập mã 2FA để xác nhận.</p>
+        </template>
+        <FormField v-slot="f" label="Mã 2FA" :error="su.error">
+          <OtpInput
+            :id="f.id"
+            ref="suOtp"
+            v-model="su.code"
+            autofocus
+            :invalid="f.invalid"
+            :describedby="f.describedby"
+          />
+        </FormField>
+      </form>
+      <template #footer>
+        <BaseButton :disabled="su.busy" @click="closeStepUp">Huỷ</BaseButton>
+        <BaseButton :variant="su.enable ? 'primary' : 'danger'" :loading="su.busy" @click="saveStepUp">
+          {{ su.enable ? 'Bật' : 'Tắt' }}
+        </BaseButton>
+      </template>
+    </BaseModal>
 
     <!-- Regenerate recovery codes -->
     <BaseModal

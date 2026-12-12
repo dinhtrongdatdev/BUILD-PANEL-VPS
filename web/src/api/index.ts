@@ -14,6 +14,7 @@ import type {
   ChangePasswordReq,
   DomainCheck,
   ElevateResp,
+  StepUpResp,
   EnrollConfirmResp,
   EnrollStartResp,
   FileEntry,
@@ -403,6 +404,8 @@ export const api = {
   me: (opts?: RequestOptions) => get<MeResp>('/api/auth/me', undefined, opts),
   logout: () => post<unknown>('/api/auth/logout', {}, { skipAuthRedirect: true }),
   elevate: (code: string) => post<ElevateResp>('/api/auth/elevate', { code }, { skipElevation: true }),
+  setStepUp: (enabled: boolean, code: string) =>
+    post<StepUpResp>('/api/auth/step-up', { enabled, code }, { skipElevation: true }),
   changePassword: (req: ChangePasswordReq) => post<unknown>('/api/auth/password', req),
   regenerateRecovery: async (code: string): Promise<string[]> =>
     list((await post<RecoveryCodesResp>('/api/auth/recovery/regenerate', { code })).recovery_codes),

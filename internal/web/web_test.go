@@ -49,6 +49,10 @@ func newStack(t testing.TB) *stack {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// these tests exercise the 2FA re-check, which a fresh panel has off
+	if err := db.SetSetting(ctx, store.KeyStepUp, "1"); err != nil {
+		t.Fatal(err)
+	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c, err := core.New(ctx, paths, db, log, true)
 	if err != nil {

@@ -62,7 +62,10 @@ type Core struct {
 	mu    sync.RWMutex
 	argon auth.Params
 	idle  time.Duration
-	plan  tuner.Plan
+	// stepUp: sensitive actions ask for the 2FA code again even though the
+	// session is fully signed in. Off unless the administrator turns it on.
+	stepUp bool
+	plan   tuner.Plan
 	hw    tuner.Hardware
 
 	svcMu    sync.Mutex
@@ -179,10 +182,22 @@ func (c *Core) reload(ctx context.Context) error {
 			idle = time.Duration(n) * time.Second
 		}
 	}
+	stepUp, _, err := c.db.Setting(ctx, store.KeyStepUp)
+	if err != nil {
+		return err
+	}
 	c.mu.Lock()
 	c.plan, c.hw, c.argon, c.idle = plan, hw, argonParams(plan), idle
+	c.stepUp = stepUp == "1"
 	c.mu.Unlock()
 	return nil
+}
+
+// stepUpOn reports whether sensitive actions need the 2FA re-check.
+func (c *Core) stepUpOn() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.stepUp
 }
 
 func (c *Core) argonParams() auth.Params {
@@ -332,6 +347,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MAuthMe, rpc.LevelPending, c.me)
 	rpc.Register(s, rpc.MAuthLogout, rpc.LevelPending, c.logout)
 	rpc.Register(s, rpc.MAuthElevate, rpc.LevelSession, c.elevate)
+	rpc.Register(s, rpc.MAuthStepUp, rpc.LevelSession, c.setStepUp)
 	rpc.Register(s, rpc.MAuthPassword, rpc.LevelSession, c.changePassword)
 	rpc.Register(s, rpc.MAuthRecoveryRegen, rpc.LevelSession, c.recoveryRegenerate)
 	rpc.Register(s, rpc.MAuthSessions, rpc.LevelSession, c.sessions)

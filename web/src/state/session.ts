@@ -82,6 +82,7 @@ export function beginSession(username: string, stage: Stage): void {
     recovery_left: 0,
     hostname: '',
     version: '',
+    step_up: false,
   }
   session.ready = true
 }

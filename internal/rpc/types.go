@@ -20,6 +20,7 @@ const (
 	MAuthMe            = "Auth.Me"                 // GET  /api/auth/me
 	MAuthLogout        = "Auth.Logout"             // POST /api/auth/logout
 	MAuthElevate       = "Auth.Elevate"            // POST /api/auth/elevate
+	MAuthStepUp        = "Auth.StepUp"             // POST /api/auth/step-up
 	MAuthPassword      = "Auth.ChangePassword"     // POST /api/auth/password
 	MAuthRecoveryRegen = "Auth.RecoveryRegenerate" // POST /api/auth/recovery/regenerate
 	MAuthSessions      = "Auth.Sessions"           // GET  /api/auth/sessions
@@ -111,10 +112,23 @@ type MeResp struct {
 	RecoveryLeft  int    `json:"recovery_left"`
 	Hostname      string `json:"hostname"`
 	Version       string `json:"version"`
+	// StepUp: sensitive actions ask for the 2FA code again after sign-in.
+	StepUp bool `json:"step_up"`
 }
 
 type ElevateResp struct {
 	ElevatedUntil int64 `json:"elevated_until"`
+}
+
+// StepUpReq turns the 2FA re-check of sensitive actions on or off. Either
+// way the current 2FA code is required.
+type StepUpReq struct {
+	Enabled bool   `json:"enabled"`
+	Code    string `json:"code"`
+}
+
+type StepUpResp struct {
+	StepUp bool `json:"step_up"`
 }
 
 type ChangePasswordReq struct {

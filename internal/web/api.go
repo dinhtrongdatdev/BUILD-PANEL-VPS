@@ -364,6 +364,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/auth/enroll/start", strict(post[rpc.Empty](s, rpc.MAuthEnrollStart)))
 	mux.Handle("POST /api/auth/enroll/confirm", strict(postSession[rpc.CodeReq](s, rpc.MAuthEnrollConfirm, func() *rpc.EnrollConfirmResp { return new(rpc.EnrollConfirmResp) })))
 	mux.Handle("POST /api/auth/elevate", strict(post[rpc.CodeReq](s, rpc.MAuthElevate)))
+	mux.Handle("POST /api/auth/step-up", strict(post[rpc.StepUpReq](s, rpc.MAuthStepUp)))
 	mux.Handle("POST /api/auth/password", strict(post[rpc.ChangePasswordReq](s, rpc.MAuthPassword)))
 	mux.Handle("POST /api/auth/recovery/regenerate", strict(post[rpc.CodeReq](s, rpc.MAuthRecoveryRegen)))
 

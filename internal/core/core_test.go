@@ -54,6 +54,11 @@ func newHarness(t *testing.T) *harness {
 	if res.Password == "" || res.Username != "admin" || res.Fingerprint == "" {
 		t.Fatalf("bootstrap result: %+v", res)
 	}
+	// The 2FA re-check is off on a fresh panel; most tests exercise it, so
+	// they run with it on (TestStepUp covers the default).
+	if err := db.SetSetting(ctx, store.KeyStepUp, "1"); err != nil {
+		t.Fatal(err)
+	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c, err := New(ctx, paths, db, log, true)
 	if err != nil {
@@ -134,7 +139,7 @@ func TestEveryPrivilegedMethodNeedsASession(t *testing.T) {
 	open := map[string]bool{rpc.MWebConfig: true, rpc.MGuardReport: true, rpc.MAuthLogin: true}
 	for _, name := range []string{
 		rpc.MAuthTOTP, rpc.MAuthEnrollStart, rpc.MAuthEnrollConfirm, rpc.MAuthMe, rpc.MAuthLogout,
-		rpc.MAuthElevate, rpc.MAuthPassword, rpc.MAuthRecoveryRegen, rpc.MAuthSessions, rpc.MAuthSessionRevoke,
+		rpc.MAuthElevate, rpc.MAuthStepUp, rpc.MAuthPassword, rpc.MAuthRecoveryRegen, rpc.MAuthSessions, rpc.MAuthSessionRevoke,
 		rpc.MSystemOverview, rpc.MSystemHistory, rpc.MSystemTuning,
 		rpc.MAuditList, rpc.MAuditVerify, rpc.MLoginsList,
 		rpc.MFirewallStatus, rpc.MFirewallUnban,

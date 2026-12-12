@@ -156,6 +156,7 @@ const (
 	KeyTLSCert      = "panel.tls_cert"
 	KeyTLSKey       = "panel.tls_key"
 	KeySessionIdle  = "panel.session_idle_sec"
+	KeyStepUp       = "panel.step_up_2fa" // "1": sensitive actions re-ask the 2FA code
 	KeyHardware     = "tuner.hardware"
 	KeyPlan         = "tuner.plan"
 	KeyProfile      = "tuner.profile"

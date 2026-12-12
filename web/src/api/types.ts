@@ -30,10 +30,16 @@ export interface MeResp {
   recovery_left: number
   hostname: string
   version: string
+  /** Sensitive actions ask for the 2FA code again after sign-in. */
+  step_up: boolean
 }
 
 export interface ElevateResp {
   elevated_until: number
+}
+
+export interface StepUpResp {
+  step_up: boolean
 }
 
 export interface ChangePasswordReq {

@@ -12,6 +12,7 @@ import (
 
 	"vpanel/internal/auth"
 	"vpanel/internal/rpc"
+	"vpanel/internal/store"
 	"vpanel/internal/validate"
 	"vpanel/internal/version"
 )
@@ -55,7 +56,10 @@ func (c *Core) Authenticate(ctx context.Context, m rpc.Meta) (*rpc.Session, erro
 		_, _ = c.db.ExecContext(ctx, "UPDATE sessions SET last_seen = ? WHERE hash = ?", now, hash)
 	}
 	s.Hash = hash
-	s.Elevated = s.Stage == rpc.StageFull && s.ElevatedUntil > now
+	// Signing in always takes the 2FA code. Asking for it again before
+	// sensitive actions is the administrator's choice (off by default): with
+	// it off, a full session counts as elevated.
+	s.Elevated = s.Stage == rpc.StageFull && (s.ElevatedUntil > now || !c.stepUpOn())
 	return &s, nil
 }
 
@@ -378,7 +382,42 @@ func (c *Core) me(ctx context.Context, call *rpc.Call, _ *rpc.Empty) (*rpc.MeRes
 	out.RecoveryLeft = len(hashes)
 	out.ElevatedUntil = s.ElevatedUntil
 	out.Hostname = c.hostname
+	out.StepUp = c.stepUpOn()
 	return out, nil
+}
+
+// setStepUp turns the 2FA re-check of sensitive actions on or off. Both ways
+// take the current 2FA code, so a session left open on someone's screen
+// cannot quietly drop the protection.
+func (c *Core) setStepUp(ctx context.Context, call *rpc.Call, req *rpc.StepUpReq) (*rpc.StepUpResp, error) {
+	s := call.Session
+	ok, err := c.secondFactor(ctx, s.UserID, req.Code, false)
+	if err != nil {
+		return nil, err
+	}
+	what := "tắt"
+	if req.Enabled {
+		what = "bật"
+	}
+	if !ok {
+		c.record(ctx, call, "auth.step_up", "panel", what+": sai mã 2FA", false)
+		return nil, c.sessionFail(ctx, call, "sai mã 2FA khi đổi chế độ xác nhận 2FA", errInvalidCode)
+	}
+	v := "0"
+	if req.Enabled {
+		v = "1"
+	}
+	if err := c.db.SetSetting(ctx, store.KeyStepUp, v); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	c.stepUp = req.Enabled
+	c.mu.Unlock()
+	if _, err := c.db.ExecContext(ctx, "UPDATE sessions SET fails = 0 WHERE hash = ?", s.Hash); err != nil {
+		return nil, err
+	}
+	c.record(ctx, call, "auth.step_up", "panel", what, true)
+	return &rpc.StepUpResp{StepUp: req.Enabled}, nil
 }
 
 func (c *Core) logout(ctx context.Context, call *rpc.Call, _ *rpc.Empty) (*rpc.Empty, error) {
