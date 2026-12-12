@@ -746,7 +746,7 @@ func (m *Manager) Exists(ctx context.Context, db string) (bool, error) {
 // sqlCounters reads what the health page watches. Every value is an integer.
 const sqlCounters = `SELECT VARIABLE_NAME, VARIABLE_VALUE FROM information_schema.GLOBAL_STATUS
  WHERE VARIABLE_NAME IN ('THREADS_CONNECTED','MAX_USED_CONNECTIONS','CONNECTION_ERRORS_MAX_CONNECTIONS',
- 'ACCESS_DENIED_ERRORS','SLOW_QUERIES','UPTIME');
+ 'ACCESS_DENIED_ERRORS','ABORTED_CONNECTS','ABORTED_CONNECTS_PREAUTH','SLOW_QUERIES','UPTIME');
 SELECT 'MAX_CONNECTIONS', @@max_connections;
 SELECT 'LOCAL_INFILE', @@local_infile;
 SELECT 'PANEL_CONFIG', IFNULL(@@secure_file_priv, '') = '/var/lib/mysql-files/';

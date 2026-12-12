@@ -88,6 +88,7 @@ func TestProblems(t *testing.T) {
 		{"DB refused connections", func(s *Snapshot) { s.MariaDB.RefusedConns = 3 }, "mdb:conns", Crit},
 		{"DB connections high", func(s *Snapshot) { s.MariaDB.Conns = 85 }, "mdb:conns", Warn},
 		{"DB password guessing", func(s *Snapshot) { s.MariaDB.DeniedLogins = 40 }, "mdb:auth", Warn},
+		{"DB rights refused", func(s *Snapshot) { s.MariaDB.DeniedQueries = 148 }, "mdb:auth", Info},
 		{"slow queries", func(s *Snapshot) { s.MariaDB.SlowQueries = 50 }, "mdb:slow", Warn},
 		{"no backup", func(s *Snapshot) { s.MariaDB.LastBackupAge = -1 }, "mdb:backup", Warn},
 		{"old backup", func(s *Snapshot) { s.MariaDB.LastBackupAge = 80 }, "mdb:backup", Warn},

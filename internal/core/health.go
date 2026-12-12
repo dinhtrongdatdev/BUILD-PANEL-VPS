@@ -345,7 +345,12 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 				m.maria = keep(append(m.maria, counters{now, v}), countersAt, now.Add(-counterWindow))
 				md.Conns, md.MaxConns, md.MaxUsed = int(v["THREADS_CONNECTED"]), int(v["MAX_CONNECTIONS"]), int(v["MAX_USED_CONNECTIONS"])
 				md.RefusedConns = counterGrowth(m.maria, "CONNECTION_ERRORS_MAX_CONNECTIONS")
-				md.DeniedLogins = counterGrowth(m.maria, "ACCESS_DENIED_ERRORS")
+				// A wrong password fails the connection (Aborted_connects, less
+				// those dropped before the handshake); Access_denied_errors also
+				// counts a logged-in user refused a database or table it lacks
+				// rights to, which phpMyAdmin causes on every page.
+				md.DeniedLogins = max(counterGrowth(m.maria, "ABORTED_CONNECTS")-counterGrowth(m.maria, "ABORTED_CONNECTS_PREAUTH"), 0)
+				md.DeniedQueries = max(counterGrowth(m.maria, "ACCESS_DENIED_ERRORS")-md.DeniedLogins, 0)
 				md.SlowQueries = counterGrowth(m.maria, "SLOW_QUERIES")
 				md.HasDatabases = v["APP_DATABASES"] > 0
 				md.ConfigApplied = v["PANEL_CONFIG"] == 1

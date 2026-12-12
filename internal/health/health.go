@@ -61,7 +61,8 @@ type MariaDB struct {
 	MaxConns      int
 	MaxUsed       int     // Max_used_connections since start
 	RefusedConns  int     // Connection_errors_max_connections, in the window
-	DeniedLogins  int     // Access_denied_errors, in the window
+	DeniedLogins  int     // failed logins (Aborted_connects after the handshake), in the window
+	DeniedQueries int     // logged-in users refused a database or table, in the window
 	SlowQueries   int     // in the window
 	WindowMin     int     // minutes the deltas cover
 	LastBackupAge float64 // hours; -1 = never
@@ -574,6 +575,11 @@ func mariaChecks(m MariaDB) []rpc.HealthCheck {
 			c.Detail = "MariaDB chỉ nghe trên 127.0.0.1, nên đây là một chương trình trên chính VPS: app cấu hình sai mật khẩu, hoặc một app bị chiếm đang dò mật khẩu."
 			c.Hint = "Xem Nhật ký MariaDB và kiểm tra cấu hình kết nối của các project."
 		}
+	}
+	if m.DeniedLogins == 0 && m.DeniedQueries > 0 {
+		c.Value = fmt.Sprintf("%d lần bị từ chối vì thiếu quyền trong %d phút", m.DeniedQueries, m.WindowMin)
+		c.Level, c.Title = Info, "Truy cập bị từ chối vì thiếu quyền"
+		c.Detail = "User đã đăng nhập đúng nhưng đọc database hoặc bảng không được cấp quyền. Thường gặp khi dùng phpMyAdmin bằng user thường; không phải dò mật khẩu."
 	}
 	out = append(out, c)
 
