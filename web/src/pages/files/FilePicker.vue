@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { api } from '../../api'
 import { errorMessage, isHandled } from '../../api/http'
 import type { FileEntry } from '../../api/types'
@@ -9,7 +9,7 @@ import BaseButton from '../../components/ui/BaseButton.vue'
 import BaseModal from '../../components/ui/BaseModal.vue'
 import SkeletonBlock from '../../components/ui/SkeletonBlock.vue'
 import { bytes } from '../../utils/format'
-import { cleanPath, crumbs, entryIcon, FILE_ROOT, isInRoot, shownPath } from './paths'
+import { cleanPath, crumbs, entryIcon, FILE_ROOT, isInRoot, joinPath, nameError, shownPath } from './paths'
 
 // A small browser over /api/files for choosing one file or one directory
 // (the program of a project, a working directory, an extract target).
@@ -72,6 +72,42 @@ function choose(e: FileEntry): void {
   if (e.type !== 'dir' && props.mode === 'file') emit('pick', e.path)
 }
 
+// ---- a new folder, made where the picker is and then opened ----
+
+const making = ref(false)
+const newName = ref('')
+const newError = ref('')
+const newBusy = ref(false)
+const newInput = ref<HTMLInputElement | null>(null)
+watch(
+  () => props.open,
+  () => (making.value = false),
+)
+
+async function startNew(): Promise<void> {
+  making.value = true
+  newName.value = ''
+  newError.value = ''
+  await nextTick()
+  newInput.value?.focus()
+}
+
+async function makeDir(): Promise<void> {
+  const name = newName.value.trim()
+  newError.value = nameError(name)
+  if (newError.value || newBusy.value) return
+  newBusy.value = true
+  try {
+    const e = await api.fileMkdir(joinPath(path.value, name))
+    making.value = false
+    await load(e?.path || joinPath(path.value, name))
+  } catch (e) {
+    if (!isHandled(e)) newError.value = errorMessage(e)
+  } finally {
+    newBusy.value = false
+  }
+}
+
 function confirm(): void {
   if (props.mode === 'dir') emit('pick', path.value)
   else if (selected.value) emit('pick', selected.value)
@@ -80,6 +116,7 @@ function confirm(): void {
 
 <template>
   <BaseModal :open="open" :title="heading" size="md" @close="emit('close')">
+    <div class="picker-bar">
     <nav class="picker-crumbs" aria-label="Vị trí">
       <template v-for="(c, i) in trail" :key="c.path">
         <AppIcon v-if="i > 0" name="chevron-right" :size="14" />
@@ -93,6 +130,21 @@ function confirm(): void {
         </button>
       </template>
     </nav>
+    <BaseButton v-if="!making" size="sm" variant="ghost" @click="startNew">
+      <template #icon><AppIcon name="plus" :size="14" /></template>
+      Thư mục mới
+    </BaseButton>
+    </div>
+
+    <form v-if="making" class="picker-new" novalidate @submit.prevent="makeDir">
+      <AppIcon name="folder" :size="16" />
+      <input ref="newInput" v-model="newName" class="input" :aria-invalid="!!newError || undefined"
+        :aria-label="`Tên thư mục mới trong ${shownPath(path)}`" placeholder="Tên thư mục mới" autocomplete="off"
+        spellcheck="false" @keydown.esc.stop.prevent="making = false" @input="newError = ''" />
+      <BaseButton type="submit" size="sm" variant="primary" :loading="newBusy">Tạo</BaseButton>
+      <BaseButton size="sm" variant="ghost" :disabled="newBusy" @click="making = false">Hủy</BaseButton>
+    </form>
+    <p v-if="making && newError" class="field-error" role="alert">{{ newError }}</p>
 
     <AlertBox v-if="error" tone="danger">{{ error }}</AlertBox>
 
@@ -136,6 +188,25 @@ function confirm(): void {
 </template>
 
 <style scoped>
+.picker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.picker-new {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.picker-new > .icon {
+  flex: none;
+  color: var(--text-3);
+}
+.picker-new .input {
+  flex: 1;
+  min-width: 0;
+}
 .picker-crumbs {
   display: flex;
   flex-wrap: wrap;

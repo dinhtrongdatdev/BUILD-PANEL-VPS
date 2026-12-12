@@ -5,6 +5,7 @@ import AlertBox from '../../components/ui/AlertBox.vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import FormField from '../../components/ui/FormField.vue'
+import FilePicker from '../files/FilePicker.vue'
 import { PROJECT_NAME_MAX, projectNameError, slugify } from '../../utils/names'
 import { START_OPTIONS, WRITABLE_SUGGESTIONS } from './shared'
 
@@ -26,7 +27,8 @@ const emit = defineEmits<{ submit: [settings: ProjectSettings]; cancel: [] }>()
 const f = reactive({
   name: props.initial.name,
   python: props.initial.python || props.pythons[0] || '',
-  dir: props.initial.dir,
+  // the folder below the root ("blog"): the root itself is shown before the box
+  dir: relDir(props.initial.dir),
   start: (props.initial.start || 'gunicorn') as PythonStart,
   app: props.initial.app || 'app:app',
   command: props.initial.start === 'command' ? props.initial.args.join(' ') : 'main.py',
@@ -60,10 +62,32 @@ watch(
 watch(
   () => f.name,
   (n) => {
-    if (!dirTouched.value) f.dir = n ? `${props.root}/${n}` : ''
+    if (!dirTouched.value) f.dir = n
   },
   { immediate: true },
 )
+
+// "Chọn…": an existing folder, or one made in the picker.
+const picking = ref(false)
+const pickerStart = computed(() => (f.dir ? `${props.root}/${f.dir}` : props.root))
+function onPick(p: string): void {
+  picking.value = false
+  const rel = relDir(p)
+  if (!rel) {
+    errors.dir = `Chọn hoặc tạo một thư mục bên trong ${props.root}, không phải chính nó.`
+    return
+  }
+  f.dir = rel
+  dirTouched.value = true
+  delete errors.dir
+}
+
+/** The part of a path below the root; a full path pasted in is cut down to it. */
+function relDir(d: string): string {
+  let r = (d ?? '').trim()
+  if (r === props.root || r.startsWith(props.root + '/')) r = r.slice(props.root.length)
+  return r.replace(/^\/+|\/+$/g, '').replace(/\/{2,}/g, '/')
+}
 
 const startHint = computed(() => START_OPTIONS.find((o) => o.value === f.start)?.hint ?? '')
 const writableList = computed(() =>
@@ -88,7 +112,11 @@ function validate(): boolean {
     if (e) errors.name = e
   }
   if (!f.python) errors.python = 'Hãy cài một bản Python trước.'
-  if (!f.dir.startsWith(props.root + '/')) errors.dir = `Thư mục phải nằm trong ${props.root}.`
+  f.dir = relDir(f.dir)
+  const segs = f.dir.split('/')
+  if (!f.dir) errors.dir = 'Nhập tên thư mục, ví dụ blog.'
+  else if (segs.some((x) => x === '.' || x === '..' || !/^[A-Za-z0-9._-]+$/.test(x)))
+    errors.dir = 'Tên thư mục chỉ gồm chữ không dấu, số, dấu chấm, gạch ngang, gạch dưới (thư mục con ngăn bằng /).'
   if (f.start !== 'command' && !/^[A-Za-z_][\w.]*:[A-Za-z_][\w.]*(\(\))?$/.test(f.app.trim()))
     errors.app = 'Dạng module:biến, ví dụ app:app, main:app hoặc mysite.wsgi:application.'
   if (f.start === 'command' && !words(f.command).length) errors.command = 'Nhập file hoặc lệnh chạy, ví dụ main.py.'
@@ -108,7 +136,7 @@ function submit(): void {
     runtime: 'python',
     python: f.python,
     exec: '',
-    dir: f.dir.trim().replace(/\/+$/, ''),
+    dir: `${props.root}/${f.dir}`,
     start: f.start,
     app: f.start === 'command' ? '' : f.app.trim(),
     args: f.start === 'command' ? words(f.command) : words(f.extra),
@@ -152,11 +180,18 @@ defineExpose({ submit })
 
     <FormField v-slot="{ id, describedby, invalid }" label="Thư mục code" :error="errors.dir"
       :hint="create
-        ? 'Panel tạo thư mục này (nếu chưa có). Sau khi tạo, trang project dẫn từng bước: tải code vào thư mục → tạo môi trường .venv và cài thư viện → khởi động. Đã có code sẵn trong thư mục thì panel cài thư viện ngay.'
+        ? 'Gõ tên thư mục (mặc định theo tên project), hoặc bấm Chọn… để lấy thư mục có sẵn hay tạo thư mục mới. Chưa có thì panel tự tạo. Sau khi tạo, trang project dẫn từng bước: tải code vào thư mục → tạo môi trường .venv và cài thư viện → khởi động. Đã có code sẵn trong thư mục thì panel cài thư viện ngay.'
         : 'Code của project; môi trường Python nằm trong thư mục con .venv do panel tạo (nút “Tạo .venv và cài thư viện” ở Tổng quan).'">
-      <input :id="id" v-model.trim="f.dir" class="input mono" spellcheck="false" :aria-describedby="describedby"
-        :aria-invalid="invalid" @input="dirTouched = true" />
+      <div class="path-input" :class="{ invalid }">
+        <span class="path-root" aria-hidden="true">{{ root }}/</span>
+        <input :id="id" v-model.trim="f.dir" class="input mono" spellcheck="false" autocomplete="off"
+          :aria-describedby="describedby" :aria-invalid="invalid" :aria-label="`Thư mục code, bên trong ${root}`"
+          :placeholder="f.name || 'blog'" @input="dirTouched = true" @blur="f.dir = relDir(f.dir)" />
+        <BaseButton class="path-pick" aria-label="Chọn thư mục code" @click="picking = true">Chọn…</BaseButton>
+      </div>
     </FormField>
+    <FilePicker :open="picking" mode="dir" :start="pickerStart" title="Chọn thư mục code" @close="picking = false"
+      @pick="onPick" />
 
     <fieldset class="field">
       <legend :id="ids.start" class="field-label">Cách chạy</legend>
@@ -286,6 +321,37 @@ defineExpose({ submit })
 }
 .mono {
   font-family: var(--font-mono);
+}
+/* the root is fixed: only the folder below it is typed */
+.path-input {
+  display: flex;
+  align-items: stretch;
+}
+.path-root {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-right: 0;
+  border-radius: var(--radius) 0 0 var(--radius);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.path-pick {
+  flex: none;
+  margin-left: 8px;
+}
+.path-input.invalid .path-root {
+  border-color: var(--danger);
+}
+.path-input .input {
+  flex: 1;
+  min-width: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
 }
 fieldset.field {
   border: 0;
