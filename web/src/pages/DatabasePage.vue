@@ -11,13 +11,17 @@ import PageHeader from '../components/ui/PageHeader.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { appInfo } from './apps/catalog'
 import MariaDbTab from './database/MariaDbTab.vue'
+import PhpMyAdminCard from './database/PhpMyAdminCard.vue'
 import RedisTab from './database/RedisTab.vue'
 import ServiceInstall from './database/ServiceInstall.vue'
 
-// "Cơ sở dữ liệu": MariaDB and Redis, one tab each (?tab=redis). A service
-// that is not installed shows what installing does and the install button.
+// "Cơ sở dữ liệu": MariaDB, Redis and phpMyAdmin, one tab each (?tab=redis,
+// ?tab=phpmyadmin). A service that is not installed shows what installing
+// does and the install button; phpMyAdmin runs on MariaDB, so its tab
+// installs MariaDB first.
+type TabId = ServiceName | 'phpmyadmin'
 interface TabDef {
-  id: ServiceName
+  id: TabId
   label: string
   points: string[]
 }
@@ -25,15 +29,18 @@ interface TabDef {
 const TABS: TabDef[] = [
   { id: 'mariadb', label: 'MariaDB', points: appInfo('mariadb').points },
   { id: 'redis', label: 'Redis', points: appInfo('redis').points },
+  { id: 'phpmyadmin', label: 'phpMyAdmin', points: appInfo('mariadb').points },
 ]
 
 const route = useRoute()
 const router = useRouter()
 
-const tab = computed<ServiceName>(() => (route.query.tab === 'redis' ? 'redis' : 'mariadb'))
+const tab = computed<TabId>(() => TABS.find((t) => t.id === route.query.tab)?.id ?? 'mariadb')
+/** the service the tab runs on */
+const serviceName = computed<ServiceName>(() => (tab.value === 'redis' ? 'redis' : 'mariadb'))
 const current = computed(() => TABS.find((t) => t.id === tab.value) ?? TABS[0])
 
-async function select(id: ServiceName): Promise<void> {
+async function select(id: TabId): Promise<void> {
   if (id === tab.value) return
   await router.replace({ query: { ...route.query, tab: id === 'mariadb' ? undefined : id } })
 }
@@ -58,7 +65,7 @@ onMounted(loadServices)
 // another tab: its service may have been installed (or started installing) meanwhile
 watch(tab, () => void loadServices())
 
-const service = computed(() => services.value?.find((s) => s.name === tab.value) ?? null)
+const service = computed(() => services.value?.find((s) => s.name === serviceName.value) ?? null)
 /** bumped so a service's tab starts over after an install */
 const generation = ref(0)
 
@@ -95,7 +102,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   <div class="page">
     <PageHeader
       title="Cơ sở dữ liệu"
-      description="MariaDB và Redis cho các ứng dụng trên VPS này. Cả hai chỉ nghe trên 127.0.0.1."
+      description="MariaDB và Redis cho ứng dụng trên VPS, chỉ nghe trên 127.0.0.1. phpMyAdmin quản lý MariaDB qua trình duyệt."
     />
 
     <div ref="tablist" class="tabs" role="tablist" aria-label="Dịch vụ" @keydown="onKeydown">
@@ -135,9 +142,9 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
 
       <ServiceInstall
         v-else-if="!service?.installed"
-        :key="`install-${tab}-${generation}`"
-        :name="tab"
-        :title="current.label"
+        :key="`install-${serviceName}-${generation}`"
+        :name="serviceName"
+        :title="tab === 'phpmyadmin' ? 'MariaDB (phpMyAdmin cần MariaDB)' : current.label"
         :service="service"
         :points="current.points"
         @installed="onInstalled"
@@ -150,6 +157,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
         @missing="onMissing('mariadb')"
         @changed="loadServices"
       />
+      <PhpMyAdminCard v-else-if="tab === 'phpmyadmin'" :key="`pma-${generation}`" />
       <RedisTab v-else :key="`redis-${generation}`" @missing="onMissing('redis')" />
     </div>
   </div>
