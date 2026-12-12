@@ -428,6 +428,8 @@ func (c *Core) logout(ctx context.Context, call *rpc.Call, _ *rpc.Empty) (*rpc.E
 	if s.Stage == rpc.StageFull {
 		c.record(ctx, call, "auth.logout", "panel", "", true)
 	}
+	// Its terminals end with it.
+	c.term.poke()
 	return &rpc.Empty{}, nil
 }
 
@@ -495,6 +497,7 @@ func (c *Core) changePassword(ctx context.Context, call *rpc.Call, req *rpc.Chan
 		return nil, err
 	}
 	c.record(ctx, call, "auth.password_change", s.Username, "", true)
+	c.term.poke()
 	return &rpc.Empty{}, nil
 }
 
@@ -555,5 +558,6 @@ func (c *Core) sessionRevoke(ctx context.Context, call *rpc.Call, req *rpc.Sessi
 		return nil, rpc.ErrNotFound
 	}
 	c.record(ctx, call, "auth.session_revoke", req.ID, "", true)
+	c.term.poke()
 	return &rpc.Empty{}, nil
 }

@@ -89,6 +89,7 @@ type Core struct {
 	acme        *acme.Manager
 	upd         *updater
 	tasks       *taskRunner
+	term        *termManager
 	projMu      sync.Mutex // serialises changes to projects
 	// decoy holds the cost parameters of the stored password hash; the
 	// unknown-user decoy check is made to cost exactly the same.
@@ -132,6 +133,7 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 		upd:    newUpdater(),
 		sys:    &sysPlan{},
 		tasks:  newTaskRunner(ctx),
+		term:   newTermManager(dev),
 	}
 	fsm, err := files.New(paths.WWWBase(), !dev)
 	if err != nil {
@@ -309,6 +311,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	go c.watchHealth(ctx)
 	go c.watchUpdates(ctx)
 	go c.watchCerts(ctx)
+	go c.watchTerms(ctx)
 	// Projects from 0.2 move to the aaPanel-style layout.
 	c.migrateProjects(ctx)
 	// A firewall change that was never confirmed must not outlive its timer
@@ -513,6 +516,12 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MBackupTargetSet, rpc.LevelElevated, c.backupTargetSet)
 	rpc.Register(s, rpc.MBackupTargetDelete, rpc.LevelElevated, c.backupTargetDelete)
 	rpc.Register(s, rpc.MBackupTargetTest, rpc.LevelSession, c.backupTargetTest)
+
+	// Browser terminal: a root shell, so opening one is a sensitive action.
+	// Listing and closing them are not.
+	rpc.RegisterConn(s, rpc.MTermOpen, rpc.LevelElevated, c.termOpen)
+	rpc.Register(s, rpc.MTermList, rpc.LevelSession, c.termList)
+	rpc.Register(s, rpc.MTermClose, rpc.LevelSession, c.termClose)
 }
 
 // janitor prunes rows that have outlived their purpose.

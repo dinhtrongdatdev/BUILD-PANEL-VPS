@@ -51,6 +51,7 @@ func (s *stack) signIn() {
 			break
 		}
 	}
+	s.secret = secret
 	code, _ := auth.TOTPNow(secret, time.Now())
 	if r := s.post("/api/auth/enroll/confirm", map[string]string{"code": code}); r.status != 200 {
 		s.t.Fatalf("enroll confirm: %d %s", r.status, r.body)

@@ -100,6 +100,7 @@ export const navItems: NavItem[] = [
   { name: 'files', path: 'files', label: 'File', icon: 'folder', component: () => import('./pages/FilesPage.vue') },
   { name: 'database', path: 'database', label: 'Cơ sở dữ liệu', icon: 'database', component: () => import('./pages/DatabasePage.vue') },
   { name: 'tasks', path: 'tasks', label: 'Tác vụ định kỳ', icon: 'clock', component: () => import('./pages/TasksPage.vue') },
+  { name: 'terminal', path: 'terminal', label: 'Terminal', icon: 'terminal', component: () => import('./pages/TerminalPage.vue') },
   { name: 'security', path: 'security', label: 'Bảo mật', icon: 'shield', component: () => import('./pages/SecurityPage.vue') },
   { name: 'logs', path: 'logs', label: 'Nhật ký', icon: 'logs', component: () => import('./pages/LogsPage.vue') },
   { name: 'system', path: 'system', label: 'Hệ thống', icon: 'server', component: () => import('./pages/SystemPage.vue') },

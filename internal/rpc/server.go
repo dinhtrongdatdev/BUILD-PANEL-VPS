@@ -89,6 +89,8 @@ type method struct {
 	maxBytes int64
 	// download, when set, replaces fn and streams a file back.
 	download DownloadHandler
+	// conn, when set, replaces fn and switches to a two-way stream.
+	conn ConnHandler
 }
 
 type Server struct {
@@ -212,6 +214,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.Session = sess
+	}
+
+	if m.conn != nil {
+		s.serveConn(w, r, name, m, c)
+		return
 	}
 
 	if m.download != nil {

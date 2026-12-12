@@ -627,6 +627,11 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/backup-targets/{name}/delete", named[rpc.BackupIDReq](s, rpc.MBackupTargetDelete, true))
 	mux.Handle("POST /api/backup-targets/{name}/test", named[rpc.BackupIDReq](s, rpc.MBackupTargetTest, true))
 
+	// Browser terminal: a websocket, relayed to a shell the core starts.
+	mux.Handle("GET /api/terminal/ws", http.HandlerFunc(s.terminalWS))
+	mux.Handle("GET /api/terminal/sessions", get(s, rpc.MTermList))
+	mux.Handle("POST /api/terminal/sessions/close", post[rpc.TermCloseReq](s, rpc.MTermClose))
+
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, rpc.ErrNotFound)
 	})

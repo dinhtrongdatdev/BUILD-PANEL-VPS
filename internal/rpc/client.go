@@ -54,7 +54,8 @@ func (c *Client) InvokeDownload(ctx context.Context, method string, m Meta, para
 
 // Client calls the core over its unix socket.
 type Client struct {
-	hc *http.Client
+	hc   *http.Client
+	dial func(ctx context.Context) (net.Conn, error)
 }
 
 func NewClient(socket string) *Client {
@@ -77,7 +78,7 @@ func NewClientDial(dial func(ctx context.Context) (net.Conn, error)) *Client {
 		IdleConnTimeout:     time.Minute,
 		DisableCompression:  true,
 	}
-	return &Client{hc: &http.Client{Transport: tr}}
+	return &Client{hc: &http.Client{Transport: tr}, dial: dial}
 }
 
 // maxReply bounds what the web tier will buffer from the core.

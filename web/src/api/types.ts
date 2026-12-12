@@ -1644,3 +1644,32 @@ export interface PmaInstallReq {
 export interface PmaSettingsReq extends PmaInstallReq {
   new_path: boolean
 }
+
+// ---- browser terminal ----
+
+/** One open terminal (a root shell on the VPS). */
+export interface TermSession {
+  id: string
+  /** panel account that opened it */
+  user: string
+  /** address it was opened from */
+  ip: string
+  /** account the shell runs as */
+  shell: string
+  /** unix seconds */
+  started: number
+  /** unix seconds of the last input or output */
+  last_active: number
+  /** opened from this panel session */
+  mine: boolean
+}
+
+export interface TermListResp {
+  sessions: TermSession[]
+  /** open at once */
+  max: number
+  /** closed after this long without input or output */
+  idle_sec: number
+  /** false where the panel cannot start a terminal (development) */
+  supported: boolean
+}

@@ -114,6 +114,7 @@ import type {
   WebServer,
   PmaInstallReq,
   PmaSettingsReq,
+  TermListResp,
   PmaStatus,
 } from './types'
 
@@ -960,4 +961,16 @@ export const api = {
   /** Needs 2FA. */
   deleteBackupTarget: (id: number) => post<unknown>(`/api/backup-targets/${id}/delete`, {}),
   testBackupTarget: (id: number) => post<BackupTargetTest>(`/api/backup-targets/${id}/test`, {}),
+
+  // ---- browser terminal ----
+  terminalSessions: async (opts?: RequestOptions): Promise<TermListResp> => {
+    const r = await get<TermListResp>('/api/terminal/sessions', undefined, opts)
+    return { ...r, sessions: list(r.sessions) }
+  },
+  closeTerminal: (id: string) => post<unknown>('/api/terminal/sessions/close', { id }),
+  /** The websocket a terminal runs on (same origin; the session cookie goes along). */
+  terminalSocketUrl: (cols: number, rows: number): string => {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    return `${proto}//${location.host}/api/terminal/ws?cols=${cols}&rows=${rows}`
+  },
 }

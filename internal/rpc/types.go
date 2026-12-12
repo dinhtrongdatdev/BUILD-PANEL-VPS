@@ -1929,3 +1929,38 @@ type PMASettingsReq struct {
 	Allow   []string `json:"allow"`
 	NewPath bool     `json:"new_path"`
 }
+
+// Browser terminal: a root shell on a pseudo-terminal in the core, streamed
+// to the browser over a websocket the web tier relays.
+const (
+	MTermOpen  = "Term.Open"  // GET  /api/terminal/ws (websocket; 2FA re-check when it is on)
+	MTermList  = "Term.List"  // GET  /api/terminal/sessions
+	MTermClose = "Term.Close" // POST /api/terminal/sessions/close
+)
+
+// TermSession is one open terminal.
+type TermSession struct {
+	ID         string `json:"id"`
+	User       string `json:"user"`        // panel account that opened it
+	IP         string `json:"ip"`          // address it was opened from
+	Shell      string `json:"shell"`       // account the shell runs as
+	Started    int64  `json:"started"`     // unix seconds
+	LastActive int64  `json:"last_active"` // last input or output
+	// Mine: opened from the panel session asking.
+	Mine bool `json:"mine"`
+}
+
+// TermListResp lists the open terminals and the limits they live under.
+type TermListResp struct {
+	Sessions []TermSession `json:"sessions"`
+	Max      int           `json:"max"`      // open at once
+	IdleSec  int           `json:"idle_sec"` // closed after this long without input or output
+	// Supported is false where the panel cannot start a terminal
+	// (development on a platform without pseudo-terminals).
+	Supported bool `json:"supported"`
+}
+
+// TermCloseReq closes one terminal.
+type TermCloseReq struct {
+	ID string `json:"id"`
+}

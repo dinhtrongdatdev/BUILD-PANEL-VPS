@@ -62,6 +62,8 @@ export const icons = {
   restore: 'M4 12a8 8 0 1 0 2.3-5.6 M4 4v4h4',
   globe: `${CIRCLE} M3 12h18 M12 3c2.6 2.6 4 5.6 4 9s-1.4 6.4-4 9 M12 3c-2.6 2.6-4 5.6-4 9s1.4 6.4 4 9`,
   external: 'M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6',
+  maximize: 'M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5',
+  minimize: 'M9 4v5H4 M15 4v5h5 M15 20v-5h5 M9 20v-5H4',
 } as const
 
 export type IconName = keyof typeof icons
