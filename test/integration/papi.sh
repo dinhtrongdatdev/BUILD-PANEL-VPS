@@ -4,6 +4,7 @@
 #
 #   papi.sh <port> <METHOD> <path> [json | @file]
 #   papi.sh <port> elevate          re-enter 2FA (needed for sensitive calls)
+#   papi.sh <port> stepup true      turn the 2FA re-check of sensitive actions on
 set -euo pipefail
 
 PORT="$1"; METHOD="$2"; PATHQ="${3:-}"; BODY="${4:-}"
@@ -15,6 +16,13 @@ if [[ "${METHOD}" == "elevate" ]]; then
   sleep $(( 31 - $(date +%s) % 30 ))
   code="$(oathtool --totp -b "$(cat /root/totp.secret)")"
   exec curl "${args[@]}" -H 'Content-Type: application/json' -d "{\"code\":\"${code}\"}" "${B}/api/auth/elevate"
+fi
+
+if [[ "${METHOD}" == "stepup" ]]; then
+  # papi.sh <port> stepup true|false: the 2FA re-check of sensitive actions.
+  sleep $(( 31 - $(date +%s) % 30 ))
+  code="$(oathtool --totp -b "$(cat /root/totp.secret)")"
+  exec curl "${args[@]}" -H 'Content-Type: application/json' -d "{\"enabled\":${PATHQ},\"code\":\"${code}\"}" "${B}/api/auth/step-up"
 fi
 
 args+=(-X "${METHOD}")

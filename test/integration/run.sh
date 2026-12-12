@@ -212,6 +212,9 @@ expect "firewall status says active"     '"active":true'     "$(api /api/firewal
 expect "history is being sampled"        '"step_sec":5'      "$(api /api/system/history)"
 expect "a state change without the CSRF header is refused" 'bad_origin' \
   "$(vsh "curl -sk -b /root/panel.jar -H 'Content-Type: application/json' -d '{}' https://127.0.0.1:${PORT}/api/auth/logout")"
+expect "the 2FA re-check is off on a new panel"   '"step_up":false' "$(api /api/auth/me)"
+# The rest of the run checks sensitive actions behind the re-check: turn it on.
+expect "it can be turned on with a 2FA code"   '"step_up":true' "$(vps bash /root/vpanel/papi.sh "$PORT" stepup true)"
 expect "sensitive action needs 2FA again" 'elevation_required' \
   "$(vsh "curl -sk -b /root/panel.jar -H 'Content-Type: application/json' -H 'X-Requested-With: vpanel' -d '{\"ip\":\"1.2.3.4\"}' https://127.0.0.1:${PORT}/api/firewall/unban")"
 # A session cookie stolen and replayed from another address is useless.
