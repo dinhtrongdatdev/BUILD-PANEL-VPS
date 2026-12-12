@@ -422,6 +422,86 @@ type Project struct {
 // VenvPython is the project environment's interpreter.
 func VenvPython(dir string) string { return path.Join(dir, Venv, "bin", "python") }
 
+// Code is what a project's folder holds, for the steps on its page: whether
+// code was uploaded, which file lists its packages and whether the file it
+// starts from is there.
+type Code struct {
+	// Files: entries in the folder besides .venv (at most codeCountMax).
+	Files int `json:"files"`
+	// Deps: "uv.lock", "requirements.txt", "pyproject.toml" or "" (none),
+	// the file Prepare installs from.
+	Deps string `json:"deps"`
+	// Entry: the file the app starts from, relative to the folder
+	// ("app.py", "mysite/wsgi.py"); "" when it cannot be told (python -m …).
+	Entry      string `json:"entry"`
+	EntryFound bool   `json:"entry_found"`
+}
+
+const codeCountMax = 1000
+
+func emptyDir(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	_, err = f.Readdirnames(1)
+	return err == io.EOF
+}
+
+// Inspect reads a project folder. app is "module:variable" for gunicorn and
+// uvicorn; args the command after python otherwise (app == "").
+func Inspect(dir, app string, args []string) Code {
+	var c Code
+	if f, err := os.Open(dir); err == nil {
+		for c.Files < codeCountMax {
+			entries, err := f.ReadDir(64)
+			for _, e := range entries {
+				// The folders the panel makes for the app to write are
+				// not code until something is put in them.
+				if e.Name() == Venv || (e.IsDir() && emptyDir(filepath.Join(dir, e.Name()))) {
+					continue
+				}
+				if c.Files < codeCountMax {
+					c.Files++
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		f.Close()
+	}
+	switch {
+	case exists(filepath.Join(dir, "uv.lock")) && exists(filepath.Join(dir, "pyproject.toml")):
+		c.Deps = "uv.lock"
+	case exists(filepath.Join(dir, "requirements.txt")):
+		c.Deps = "requirements.txt"
+	case exists(filepath.Join(dir, "pyproject.toml")):
+		c.Deps = "pyproject.toml"
+	}
+	var candidates []string
+	if app != "" {
+		mod, _, _ := strings.Cut(app, ":")
+		if mod != "" && !strings.Contains(mod, "/") {
+			p := strings.ReplaceAll(mod, ".", "/")
+			candidates = []string{p + ".py", p + "/__init__.py"}
+		}
+	} else if len(args) > 0 && strings.HasSuffix(args[0], ".py") && !strings.HasPrefix(args[0], "-") {
+		candidates = []string{path.Clean(strings.TrimPrefix(args[0], "./"))}
+	}
+	if len(candidates) > 0 && !strings.HasPrefix(candidates[0], "../") && !path.IsAbs(candidates[0]) {
+		c.Entry = candidates[0]
+		for _, p := range candidates {
+			if exists(filepath.Join(dir, filepath.FromSlash(p))) {
+				c.Entry, c.EntryFound = p, true
+				break
+			}
+		}
+	}
+	return c
+}
+
 // VenvVersion reads the Python version of a project's environment
 // ("3.13.1"), or "" when it has none.
 func VenvVersion(dir string) string {

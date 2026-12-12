@@ -732,6 +732,19 @@ export interface Project extends ProjectSettings {
   venv_python?: string
   /** Python projects: the latest package install */
   job?: Job | null
+  /** Python projects: what the project's folder holds */
+  code?: PythonCode
+}
+
+/** What a Python project's folder holds, for the steps on its page. */
+export interface PythonCode {
+  /** entries besides .venv and empty folders (up to 1000) */
+  files: number
+  /** the file packages are installed from; "" = none */
+  deps: '' | 'uv.lock' | 'requirements.txt' | 'pyproject.toml'
+  /** the file the app starts from ("app.py"); "" when it cannot be told */
+  entry: string
+  entry_found: boolean
 }
 
 export interface ProjectDefaults {

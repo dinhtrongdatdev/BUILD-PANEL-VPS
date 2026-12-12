@@ -122,7 +122,14 @@ func (c *Core) view(ctx context.Context, s rpc.ProjectSettings, created int64, f
 		p.Args = []string{}
 	}
 	if s.Runtime == goapp.RuntimePython {
-		p.VenvPython = pyrt.VenvVersion(c.apps.ExecPath(s.Dir))
+		dir := c.apps.ExecPath(s.Dir)
+		p.VenvPython = pyrt.VenvVersion(dir)
+		app := s.App
+		if s.Start == goapp.StartCommand {
+			app = ""
+		}
+		code := rpc.PythonCode(pyrt.Inspect(dir, app, s.Args))
+		p.Code = &code
 		p.Job = c.jobs.Latest(pyInstallKey + s.Name)
 		if p.Writable == nil {
 			p.Writable = []string{}

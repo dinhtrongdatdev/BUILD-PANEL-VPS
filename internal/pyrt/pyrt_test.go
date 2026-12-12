@@ -118,3 +118,34 @@ func TestPatchFromPath(t *testing.T) {
 		}
 	}
 }
+
+func TestInspect(t *testing.T) {
+	dir := t.TempDir()
+	if c := Inspect(dir, "app:app", nil); c != (Code{Entry: "app.py"}) {
+		t.Fatalf("empty folder: %+v", c)
+	}
+	os.MkdirAll(filepath.Join(dir, Venv, "bin"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "mysite"), 0o755)
+	os.WriteFile(filepath.Join(dir, "mysite", "wsgi.py"), nil, 0o644)
+	os.WriteFile(filepath.Join(dir, "pyproject.toml"), nil, 0o644)
+	os.WriteFile(filepath.Join(dir, "requirements.txt"), nil, 0o644)
+	c := Inspect(dir, "mysite.wsgi:application", nil)
+	if c != (Code{Files: 3, Deps: "requirements.txt", Entry: "mysite/wsgi.py", EntryFound: true}) {
+		t.Fatalf("django: %+v", c)
+	}
+	os.WriteFile(filepath.Join(dir, "uv.lock"), nil, 0o644)
+	if c := Inspect(dir, "", []string{"./bot.py", "--fast"}); c.Deps != "uv.lock" || c.Entry != "bot.py" || c.EntryFound {
+		t.Fatalf("command: %+v", c)
+	}
+	os.MkdirAll(filepath.Join(dir, "pkg"), 0o755)
+	os.WriteFile(filepath.Join(dir, "pkg", "__init__.py"), nil, 0o644)
+	if c := Inspect(dir, "pkg:create_app()", nil); c.Entry != "pkg/__init__.py" || !c.EntryFound {
+		t.Fatalf("package: %+v", c)
+	}
+	for _, args := range [][]string{{"-m", "app"}, {"../x.py"}, {"/etc/x.py"}} {
+		if c := Inspect(dir, "", args); c.Entry != "" {
+			t.Errorf("%v: entry %q", args, c.Entry)
+		}
+	}
+}

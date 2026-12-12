@@ -25,6 +25,32 @@ export function stateInfo(state: string): { label: string; tone: BadgeTone } {
   return goStateInfo(state)
 }
 
+/** The badge of a project: an empty folder waits for code before anything else. */
+export function projectBadge(p: Project): { label: string; tone: BadgeTone } {
+  if (installRunning(p)) return { label: 'Đang cài thư viện', tone: 'accent' }
+  if (p.status.state === 'no_binary' && p.code && p.code.files === 0) return { label: 'Chưa có code', tone: 'warn' }
+  return stateInfo(p.status.state)
+}
+
+export type StepState = 'done' | 'current' | 'todo' | 'running' | 'failed'
+
+/**
+ * Where a project is on its way to running: 1 folder (always made with the
+ * project), 2 code uploaded, 3 .venv made and packages installed, 4 started.
+ */
+export function setupSteps(p: Project): { code: StepState; venv: StepState; start: StepState; complete: boolean } {
+  const hasCode = (p.code?.files ?? 1) > 0
+  const envReady = !!p.venv_python && p.status.state !== 'no_binary'
+  const up = ['running', 'starting'].includes(p.status.state)
+  const code: StepState = hasCode ? 'done' : 'current'
+  let venv: StepState = !hasCode ? 'todo' : envReady ? 'done' : 'current'
+  if (installRunning(p)) venv = 'running'
+  else if (venv === 'current' && p.job?.state === 'failed') venv = 'failed'
+  const start: StepState = up ? 'done' : venv === 'done' ? 'current' : 'todo'
+  // A project that ran and then failed is past setting up: its page shows the failure instead.
+  return { code, venv, start, complete: hasCode && envReady && (up || p.status.state !== 'stopped') }
+}
+
 export function installRunning(p: Project | null): boolean {
   return p?.job?.state === 'running'
 }

@@ -151,7 +151,9 @@ defineExpose({ submit })
     </div>
 
     <FormField v-slot="{ id, describedby, invalid }" label="Thư mục code" :error="errors.dir"
-      hint="Tải code lên đây bằng trình quản lý File (app.py, requirements.txt hoặc pyproject.toml…). Môi trường Python riêng của project nằm trong thư mục con .venv.">
+      :hint="create
+        ? 'Panel tạo thư mục này (nếu chưa có). Sau khi tạo, trang project dẫn từng bước: tải code vào thư mục → tạo môi trường .venv và cài thư viện → khởi động. Đã có code sẵn trong thư mục thì panel cài thư viện ngay.'
+        : 'Code của project; môi trường Python nằm trong thư mục con .venv do panel tạo (nút “Tạo .venv và cài thư viện” ở Tổng quan).'">
       <input :id="id" v-model.trim="f.dir" class="input mono" spellcheck="false" :aria-describedby="describedby"
         :aria-invalid="invalid" @input="dirTouched = true" />
     </FormField>

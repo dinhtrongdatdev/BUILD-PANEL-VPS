@@ -20,7 +20,8 @@ import { dateTime, fromMB } from '../utils/format'
 import JobDialog from './database/JobDialog.vue'
 import { cpuTime, isUp, uptime } from './projects/shared'
 import PythonProjectForm from './python/PythonProjectForm.vue'
-import { installRunning, runLine, startLabel, stateInfo } from './python/shared'
+import PythonSetupSteps from './python/PythonSetupSteps.vue'
+import { installRunning, projectBadge, runLine, setupSteps, startLabel } from './python/shared'
 
 // One Python project (/python/<name>): its state and actions, installing its
 // packages, settings, and logs.
@@ -68,7 +69,9 @@ function select(id: TabId): void {
 }
 
 const status = computed(() => project.value?.status ?? null)
-const state = computed(() => (installRunning(project.value) ? { label: 'Đang cài thư viện', tone: 'accent' as const } : stateInfo(status.value?.state ?? '')))
+const state = computed(() => (project.value ? projectBadge(project.value) : { label: '', tone: 'neutral' as const }))
+// Until the app first runs, the overview leads with the steps to get there.
+const settingUp = computed(() => !!project.value && !setupSteps(project.value).complete)
 const up = computed(() => isUp(status.value?.state ?? ''))
 const mySites = computed(() => sites.value.filter((s) => s.kind === 'project' && s.project === name.value))
 const lastJobFailed = computed(() => project.value?.job?.state === 'failed')
@@ -205,6 +208,7 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
     </div>
 
     <template v-else-if="project && status">
+      <template v-if="!settingUp">
       <AlertBox v-if="installRunning(project)" tone="info" class="block">
         Đang tạo môi trường và cài thư viện…
         <button type="button" class="link" @click="job = project.job ?? null">Xem tiến trình</button>
@@ -217,6 +221,7 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
         {{ status.exec_problem }}
         <BaseButton size="sm" variant="primary" :loading="busy === 'install'" @click="install">Cài thư viện</BaseButton>
       </AlertBox>
+      </template>
       <AlertBox v-if="status.port_busy" tone="danger" class="block">
         Port {{ project.port }} đang bị chiếm bởi {{ status.port_busy }}.
         <BaseButton size="sm" variant="danger" :loading="busy === 'free'" @click="freePort()">Giải phóng port</BaseButton>
@@ -235,12 +240,15 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
       </div>
 
       <div v-if="tab === 'overview'" class="stack">
+        <PythonSetupSteps v-if="settingUp" :project="project" :installing="busy === 'install'"
+          :starting="busy === 'start'" @install="install" @start="act('start')" @show-job="job = project.job ?? null"
+          @settings="select('settings')" />
         <BaseCard title="Trạng thái">
-          <template #actions>
+          <template v-if="!settingUp" #actions>
             <div class="actions">
               <BaseButton size="sm" :loading="busy === 'install'" :disabled="!!busy || installRunning(project)" @click="install">
                 <template #icon><AppIcon name="download" :size="14" /></template>
-                Cài thư viện
+                {{ project.venv_python ? 'Cài lại thư viện' : 'Tạo .venv và cài thư viện' }}
               </BaseButton>
               <BaseButton v-if="!up" size="sm" variant="primary" :loading="busy === 'start'" :disabled="!!busy" @click="act('start')">
                 <template #icon><AppIcon name="play" :size="14" /></template>

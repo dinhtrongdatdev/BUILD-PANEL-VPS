@@ -25,6 +25,10 @@ func TestPythonProjects(t *testing.T) {
 	if p.Status.State != "no_binary" || !strings.Contains(p.Status.ExecProblem, "Cài thư viện") || p.VenvPython != "" {
 		t.Fatalf("a new Python project has no environment yet: %+v", p.Status)
 	}
+	// Its folder and writable folders are made, but hold no code yet.
+	if p.Code == nil || *p.Code != (rpc.PythonCode{Entry: "app.py"}) {
+		t.Fatalf("code of a new project: %+v", p.Code)
+	}
 	// Each menu lists its own kind.
 	names := func(runtime string) string {
 		l, err := c.projectsList(ctx, call, &rpc.ProjectListReq{Runtime: runtime})

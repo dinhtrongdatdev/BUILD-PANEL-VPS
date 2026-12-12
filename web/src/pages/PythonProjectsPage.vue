@@ -16,7 +16,7 @@ import { usePolling } from '../composables/usePolling'
 import { toast } from '../state/toast'
 import { fromMB } from '../utils/format'
 import PythonProjectForm from './python/PythonProjectForm.vue'
-import { runLine, stateInfo } from './python/shared'
+import { projectBadge, runLine } from './python/shared'
 
 // "Python Project": Flask, Django, FastAPI… apps, each with its own Python
 // environment, run by the panel like Go projects (own user, sandbox, start
@@ -72,12 +72,17 @@ async function create(s: ProjectSettings): Promise<void> {
   try {
     const p = await api.createProject(s)
     createOpen.value = false
-    toast.success(`Đã tạo project ${p.name}`)
-    // Its environment and packages come next: start that right away.
-    try {
-      await api.projectPythonInstall(p.name)
-    } catch (e) {
-      if (!isHandled(e)) toast.error(errorMessage(e))
+    if (p.code && p.code.files === 0) {
+      // An empty folder: the project page leads on (upload code, then .venv).
+      toast.success(`Đã tạo project ${p.name} và thư mục ${p.dir}: giờ tải code vào thư mục đó`)
+    } else {
+      // The code is already there: make its .venv and install its packages now.
+      toast.success(`Đã tạo project ${p.name}: đang tạo .venv và cài thư viện`)
+      try {
+        await api.projectPythonInstall(p.name)
+      } catch (e) {
+        if (!isHandled(e)) toast.error(errorMessage(e))
+      }
     }
     void router.push({ name: 'python-project-detail', params: { name: p.name } })
   } catch (e) {
@@ -121,15 +126,39 @@ function open(p: Project): void {
       </EmptyState>
     </div>
 
-    <div v-else-if="projects && !projects.length" class="card">
-      <EmptyState icon="code" title="Chưa có project Python">
-        Tải code lên một thư mục trong /www/wwwroot bằng trình quản lý File (kèm requirements.txt), rồi tạo project trỏ
-        tới thư mục đó.
-        <template #actions>
-          <BaseButton variant="primary" :disabled="!defaults" @click="createOpen = true">Tạo project</BaseButton>
-        </template>
-      </EmptyState>
-    </div>
+    <section v-else-if="projects && !projects.length" class="card intro" aria-labelledby="intro-title">
+      <AppIcon name="code" :size="28" />
+      <h2 id="intro-title" class="empty-title">Chưa có project Python</h2>
+      <p class="empty-desc">Đưa một app Python lên VPS theo bốn bước, trang project kiểm tra từng bước cho bạn:</p>
+      <ol class="steps">
+        <li>
+          <span class="step-num" aria-hidden="true">1</span>
+          <span><strong>Tạo project</strong> — đặt tên, chọn Python và cách chạy. Panel tạo luôn thư mục
+            <code>{{ defaults?.root ?? '/www/wwwroot' }}/&lt;tên&gt;</code>.</span>
+        </li>
+        <li>
+          <span class="step-num" aria-hidden="true">2</span>
+          <span><strong>Đưa code vào thư mục</strong> — nút “Mở thư mục” dẫn thẳng tới trình quản lý File: kéo thả code
+            (app.py, requirements.txt hoặc pyproject.toml…) hoặc tải .zip lên rồi giải nén.</span>
+        </li>
+        <li>
+          <span class="step-num" aria-hidden="true">3</span>
+          <span><strong>Tạo .venv và cài thư viện</strong> — một nút bấm: panel tạo môi trường Python riêng trong
+            <code>.venv</code> và cài các gói của project.</span>
+        </li>
+        <li>
+          <span class="step-num" aria-hidden="true">4</span>
+          <span><strong>Khởi động</strong> — app chạy bằng user riêng, trong sandbox, tự chạy lại khi lỗi; thêm tên miền ở
+            Website.</span>
+        </li>
+      </ol>
+      <div class="empty-actions">
+        <BaseButton variant="primary" :disabled="!defaults" @click="createOpen = true">
+          <template #icon><AppIcon name="plus" :size="14" /></template>
+          Tạo project
+        </BaseButton>
+      </div>
+    </section>
 
     <div v-else class="card">
       <div class="table-wrap">
@@ -154,9 +183,7 @@ function open(p: Project): void {
                   <span class="cell-sub mono">{{ p.dir }}</span>
                 </td>
                 <td>
-                  <BaseBadge :tone="p.job?.state === 'running' ? 'accent' : stateInfo(p.status.state).tone">
-                    {{ p.job?.state === 'running' ? 'Đang cài thư viện' : stateInfo(p.status.state).label }}
-                  </BaseBadge>
+                  <BaseBadge :tone="projectBadge(p).tone">{{ projectBadge(p).label }}</BaseBadge>
                 </td>
                 <td>{{ p.venv_python || p.python }}</td>
                 <td class="mono">{{ runLine(p) }}</td>
@@ -180,7 +207,7 @@ function open(p: Project): void {
         :root="defaults.root"
         :cores="defaults.cpu_cores"
         :busy="creating"
-        submit-label="Tạo và cài thư viện"
+        submit-label="Tạo project"
         @submit="create"
         @cancel="createOpen = false"
       />
@@ -189,6 +216,56 @@ function open(p: Project): void {
 </template>
 
 <style scoped>
+/* empty state with the steps (as on the Go project page) */
+.intro {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 32px 20px;
+  color: var(--text-3);
+  text-align: center;
+}
+.steps {
+  display: grid;
+  gap: 10px;
+  max-width: 560px;
+  margin: 10px 0 6px;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.steps strong {
+  color: var(--text);
+}
+.steps code {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: var(--fs-xs);
+  color: var(--text);
+  white-space: nowrap;
+}
+.step-num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
 .block {
   margin-bottom: 14px;
 }

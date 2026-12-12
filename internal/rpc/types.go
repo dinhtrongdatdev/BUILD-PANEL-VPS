@@ -340,6 +340,20 @@ type Project struct {
 	// install.
 	VenvPython string `json:"venv_python,omitempty"`
 	Job        *Job   `json:"job,omitempty"`
+	// Code: what the project's folder holds (Python projects).
+	Code *PythonCode `json:"code,omitempty"`
+}
+
+// PythonCode tells the steps of a Python project's page what is done:
+// Files counts the folder's entries besides .venv (up to 1000); Deps is the
+// file packages are installed from ("uv.lock", "requirements.txt",
+// "pyproject.toml" or ""); Entry the file the app starts from ("" when it
+// cannot be told) and EntryFound whether it is there.
+type PythonCode struct {
+	Files      int    `json:"files"`
+	Deps       string `json:"deps"`
+	Entry      string `json:"entry"`
+	EntryFound bool   `json:"entry_found"`
 }
 
 // ProjectDefaults are the values suggested for a new project on this VPS.
