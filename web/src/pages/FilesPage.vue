@@ -802,78 +802,78 @@ watch(
         </template>
       </nav>
 
-      <div class="toolbar">
-        <div class="tools">
-          <input ref="picker" class="sr-only" type="file" multiple tabindex="-1" aria-hidden="true" @change="onPicked" />
-          <BaseButton variant="primary" @click="picker?.click()">
-            <template #icon><AppIcon name="upload" :size="14" /></template>
-            Tải lên
+      <!-- the ticked rows' actions take the toolbar's place, so the list below never moves -->
+      <div class="toolbar" :class="{ 'is-selecting': chosen.length }">
+        <input ref="picker" class="sr-only" type="file" multiple tabindex="-1" aria-hidden="true" @change="onPicked" />
+        <div v-if="chosen.length" class="tools" role="group" aria-label="Thao tác với các mục đã chọn">
+          <span class="selbar-count">Đã chọn {{ chosen.length }} mục</span>
+          <BaseButton @click="pickUp('copy')">
+            <template #icon><AppIcon name="copy" :size="14" /></template>
+            Sao chép
           </BaseButton>
-          <BaseButton @click="startNaming('mkdir')">
-            <template #icon><AppIcon name="folder" :size="14" /></template>
-            Thư mục mới
+          <BaseButton @click="pickUp('cut')">
+            <template #icon><AppIcon name="cut" :size="14" /></template>
+            Cắt
           </BaseButton>
-          <BaseButton @click="startNaming('newfile')">
-            <template #icon><AppIcon name="file" :size="14" /></template>
-            File mới
+          <BaseButton @click="startArchive('compress', chosen)">
+            <template #icon><AppIcon name="archive" :size="14" /></template>
+            Nén
           </BaseButton>
-          <BaseButton :loading="loading && !!entries" @click="load">
-            <template #icon><AppIcon name="refresh" :size="14" /></template>
-            Làm mới
+          <BaseButton @click="download(chosen)">
+            <template #icon><AppIcon name="download" :size="14" /></template>
+            Tải xuống
           </BaseButton>
-          <template v-if="clipboard.paths.length">
-            <BaseButton :loading="pasting" @click="paste()">
-              <template #icon><AppIcon name="paste" :size="14" /></template>
-              Dán ({{ clipboard.paths.length }})
-            </BaseButton>
-            <BaseButton variant="ghost" :disabled="pasting" @click="clearClipboard">
-              Bỏ {{ clipboard.mode === 'cut' ? 'cắt' : 'chép' }}
-            </BaseButton>
-          </template>
+          <BaseButton
+            title="Giữ Shift khi bấm để xóa vĩnh viễn"
+            @click="startDelete(chosen, ($event as MouseEvent).shiftKey)"
+          >
+            <template #icon><AppIcon name="trash" :size="14" /></template>
+            Xóa
+          </BaseButton>
+          <BaseButton variant="ghost" @click="selected.clear()">Bỏ chọn</BaseButton>
         </div>
-        <form class="search" role="search" @submit.prevent="search">
-          <AppIcon name="search" />
-          <label class="sr-only" for="file-q">Tìm tệp theo tên trong thư mục này và các thư mục con</label>
-          <input
-            id="file-q"
-            v-model="searchText"
-            class="input"
-            type="search"
-            placeholder="Tìm theo tên trong thư mục này…"
-            autocomplete="off"
-            spellcheck="false"
-          />
-        </form>
-      </div>
-
-      <!-- actions on the ticked rows -->
-      <div v-if="chosen.length" class="selbar" role="group" aria-label="Thao tác với các mục đã chọn">
-        <span class="selbar-count">Đã chọn {{ chosen.length }} mục</span>
-        <BaseButton size="sm" @click="pickUp('copy')">
-          <template #icon><AppIcon name="copy" :size="14" /></template>
-          Sao chép
-        </BaseButton>
-        <BaseButton size="sm" @click="pickUp('cut')">
-          <template #icon><AppIcon name="cut" :size="14" /></template>
-          Cắt
-        </BaseButton>
-        <BaseButton size="sm" @click="startArchive('compress', chosen)">
-          <template #icon><AppIcon name="archive" :size="14" /></template>
-          Nén
-        </BaseButton>
-        <BaseButton size="sm" @click="download(chosen)">
-          <template #icon><AppIcon name="download" :size="14" /></template>
-          Tải xuống
-        </BaseButton>
-        <BaseButton
-          size="sm"
-          title="Giữ Shift khi bấm để xóa vĩnh viễn"
-          @click="startDelete(chosen, ($event as MouseEvent).shiftKey)"
-        >
-          <template #icon><AppIcon name="trash" :size="14" /></template>
-          Xóa
-        </BaseButton>
-        <BaseButton size="sm" variant="ghost" @click="selected.clear()">Bỏ chọn</BaseButton>
+        <template v-else>
+          <div class="tools">
+            <BaseButton variant="primary" @click="picker?.click()">
+              <template #icon><AppIcon name="upload" :size="14" /></template>
+              Tải lên
+            </BaseButton>
+            <BaseButton @click="startNaming('mkdir')">
+              <template #icon><AppIcon name="folder" :size="14" /></template>
+              Thư mục mới
+            </BaseButton>
+            <BaseButton @click="startNaming('newfile')">
+              <template #icon><AppIcon name="file" :size="14" /></template>
+              File mới
+            </BaseButton>
+            <BaseButton :loading="loading && !!entries" @click="load">
+              <template #icon><AppIcon name="refresh" :size="14" /></template>
+              Làm mới
+            </BaseButton>
+            <template v-if="clipboard.paths.length">
+              <BaseButton :loading="pasting" @click="paste()">
+                <template #icon><AppIcon name="paste" :size="14" /></template>
+                Dán ({{ clipboard.paths.length }})
+              </BaseButton>
+              <BaseButton variant="ghost" :disabled="pasting" @click="clearClipboard">
+                Bỏ {{ clipboard.mode === 'cut' ? 'cắt' : 'chép' }}
+              </BaseButton>
+            </template>
+          </div>
+          <form class="search" role="search" @submit.prevent="search">
+            <AppIcon name="search" />
+            <label class="sr-only" for="file-q">Tìm tệp theo tên trong thư mục này và các thư mục con</label>
+            <input
+              id="file-q"
+              v-model="searchText"
+              class="input"
+              type="search"
+              placeholder="Tìm theo tên trong thư mục này…"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </form>
+        </template>
       </div>
 
       <div v-if="query" class="notice">
@@ -1144,7 +1144,6 @@ watch(
   align-items: center;
   gap: 8px;
 }
-.selbar,
 .notice {
   display: flex;
   flex-wrap: wrap;
@@ -1154,6 +1153,13 @@ watch(
   border-bottom: 1px solid var(--border);
   background: var(--accent-soft);
   font-size: var(--fs-sm);
+}
+.toolbar {
+  /* the height of one row of buttons, whichever row shows */
+  min-height: 61px;
+}
+.toolbar.is-selecting {
+  background: var(--accent-soft);
 }
 .selbar-count {
   margin-right: 6px;
