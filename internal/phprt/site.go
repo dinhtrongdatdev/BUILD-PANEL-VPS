@@ -319,6 +319,16 @@ func (m *Manager) ApplySite(ctx context.Context, s Site) error {
 			return err
 		}
 	}
+	// The core runs with umask 077: modes are set explicitly, or the
+	// website's account could not read its php-fpm.conf.
+	for _, d := range []string{ConfDir, path.Join(ConfDir, s.Name)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+		if err := os.Chmod(d, 0o755); err != nil {
+			return err
+		}
+	}
 	files := map[string]string{confPath(s.Name): pool, unitPath(s.Name): unit}
 	prev := map[string][]byte{}
 	for p, content := range files {

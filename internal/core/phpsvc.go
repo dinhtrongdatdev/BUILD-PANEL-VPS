@@ -371,6 +371,10 @@ func (c *Core) applySitePHP(ctx context.Context, s rpc.SiteSettings, newRoot boo
 		if err := os.MkdirAll(nginx.CacheDir, 0o755); err != nil {
 			return err
 		}
+		// nginx's workers (www-data) must get through; the core's umask is 077.
+		for _, d := range []string{filepath.Dir(nginx.CacheDir), nginx.CacheDir} {
+			_ = os.Chmod(d, 0o755)
+		}
 	}
 	return c.php.ApplySite(ctx, ps)
 }
