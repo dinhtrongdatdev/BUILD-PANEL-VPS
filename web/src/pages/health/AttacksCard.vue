@@ -132,13 +132,15 @@ const stats = computed<{ label: string; icon: IconName; value: number; sub?: str
   gap: 14px;
   padding: 16px;
 }
+/* every row, also one that wrapped on a narrow screen, fills the width */
 .stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin: 0;
 }
 .stat {
+  flex: 1 1 150px;
   min-width: 0;
   padding: 10px 12px;
   border-radius: var(--radius);
