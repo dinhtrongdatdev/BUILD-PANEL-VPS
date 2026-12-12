@@ -3,6 +3,7 @@
 // are explained next to the field instead of coming back as one API error.
 
 import type { Project, ProjectDefaults, ProjectSettings } from '../../api/types'
+import { projectNameError as nameError } from '../../utils/names'
 import { cleanPath, FILE_ROOT } from '../files/paths'
 
 export interface EnvRow {
@@ -114,16 +115,6 @@ export function settingsKey(s: ProjectSettings): string {
 export function formKey(f: ProjectForm): string {
   const env = f.env.map((r) => [r.key, r.value])
   return JSON.stringify([f.exec, f.dir, f.port, f.args, env, f.sandbox, f.memory, f.cpu, f.allowJit])
-}
-
-function nameError(name: string): string {
-  if (!name) return 'Nhập tên project.'
-  if (name.length < 3 || name.length > 28) return 'Tên phải dài từ 3 đến 28 ký tự.'
-  if (!/^[a-z]/.test(name)) return 'Tên phải bắt đầu bằng một chữ cái thường (a–z).'
-  if (/[^a-z0-9-]/.test(name)) return 'Tên chỉ gồm chữ thường (a–z), chữ số và dấu gạch ngang.'
-  if (name.endsWith('-')) return 'Tên không được kết thúc bằng dấu gạch ngang.'
-  if (name.includes('--')) return 'Không dùng hai dấu gạch ngang liền nhau.'
-  return ''
 }
 
 function uint(text: string): number | null {

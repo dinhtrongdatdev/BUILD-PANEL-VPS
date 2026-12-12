@@ -5,6 +5,7 @@ import AlertBox from '../../components/ui/AlertBox.vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import FormField from '../../components/ui/FormField.vue'
+import { PROJECT_NAME_MAX, projectNameError, slugify } from '../../utils/names'
 import { START_OPTIONS, WRITABLE_SUGGESTIONS } from './shared'
 
 // The settings of a Python project, for creating one (`create`) or editing
@@ -44,6 +45,17 @@ const errors = reactive<Record<string, string>>({})
 const dirTouched = ref(!props.create || !!props.initial.dir)
 const ids = { start: useId(), adv: useId() }
 
+// The name becomes the Linux user app-<name>: accents, spaces and other
+// characters are turned into a-z, 0-9 and "-" as it is typed.
+watch(
+  () => f.name,
+  (n) => {
+    if (!props.create) return
+    const s = slugify(n, { max: PROJECT_NAME_MAX })
+    if (s !== n) f.name = s
+  },
+)
+
 // The folder follows the name until it is edited.
 watch(
   () => f.name,
@@ -70,7 +82,11 @@ const words = (s: string): string[] => s.split(/\s+/).filter(Boolean)
 
 function validate(): boolean {
   for (const k of Object.keys(errors)) delete errors[k]
-  if (props.create && !/^[a-z0-9][a-z0-9-]{0,27}$/.test(f.name)) errors.name = 'Chữ thường, số và dấu gạch ngang, tối đa 28 ký tự.'
+  if (props.create) {
+    f.name = slugify(f.name, { max: PROJECT_NAME_MAX, final: true })
+    const e = projectNameError(f.name)
+    if (e) errors.name = e
+  }
   if (!f.python) errors.python = 'Hãy cài một bản Python trước.'
   if (!f.dir.startsWith(props.root + '/')) errors.dir = `Thư mục phải nằm trong ${props.root}.`
   if (f.start !== 'command' && !/^[A-Za-z_][\w.]*:[A-Za-z_][\w.]*(\(\))?$/.test(f.app.trim()))
@@ -121,9 +137,10 @@ defineExpose({ submit })
 
     <div class="grid2">
       <FormField v-if="create" v-slot="{ id, describedby, invalid }" label="Tên project" :error="errors.name"
-        hint="Dùng cho user chạy app (app-tên) và tên dịch vụ.">
+        hint="Thành user chạy app (app-tên): a–z, 0–9 và dấu gạch ngang; dấu và ký tự khác được tự đổi.">
         <input :id="id" v-model.trim="f.name" class="input" autocomplete="off" spellcheck="false"
-          :aria-describedby="describedby" :aria-invalid="invalid" placeholder="blog" />
+          :aria-describedby="describedby" :aria-invalid="invalid" placeholder="blog" :maxlength="PROJECT_NAME_MAX * 2"
+          @blur="f.name = slugify(f.name, { max: PROJECT_NAME_MAX, final: true })" />
       </FormField>
       <FormField v-slot="{ id, describedby, invalid }" label="Phiên bản Python" :error="errors.python">
         <select :id="id" v-model="f.python" class="input" :aria-describedby="describedby" :aria-invalid="invalid">

@@ -7,6 +7,7 @@ import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import FormField from '../../components/ui/FormField.vue'
 import FilePicker from '../files/FilePicker.vue'
+import { slugify } from '../../utils/names'
 import { cleanPath, FILE_ROOT, isInRoot } from '../files/paths'
 import { stateInfo } from '../projects/shared'
 import DomainCheckList from './DomainCheckList.vue'
@@ -114,6 +115,17 @@ watch(
 function onAdvToggle(e: Event): void {
   advOpen.value = (e.target as HTMLDetailsElement).open
 }
+
+// The name becomes nginx and log file names: accents, spaces and other
+// characters are turned into a-z, 0-9 and "-" as it is typed.
+watch(
+  () => props.form.name,
+  (n) => {
+    if (props.editing) return
+    const s = slugify(n, { max: 63 })
+    if (s !== n) props.form.name = s
+  },
+)
 </script>
 
 <template>
@@ -252,7 +264,7 @@ function onAdvToggle(e: Event): void {
           v-slot="f"
           label="Tên website"
           :error="errors.name"
-          hint="Dùng cho file cấu hình và nhật ký; không đổi được sau khi tạo. Để trống để panel đặt theo tên miền chính."
+          hint="Dùng cho file cấu hình và nhật ký: a–z, 0–9 và dấu gạch ngang (dấu và ký tự khác được tự đổi); không đổi được sau khi tạo. Để trống để panel đặt theo tên miền chính."
         >
           <input
             :id="f.id"
@@ -267,6 +279,7 @@ function onAdvToggle(e: Event): void {
             :aria-invalid="f.invalid || undefined"
             :aria-describedby="f.describedby"
             @input="errors.name = ''"
+            @blur="form.name = slugify(form.name, { max: 63, final: true })"
           />
         </FormField>
 

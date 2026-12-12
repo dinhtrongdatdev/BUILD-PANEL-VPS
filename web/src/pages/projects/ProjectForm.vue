@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import FormField from '../../components/ui/FormField.vue'
 import FilePicker from '../files/FilePicker.vue'
+import { PROJECT_NAME_MAX, slugify } from '../../utils/names'
 import { cleanPath, FILE_ROOT, isInRoot, parentDir } from '../files/paths'
 import { newEnvRow, SANDBOX_LEVELS, type ProjectForm, type ProjectFormErrors } from './form'
 
@@ -69,6 +70,17 @@ async function removeEnv(index: number): Promise<void> {
   const next = rows?.[Math.min(index, (rows?.length ?? 0) - 1)]
   ;(next ?? envList.value?.querySelector<HTMLElement>('.env-add'))?.focus()
 }
+
+// The name becomes the Linux user app-<name>: accents, spaces and other
+// characters are turned into a-z, 0-9 and "-" as it is typed.
+watch(
+  () => props.form.name,
+  (n) => {
+    if (props.nameLocked) return
+    const s = slugify(n, { max: PROJECT_NAME_MAX })
+    if (s !== n) props.form.name = s
+  },
+)
 </script>
 
 <template>
@@ -93,7 +105,7 @@ async function removeEnv(index: number): Promise<void> {
         :hint="
           nameLocked
             ? 'Tên không đổi được sau khi tạo.'
-            : '3–28 ký tự: chữ thường, chữ số, dấu gạch ngang. Không đổi được sau khi tạo.'
+            : '3–28 ký tự a–z, 0–9, dấu gạch ngang; dấu và ký tự khác được tự đổi. Không đổi được sau khi tạo.'
         "
       >
         <input
@@ -108,6 +120,7 @@ async function removeEnv(index: number): Promise<void> {
           autocapitalize="none"
           spellcheck="false"
           :disabled="nameLocked"
+          @blur="form.name = slugify(form.name, { max: PROJECT_NAME_MAX, final: true })"
           :aria-invalid="f.invalid || undefined"
           :aria-describedby="f.describedby"
         />

@@ -164,6 +164,9 @@
 
 .field {
   display: grid;
+  /* beside a taller field (one with a hint) the rows keep their height
+     instead of stretching, so inputs in one row stay level */
+  align-content: start;
   gap: 5px;
   min-width: 0;
 }
