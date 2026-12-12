@@ -719,7 +719,7 @@ absent "with a memory limit"                       "infinity" "$(vps systemctl s
 expect "its folder is closed to other accounts"    "750 web-$A" "$(vps stat -c '%a %U' "$DA")"
 expect "the placeholder page runs PHP"             "PHP $PHP_NEW" "$(vsh "curl -s -m 10 -H 'Host: php-a.vpanel.test' http://127.0.0.1/")"
 expect "the other website runs PHP $PHP_OLD"       "PHP $PHP_OLD" "$(vsh "curl -s -m 10 -H 'Host: php-b.vpanel.test' http://127.0.0.1/")"
-vps bash -c "cat > $DA/info.php" <<'EOF'
+docker exec -i "$VPS" bash -c "cat > $DA/info.php" <<'EOF'
 <?php
 header('Content-Type: text/plain');
 $df = ini_get('disable_functions');
@@ -748,11 +748,11 @@ expect "a .php file in an upload folder never runs" "403" "$(vsh "curl -s -m 5 -
 expect "dependency lists are not served"           "403" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: php-a.vpanel.test' http://127.0.0.1/composer.json")"
 expect "a missing script is a 404, not a PHP error" "404" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: php-a.vpanel.test' http://127.0.0.1/nope.php")"
 absent "PHP does not announce itself"              "x-powered-by" "$(vsh "curl -sI -m 5 -H 'Host: php-a.vpanel.test' http://127.0.0.1/info.php" | tr 'A-Z' 'a-z')"
-expect "the page cache stores the first visit"     "x-cache: miss" "$(vsh "curl -s -m 5 -D - -o /dev/null -H 'Host: php-a.vpanel.test' http://127.0.0.1/info.php" | tr 'A-Z' 'a-z')"
-expect "and answers the next one"                  "x-cache: hit" "$(vsh "curl -s -m 5 -D - -o /dev/null -H 'Host: php-a.vpanel.test' http://127.0.0.1/info.php" | tr 'A-Z' 'a-z')"
-absent "but never for a signed-in visitor"         "x-cache: hit" "$(vsh "curl -s -m 5 -D - -o /dev/null -H 'Host: php-a.vpanel.test' -b 'wordpress_logged_in_x=1' http://127.0.0.1/info.php" | tr 'A-Z' 'a-z')"
+expect "the page cache stores the first visit"     "x-cache: miss" "$(vsh "curl -s -m 5 -D - -o /dev/null -H 'Host: php-a.vpanel.test' http://127.0.0.1/index.php" | tr 'A-Z' 'a-z')"
+expect "and answers the next one"                  "x-cache: hit" "$(vsh "curl -s -m 5 -D - -o /dev/null -H 'Host: php-a.vpanel.test' http://127.0.0.1/index.php" | tr 'A-Z' 'a-z')"
+absent "but never for a signed-in visitor"         "x-cache: hit" "$(vsh "curl -s -m 5 -D - -o /dev/null -H 'Host: php-a.vpanel.test' -b 'wordpress_logged_in_x=1' http://127.0.0.1/index.php" | tr 'A-Z' 'a-z')"
 papi POST "/api/sites/$A/php" '{"action":"purge"}' >/dev/null
-expect "emptying the cache works"                  "x-cache: miss" "$(vsh "curl -s -m 5 -D - -o /dev/null -H 'Host: php-a.vpanel.test' http://127.0.0.1/info.php" | tr 'A-Z' 'a-z')"
+expect "emptying the cache works"                  "x-cache: miss" "$(vsh "curl -s -m 5 -D - -o /dev/null -H 'Host: php-a.vpanel.test' http://127.0.0.1/index.php" | tr 'A-Z' 'a-z')"
 vsh "curl -s -m 5 -o /dev/null -H 'Host: php-a.vpanel.test' http://127.0.0.1/warn.php"
 expect "PHP errors are in the website's logs"      "vpanel-php-probe" "$(papi GET "/api/sites/$A/logs?source=php&lines=50")"
 expect "a version in use cannot be removed"        "$A" "$(papi POST /api/php/uninstall "{\"version\":\"$PHP_NEW\"}")"
