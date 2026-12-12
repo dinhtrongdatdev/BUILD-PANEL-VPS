@@ -130,8 +130,9 @@ function validate(): boolean {
 
 function submit(): void {
   if (!validate()) return
+  // Only the settings: the server refuses any other field (a project's
+  // status, user, job… arrive with it when it is edited).
   emit('submit', {
-    ...props.initial,
     name: f.name,
     runtime: 'python',
     python: f.python,
