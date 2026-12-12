@@ -141,7 +141,7 @@ func TestRenderUnit(t *testing.T) {
 	}
 	for _, want := range []string{
 		"User=web-shop",
-		"ExecStart=/usr/sbin/php-fpm8.3 --nodaemonize --fpm-config /etc/vpanel/php/shop/php-fpm.conf",
+		"ExecStart=/usr/sbin/php-fpm8.3 --nodaemonize --fpm-config /etc/vpanel-php/shop/php-fpm.conf",
 		"ExecReload=/bin/kill -USR2 $MAINPID",
 		"RuntimeDirectory=vpanel-php/shop",
 		"RuntimeDirectoryMode=0750",

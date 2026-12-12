@@ -26,7 +26,9 @@ import (
 //     privilege gain; a memory cgroup and a task limit sized for the VPS;
 //   - with open_basedir on its folder and the dangerous functions off.
 const (
-	ConfDir  = "/etc/vpanel/php"
+	// ConfDir is readable by everyone: the website's account reads its own
+	// php-fpm.conf (no secret in it). /etc/vpanel itself is root-only.
+	ConfDir  = "/etc/vpanel-php"
 	StateDir = "/var/lib/vpanel-php"
 	LogDir   = "/var/log/vpanel-php"
 	RunDir   = "/run/vpanel-php"
@@ -350,11 +352,22 @@ func (m *Manager) ApplySite(ctx context.Context, s Site) error {
 		return err
 	}
 	if _, err := m.run.Run(ctx, "systemctl", "restart", UnitName(s.Name)); err != nil {
+		// What php-fpm said, for the error message (journald keeps it).
+		why := ""
+		if res, jerr := m.run.Run(ctx, "journalctl", "-u", UnitName(s.Name), "-n", "8", "-o", "cat", "--no-pager"); jerr == nil {
+			why = strings.Join(strings.Fields(strings.ReplaceAll(res.Stdout, "\n", " | ")), " ")
+		}
+		if len(why) > 600 {
+			why = why[len(why)-600:]
+		}
 		restore()
 		if len(prev) > 0 {
 			_, _ = m.run.Run(ctx, "systemctl", "restart", UnitName(s.Name))
 		} else {
 			_, _ = m.run.Run(ctx, "systemctl", "disable", "--now", UnitName(s.Name))
+		}
+		if why != "" {
+			return fmt.Errorf("PHP của website không khởi động được: %s", why)
 		}
 		return fmt.Errorf("PHP của website không khởi động được (xem nhật ký): %w", err)
 	}
