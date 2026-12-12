@@ -31,6 +31,7 @@ import DbPasswordDialog from './DbPasswordDialog.vue'
 import DbRestoreDialog from './DbRestoreDialog.vue'
 import JobDialog from './JobDialog.vue'
 import MariaDbUpgrade from './MariaDbUpgrade.vue'
+import PhpMyAdminCard from './PhpMyAdminCard.vue'
 import ServiceControls from './ServiceControls.vue'
 import { isRunning, MARIADB_HOST, MARIADB_PORT, type Credentials } from './shared'
 
@@ -348,6 +349,8 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
           </table>
         </div>
       </BaseCard>
+
+      <PhpMyAdminCard />
 
       <!-- backups -->
       <BaseCard

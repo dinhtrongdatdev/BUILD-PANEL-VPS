@@ -31,6 +31,7 @@ import (
 	"vpanel/internal/mariadb"
 	"vpanel/internal/nginx"
 	"vpanel/internal/phprt"
+	"vpanel/internal/pma"
 	"vpanel/internal/pyrt"
 	"vpanel/internal/redisd"
 	"vpanel/internal/rpc"
@@ -77,6 +78,7 @@ type Core struct {
 	apps        *goapp.Manager
 	py          *pyrt.Manager
 	php         *phprt.Manager
+	pmaFiles    *pma.Manager
 	jobs        *jobs.Manager
 	maria       *mariadb.Manager
 	redis       *redisd.Manager
@@ -141,6 +143,7 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 	c.apps = goapp.NewManager(run, fsm, paths.AppEnvDir(), runtime.GOARCH, dev)
 	c.py = pyrt.New(run, runtime.GOARCH, dev)
 	c.php = phprt.New(run, dev)
+	c.pmaFiles = pma.New()
 	c.jobs = jobs.New(ctx, log)
 	c.maria = mariadb.NewManager(run, filepath.Join(paths.DataDir, "backups", "mariadb"))
 	c.redis = redisd.NewManager(run)
@@ -413,6 +416,11 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MPHPConfig, rpc.LevelSession, c.phpConfig)
 	rpc.Register(s, rpc.MPHPConfigSet, rpc.LevelElevated, c.phpConfigSet)
 	rpc.Register(s, rpc.MSitesPHPAction, rpc.LevelSession, c.sitesPHPAction)
+	// phpMyAdmin: removing it, like removing a PHP version, asks for 2FA.
+	rpc.Register(s, rpc.MPMA, rpc.LevelSession, c.pmaStatus)
+	rpc.Register(s, rpc.MPMAInstall, rpc.LevelSession, c.pmaInstall)
+	rpc.Register(s, rpc.MPMASettings, rpc.LevelSession, c.pmaSettingsSet)
+	rpc.Register(s, rpc.MPMAUninstall, rpc.LevelElevated, c.pmaUninstall)
 	rpc.Register(s, rpc.MSitesFixPerms, rpc.LevelElevated, c.sitesFixPerms)
 	rpc.Register(s, rpc.MRedisUsers, rpc.LevelSession, c.redisUsers)
 	rpc.Register(s, rpc.MRedisUserSet, rpc.LevelElevated, c.redisUserSet)

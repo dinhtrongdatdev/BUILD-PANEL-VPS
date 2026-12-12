@@ -1882,3 +1882,50 @@ type RedisUserSetReq struct {
 type RedisUserDeleteReq struct {
 	Name string `json:"name"`
 }
+
+// ---- phpMyAdmin ----
+
+const (
+	MPMA          = "PMA.Status"    // GET  /api/phpmyadmin
+	MPMAInstall   = "PMA.Install"   // POST /api/phpmyadmin/install (also updates to the panel's release)
+	MPMASettings  = "PMA.Settings"  // POST /api/phpmyadmin/settings
+	MPMAUninstall = "PMA.Uninstall" // POST /api/phpmyadmin/uninstall (2FA re-check)
+)
+
+// PMAStatus is phpMyAdmin as the panel runs it. The browser opens
+// https://<the panel's host>:Port + Path.
+type PMAStatus struct {
+	Installed bool     `json:"installed"`
+	Version   string   `json:"version"` // installed release
+	Latest    string   `json:"latest"`  // the release this panel installs
+	PHP       string   `json:"php"`
+	Port      int      `json:"port"`
+	Path      string   `json:"path"` // "/<token>/"
+	Allow     []string `json:"allow"`
+	State     string   `json:"state"` // its php-fpm: active, failed, absent…
+	// What it needs: nginx, MariaDB and a PHP version.
+	Nginx       bool     `json:"nginx"`
+	MariaDB     bool     `json:"mariadb"`
+	PHPVersions []string `json:"php_versions"` // installed versions it runs on, newest first
+	PHPMax      string   `json:"php_max"`      // newest version it supports officially
+	DefaultPort int      `json:"default_port"`
+	// Firewall: the panel opens Port on its firewall ("" when it has none).
+	Firewall string `json:"firewall"`
+	Job      *Job   `json:"job,omitempty"`
+}
+
+// PMAInstallReq installs phpMyAdmin (or, when it is there, brings it to the
+// panel's release with the same settings: the fields are then ignored).
+type PMAInstallReq struct {
+	PHP   string   `json:"php"`
+	Port  int      `json:"port"`
+	Allow []string `json:"allow"`
+}
+
+// PMASettingsReq changes how it is served; NewPath draws a new secret path.
+type PMASettingsReq struct {
+	PHP     string   `json:"php"`
+	Port    int      `json:"port"`
+	Allow   []string `json:"allow"`
+	NewPath bool     `json:"new_path"`
+}

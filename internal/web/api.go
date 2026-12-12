@@ -503,6 +503,11 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/php/extensions", post[rpc.PHPExtensionSetReq](s, rpc.MPHPExtensionSet))
 	mux.Handle("GET /api/php/config", query(s, rpc.MPHPConfig, func(q url.Values, r *rpc.PHPVersionReq) { r.Version = q.Get("version") }))
 	mux.Handle("POST /api/php/config", post[rpc.PHPConfigSetReq](s, rpc.MPHPConfigSet))
+
+	mux.Handle("GET /api/phpmyadmin", get(s, rpc.MPMA))
+	mux.Handle("POST /api/phpmyadmin/install", post[rpc.PMAInstallReq](s, rpc.MPMAInstall))
+	mux.Handle("POST /api/phpmyadmin/settings", post[rpc.PMASettingsReq](s, rpc.MPMASettings))
+	mux.Handle("POST /api/phpmyadmin/uninstall", post[rpc.Empty](s, rpc.MPMAUninstall))
 	mux.Handle("POST /api/projects", post[rpc.ProjectSettings](s, rpc.MProjectsCreate))
 	mux.Handle("GET /api/projects/{name}", named[rpc.ProjectNameReq](s, rpc.MProjectsGet, false))
 	mux.Handle("POST /api/projects/{name}", named[rpc.ProjectSettings](s, rpc.MProjectsUpdate, true))

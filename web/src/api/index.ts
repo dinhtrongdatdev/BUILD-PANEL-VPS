@@ -112,6 +112,9 @@ import type {
   UpdateStatus,
   UpgradeLogResp,
   WebServer,
+  PmaInstallReq,
+  PmaSettingsReq,
+  PmaStatus,
 } from './types'
 
 /** Reply of the file operations that produce one entry (and of an upload). */
@@ -681,6 +684,15 @@ export const api = {
       brotli: !!r.brotli,
     }
   },
+  pma: async (opts?: RequestOptions): Promise<PmaStatus> => {
+    const r = await get<PmaStatus>('/api/phpmyadmin', undefined, opts)
+    return { ...r, allow: list(r.allow), php_versions: list(r.php_versions), job: r.job ?? null }
+  },
+  /** Installs phpMyAdmin, or brings it to the panel's release (the fields are then ignored): a job. */
+  pmaInstall: (req: PmaInstallReq) => post<JobStartResp>('/api/phpmyadmin/install', req),
+  pmaSettings: (req: PmaSettingsReq) => post<PmaStatus>('/api/phpmyadmin/settings', req),
+  /** Needs 2FA. */
+  pmaUninstall: () => post<unknown>('/api/phpmyadmin/uninstall'),
   /** `version` is a minor version ("8.3"); each answers with a job. Uninstalling needs 2FA. */
   installPhp: (version: string) => post<JobStartResp>('/api/php/install', { version }),
   upgradePhp: (version: string) => post<JobStartResp>('/api/php/upgrade', { version }),

@@ -65,6 +65,10 @@ func (v Version) http2Directive() bool {
 	return v.Major > 1 || (v.Major == 1 && (v.Minor > 25 || (v.Minor == 25 && v.Patch >= 1)))
 }
 
+// HTTP2Directive reports whether this nginx wants "http2 on" rather than
+// "listen … http2" (for server blocks written outside this package).
+func (v Version) HTTP2Directive() bool { return v.http2Directive() }
+
 // Options are facts about the host that change the rendering.
 type Options struct {
 	Version Version

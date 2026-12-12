@@ -1607,3 +1607,40 @@ export interface BackupRestoreReq {
   /** 0 = this VPS if it has a copy, else the first storage */
   from: number
 }
+
+// ---- phpMyAdmin ----
+
+/**
+ * phpMyAdmin as the panel runs it: the browser opens
+ * https://<the panel's host>:port + path. `state` is its php-fpm's.
+ */
+export interface PmaStatus {
+  installed: boolean
+  version: string
+  latest: string
+  php: string
+  port: number
+  path: string
+  allow: string[]
+  state: string
+  nginx: boolean
+  mariadb: boolean
+  /** installed PHP versions it runs on, newest first */
+  php_versions: string[]
+  /** newest PHP it supports officially */
+  php_max: string
+  default_port: number
+  /** what the panel does on its firewall ('' when there is none) */
+  firewall: string
+  job: Job | null
+}
+
+export interface PmaInstallReq {
+  php: string
+  port: number
+  allow: string[]
+}
+
+export interface PmaSettingsReq extends PmaInstallReq {
+  new_path: boolean
+}

@@ -181,6 +181,9 @@ func (c *Core) normalizeSite(ctx context.Context, s rpc.SiteSettings, existing s
 	if s.Name == "check" { // GET /api/sites/check is the DNS check
 		return s, rpc.Invalid("Tên website \"check\" được dành riêng, hãy chọn tên khác")
 	}
+	if pmaReserved(s.Name) && existing == "" {
+		return s, rpc.Invalid("Tên website \"" + s.Name + "\" được dành cho phpMyAdmin, hãy chọn tên khác")
+	}
 	switch s.Kind {
 	case nginx.KindStatic:
 		if strings.TrimSpace(s.Root) == "" {
