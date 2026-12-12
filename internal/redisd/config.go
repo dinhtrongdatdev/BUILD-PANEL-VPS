@@ -74,6 +74,23 @@ LockPersonality=yes
 // DropInPath is the hardening drop-in of a unit.
 func DropInPath(unit string) string { return "/etc/systemd/system/" + unit + ".d/50-vpanel.conf" }
 
+// writeUnit writes a drop-in readable by all, as systemd expects of unit
+// files. The core runs with umask 077, so the modes are set explicitly, also
+// on a file or folder left at 0600/0700 by an earlier version.
+func writeUnit(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o644)
+}
+
 var reDirective = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}(\s+[^\x00-\x1f\x7f]{1,1000})?$`)
 
 // refused are directives the extra file may not set: the panel owns them,
@@ -209,7 +226,7 @@ func (m *Manager) ApplyAll(ctx context.Context, log pkgs.Log, s Settings, custom
 	oldUnit, unitErr := os.ReadFile(unitFile)
 	restore := func() {
 		if unitErr == nil {
-			_ = os.WriteFile(unitFile, oldUnit, 0o644)
+			_ = writeUnit(unitFile, oldUnit)
 		} else {
 			_ = os.Remove(unitFile)
 		}
@@ -241,11 +258,7 @@ func (m *Manager) ApplyAll(ctx context.Context, log pkgs.Log, s Settings, custom
 		restore()
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(unitFile), 0o755); err != nil {
-		restore()
-		return err
-	}
-	if err := os.WriteFile(unitFile, []byte(dropIn), 0o644); err != nil {
+	if err := writeUnit(unitFile, []byte(dropIn)); err != nil {
 		restore()
 		return err
 	}
