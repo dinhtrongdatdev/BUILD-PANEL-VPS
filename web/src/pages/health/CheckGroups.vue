@@ -43,7 +43,7 @@ const groups = computed<GroupView[]>(() => {
         summary,
         rows: checks.map((c) => {
           const m = levelMeta(c.level)
-          return { c, label: m.label, icon: m.icon, tone: m.tone, to: c.level === 'ok' ? null : panelRoute(c.link) }
+          return { c, label: m.label, icon: m.icon, tone: m.tone, to: c.level === 'ok' ? null : panelRoute(c.link, c.key) }
         }),
       }
     })

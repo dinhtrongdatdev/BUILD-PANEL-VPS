@@ -23,8 +23,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** an address was unbanned here */
   changed: []
-  /** "Chặn IP" was clicked */
-  ban: []
 }>()
 
 const PAGE = 50
@@ -155,14 +153,8 @@ defineExpose({ load })
 </script>
 
 <template>
+  <!-- adding a ban is the page's own "Chặn IP" button -->
   <BaseCard id="ip-bi-chan" title="IP đang bị chặn" :subtitle="data ? `${num(data.all)} địa chỉ` : undefined" flush>
-    <template #actions>
-      <BaseButton size="sm" @click="emit('ban')">
-        <template #icon><AppIcon name="ban" :size="14" /></template>
-        Chặn IP
-      </BaseButton>
-    </template>
-
     <EmptyState v-if="!data && error" icon="alert" title="Không tải được danh sách IP bị chặn">
       {{ error }}
       <template #actions>

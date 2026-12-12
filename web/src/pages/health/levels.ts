@@ -65,10 +65,20 @@ export const since = (ts: number, now: number): string => (ts > 0 ? timeAgo(Math
 /** How long something lasted (or has lasted so far). */
 export const lasted = (from: number, to: number): string => (to - from < 60 ? 'dưới 1 phút' : duration(to - from))
 
+/** checks whose plain "/security" link is better served by one tab of that page */
+const SECURITY_TAB: Record<string, string> = {
+  'sec:panel': 'attacks',
+  'sec:ssh': 'attacks',
+  'sec:bans': 'bans',
+}
+
 /**
  * The panel route a check links to, if it is one: an in-app path
- * ("/apps/mariadb", "/security?x=1"), never another origin.
+ * ("/apps/mariadb", "/security?x=1"), never another origin. Given the
+ * check's key, a bare "/security" opens the tab that check is about.
  */
-export function panelRoute(link: string): string | null {
-  return link.startsWith('/') && !link.startsWith('//') ? link : null
+export function panelRoute(link: string, key = ''): string | null {
+  if (!link.startsWith('/') || link.startsWith('//')) return null
+  const tab = SECURITY_TAB[key]
+  return link === '/security' && tab ? `/security?tab=${tab}` : link
 }

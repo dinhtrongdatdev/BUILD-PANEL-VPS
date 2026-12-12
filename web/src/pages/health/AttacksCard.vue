@@ -11,9 +11,10 @@ import type { IconName } from '../../components/ui/icons'
 import { dateTime, num, timeAgo } from '../../utils/format'
 import BanManyDialog from '../security/BanManyDialog.vue'
 
-// "Tấn công (24 giờ)": who is guessing passwords or probing, and whether the
-// firewall is keeping up. An address can be banned from here; its detail,
-// the full list and unbanning live on "Bảo mật" (card "Địa chỉ tấn công").
+// The body of "Giám sát", tab "Tấn công 24h": who is guessing passwords or probing,
+// and whether the firewall is keeping up — a card of counts, then the busiest
+// addresses. An address can be banned from here; its detail, the full list and
+// unbanning live on "Bảo mật", tab "Tấn công".
 const props = defineProps<{ attacks: Attacks; now: number }>()
 /** a ban was added: the summary is out of date */
 const emit = defineEmits<{ changed: [] }>()
@@ -31,7 +32,7 @@ function onBanned(): void {
   emit('changed')
 }
 
-const securityRoute = (ip?: string) => ({ name: 'security', query: ip ? { ip } : {}, hash: '#tan-cong' })
+const securityRoute = (ip?: string) => ({ name: 'security', query: ip ? { tab: 'attacks', ip } : { tab: 'attacks' } })
 
 const stats = computed<{ label: string; icon: IconName; value: number; sub?: string }[]>(() => {
   const a = props.attacks
@@ -46,91 +47,88 @@ const stats = computed<{ label: string; icon: IconName; value: number; sub?: str
 </script>
 
 <template>
-  <BaseCard title="Tấn công (24 giờ)" subtitle="Đăng nhập sai và dò quét vào panel, SSH trong 24 giờ qua" flush>
-    <template #actions>
-      <RouterLink class="btn btn-secondary btn-sm" :to="{ name: 'security' }">
-        <span class="btn-label">Xem chi tiết</span>
-        <span class="sr-only">trong trang Bảo mật</span>
-        <AppIcon name="chevron-right" :size="14" />
-      </RouterLink>
-    </template>
+  <div class="stack">
+    <BaseCard title="Thống kê 24 giờ" subtitle="Đăng nhập sai và dò quét vào panel, SSH trong 24 giờ qua">
+      <div class="attack-body">
+        <dl class="stats">
+          <div v-for="s in stats" :key="s.label" class="stat">
+            <dt><AppIcon :name="s.icon" :size="14" />{{ s.label }}</dt>
+            <dd class="stat-value">{{ num(s.value) }}</dd>
+            <dd v-if="s.sub" class="stat-sub">{{ s.sub }}</dd>
+          </div>
+        </dl>
 
-    <div class="attack-body">
-      <dl class="stats">
-        <div v-for="s in stats" :key="s.label" class="stat">
-          <dt><AppIcon :name="s.icon" :size="14" />{{ s.label }}</dt>
-          <dd class="stat-value">{{ num(s.value) }}</dd>
-          <dd v-if="s.sub" class="stat-sub">{{ s.sub }}</dd>
-        </div>
-      </dl>
+        <AlertBox v-if="attacks.ssh_password_auth" tone="warn">
+          <strong>SSH đang cho đăng nhập bằng mật khẩu</strong>, nên vẫn có thể bị dò mật khẩu. Nên chuyển sang đăng
+          nhập bằng SSH key, rồi đặt <code>PasswordAuthentication no</code> trong <code>/etc/ssh/sshd_config</code> và
+          khởi động lại SSH. Hãy đăng nhập thử bằng key thành công trước khi tắt mật khẩu, để không tự khóa mình ở
+          ngoài.
+        </AlertBox>
+      </div>
+    </BaseCard>
 
-      <AlertBox v-if="attacks.ssh_password_auth" tone="warn">
-        <strong>SSH đang cho đăng nhập bằng mật khẩu</strong>, nên vẫn có thể bị dò mật khẩu. Nên chuyển sang đăng
-        nhập bằng SSH key, rồi đặt <code>PasswordAuthentication no</code> trong <code>/etc/ssh/sshd_config</code> và
-        khởi động lại SSH. Hãy đăng nhập thử bằng key thành công trước khi tắt mật khẩu, để không tự khóa mình ở ngoài.
-      </AlertBox>
-    </div>
+    <BaseCard title="Địa chỉ tấn công nhiều nhất" subtitle="Bấm vào một địa chỉ để xem chi tiết trong trang Bảo mật" flush>
+      <template #actions>
+        <RouterLink class="btn btn-secondary btn-sm" :to="securityRoute()">
+          <span class="btn-label">Xem tất cả</span>
+          <span class="sr-only">địa chỉ tấn công trong trang Bảo mật</span>
+          <AppIcon name="chevron-right" :size="14" />
+        </RouterLink>
+      </template>
 
-    <div class="top-head">
-      <h3 class="top-title">Địa chỉ tấn công nhiều nhất</h3>
-      <RouterLink class="top-all" :to="securityRoute()">
-        Xem tất cả<span class="sr-only"> địa chỉ tấn công</span>
-        <AppIcon name="chevron-right" :size="14" />
-      </RouterLink>
-    </div>
-    <div v-if="attacks.top.length" class="table-wrap">
-      <table class="table">
-        <thead>
-          <tr>
-            <th scope="col">Địa chỉ IP</th>
-            <th scope="col" class="is-num">Panel</th>
-            <th scope="col" class="is-num">SSH</th>
-            <th scope="col" class="is-num">Dò đường dẫn</th>
-            <th scope="col">Lần cuối</th>
-            <th scope="col" class="is-action">Trạng thái</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="a in attacks.top" :key="a.ip">
-            <td class="is-mono is-strong">
-              <RouterLink class="ip-link" :to="securityRoute(a.ip)" :title="`Xem chi tiết ${a.ip}`">
-                {{ a.ip }}
-              </RouterLink>
-            </td>
-            <td class="is-num">{{ num(a.panel) }}</td>
-            <td class="is-num">{{ num(a.ssh) }}</td>
-            <td class="is-num">{{ num(a.probes) }}</td>
-            <td class="is-nowrap">
-              {{ timeAgo(Math.min(a.last_seen, now), now) }}
-              <span class="cell-sub">{{ dateTime(a.last_seen) }}</span>
-            </td>
-            <td class="is-action">
-              <BaseBadge v-if="a.banned" tone="danger">
-                <AppIcon name="ban" :size="13" />
-                Đang chặn
-              </BaseBadge>
-              <BaseButton v-else size="sm" @click="ban(a.ip)">
-                <template #icon><AppIcon name="ban" :size="14" /></template>
-                Chặn<span class="sr-only"> {{ a.ip }}</span>
-              </BaseButton>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <EmptyState v-else icon="shield" title="Không có địa chỉ nào tấn công">
-      Trong 24 giờ qua không có lần đăng nhập sai hay dò quét nào.
-    </EmptyState>
+      <div v-if="attacks.top.length" class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th scope="col">Địa chỉ IP</th>
+              <th scope="col" class="is-num">Panel</th>
+              <th scope="col" class="is-num">SSH</th>
+              <th scope="col" class="is-num">Dò đường dẫn</th>
+              <th scope="col">Lần cuối</th>
+              <th scope="col" class="is-action">Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="a in attacks.top" :key="a.ip">
+              <td class="is-mono is-strong">
+                <RouterLink class="ip-link" :to="securityRoute(a.ip)" :title="`Xem chi tiết ${a.ip}`">
+                  {{ a.ip }}
+                </RouterLink>
+              </td>
+              <td class="is-num">{{ num(a.panel) }}</td>
+              <td class="is-num">{{ num(a.ssh) }}</td>
+              <td class="is-num">{{ num(a.probes) }}</td>
+              <td class="is-nowrap">
+                {{ timeAgo(Math.min(a.last_seen, now), now) }}
+                <span class="cell-sub">{{ dateTime(a.last_seen) }}</span>
+              </td>
+              <td class="is-action">
+                <BaseBadge v-if="a.banned" tone="danger">
+                  <AppIcon name="ban" :size="13" />
+                  Đang chặn
+                </BaseBadge>
+                <BaseButton v-else size="sm" @click="ban(a.ip)">
+                  <template #icon><AppIcon name="ban" :size="14" /></template>
+                  Chặn<span class="sr-only"> {{ a.ip }}</span>
+                </BaseButton>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <EmptyState v-else icon="shield" title="Không có địa chỉ nào tấn công">
+        Trong 24 giờ qua không có lần đăng nhập sai hay dò quét nào.
+      </EmptyState>
+    </BaseCard>
 
     <BanManyDialog :open="banOpen" :ips="banIps" @close="banOpen = false" @done="onBanned" />
-  </BaseCard>
+  </div>
 </template>
 
 <style scoped>
 .attack-body {
   display: grid;
   gap: 14px;
-  padding: 16px;
 }
 /* every row, also one that wrapped on a narrow screen, fills the width */
 .stats {
@@ -175,29 +173,6 @@ const stats = computed<{ label: string; icon: IconName; value: number; sub?: str
   background: var(--surface);
   font-size: 0.95em;
   overflow-wrap: anywhere;
-}
-.top-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 12px;
-  padding: 10px 16px;
-  border-top: 1px solid var(--border);
-}
-.top-title {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-}
-.top-all {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  border-radius: 2px;
-  color: var(--accent);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  text-decoration: none;
 }
 .ip-link {
   border-radius: 2px;

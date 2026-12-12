@@ -46,6 +46,10 @@ export const navItems: NavItem[] = [
     label: 'Giám sát',
     icon: 'activity',
     component: () => import('./pages/HealthPage.vue'),
+    subPages: [
+      { name: 'health-attacks', path: 'health/attacks', component: () => import('./pages/HealthAttacksPage.vue') },
+      { name: 'health-incidents', path: 'health/incidents', component: () => import('./pages/HealthIncidentsPage.vue') },
+    ],
     badge: () => {
       const { crit, warn, problems } = healthCounts.value
       return problems ? { count: problems, tone: crit ? 'danger' : 'warn', label: problemText(crit, warn) } : null

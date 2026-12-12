@@ -12,7 +12,7 @@ import { levelMeta, panelRoute, since } from './levels'
 // first), with what was measured, what to do and a way to the page that fixes it.
 const props = defineProps<{ checks: HealthCheck[]; now: number }>()
 
-const rows = computed(() => props.checks.map((c) => ({ c, meta: levelMeta(c.level), to: panelRoute(c.link) })))
+const rows = computed(() => props.checks.map((c) => ({ c, meta: levelMeta(c.level), to: panelRoute(c.link, c.key) })))
 </script>
 
 <template>

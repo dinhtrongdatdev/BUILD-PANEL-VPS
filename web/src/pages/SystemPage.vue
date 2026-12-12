@@ -96,7 +96,12 @@ onMounted(() => void load())
     <PageHeader
       title="Hệ thống"
       description="Cập nhật các gói phần mềm của hệ điều hành và khởi động lại VPS."
-    />
+    >
+      <BaseButton :loading="loading && !!status" :disabled="!status && !loadError" @click="load">
+        <template #icon><AppIcon name="refresh" :size="14" /></template>
+        Làm mới
+      </BaseButton>
+    </PageHeader>
 
     <div v-if="!status && loadError" class="card">
       <EmptyState icon="alert" title="Không tải được thông tin hệ thống">

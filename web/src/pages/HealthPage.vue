@@ -8,17 +8,17 @@ import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { healthCounts, problemText, useHealth } from '../composables/useHealth'
 import { useNow } from '../composables/useNow'
 import { clock, timeAgo } from '../utils/format'
-import AttacksCard from './health/AttacksCard.vue'
 import CheckGroups from './health/CheckGroups.vue'
 import HistoryCharts from './health/HistoryCharts.vue'
-import IncidentLog from './health/IncidentLog.vue'
 import { isProblem, overall } from './health/levels'
+import HealthTabs from './health/HealthTabs.vue'
 import ProblemList from './health/ProblemList.vue'
 
 // "Giám sát": what is wrong on the VPS right now, where, and what to do;
-// then every check, the attacks of the last 24 hours, history charts and the
-// incident log. The summary is the shared copy the sidebar badge polls (once
-// a minute while the tab is visible); history and incidents load on their own.
+// then every check and the history charts. The attacks of the last 24 hours
+// and the incident log are tabs with pages of their own (HealthAttacksPage,
+// HealthIncidentsPage; the tab bar is HealthTabs). The summary is the shared copy the sidebar badge
+// polls (once a minute while the tab is visible); history loads on its own.
 const { health, error, stale, loading, refresh } = useHealth()
 const now = useNow(15_000)
 const stateId = useId()
@@ -51,6 +51,8 @@ const updated = computed(() => {
         Làm mới
       </BaseButton>
     </PageHeader>
+
+    <HealthTabs />
 
     <div v-if="!health && error" class="card">
       <EmptyState icon="alert" title="Không tải được trạng thái giám sát">
@@ -105,7 +107,6 @@ const updated = computed(() => {
 
         <ProblemList :checks="problems" :now="now" />
         <CheckGroups :checks="health.checks" />
-        <AttacksCard :attacks="health.attacks" :now="now" @changed="refresh" />
       </template>
 
       <template v-else-if="!error">
@@ -123,7 +124,6 @@ const updated = computed(() => {
       </template>
 
       <HistoryCharts />
-      <IncidentLog :checked-at="health?.checked_at ?? 0" :now="now" />
     </div>
   </div>
 </template>

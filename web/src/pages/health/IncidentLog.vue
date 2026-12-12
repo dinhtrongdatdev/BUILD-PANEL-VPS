@@ -13,7 +13,7 @@ import { toastError } from '../../state/toast'
 import { clock, dateTime, num, shortDate } from '../../utils/format'
 import { lasted, levelMeta, since } from './levels'
 
-// "Nhật ký sự cố": every period a check spent at warn or crit, newest first.
+// The body of "Giám sát", tab "Nhật ký sự cố": every period a check spent at warn or crit, newest first.
 // When the health summary is re-evaluated (`checkedAt` changes) the newest
 // page is fetched again and merged over what is shown, so incidents that
 // started or ended appear without losing the pages loaded with "Tải thêm".
