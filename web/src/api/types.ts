@@ -1487,9 +1487,10 @@ export interface BackupsResp {
   free_bytes: number
 }
 
+/** 's3'; 'sftp' only for a storage made by 0.13–0.14, which no longer works */
 export type TargetKind = 's3' | 'sftp'
 
-/** Secrets (secret_key, password) are write-only: empty on save keeps them. */
+/** An S3 bucket (or compatible). secret_key is write-only: empty on save keeps it. */
 export interface BackupTarget {
   id: number
   name: string
@@ -1501,26 +1502,13 @@ export interface BackupTarget {
   access_key: string
   secret_key?: string
   path_style: boolean
-  host: string
-  port: number
-  user: string
-  dir: string
-  auth: 'password' | 'key' | ''
-  password?: string
-  /** read only: the line to add to the server's authorized_keys */
-  public_key: string
-  host_fingerprint: string
   has_secret: boolean
   created: number
-  reset_host_key?: boolean
 }
 
 export interface BackupTargetTest {
   ok: boolean
   error: string
-  host_fingerprint: string
-  /** this test accepted the server's key: show it to be checked */
-  pinned: boolean
 }
 
 export interface BackupRestoreReq {

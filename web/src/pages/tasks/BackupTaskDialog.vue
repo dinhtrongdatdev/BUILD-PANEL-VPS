@@ -262,12 +262,20 @@ async function submit(): Promise<void> {
           <span class="field-label">Chép thêm lên</span>
           <p v-if="targets && targets.length === 0" class="field-hint">
             Chưa có nơi lưu trữ ngoài nào.
-            <a href="#" @click.prevent="emit('targets')">Thêm S3 hoặc SFTP trong thẻ Nơi lưu trữ</a>.
+            <a href="#" @click.prevent="emit('targets')">Thêm một bucket S3 trong thẻ Nơi lưu trữ</a>.
           </p>
           <div v-else-if="targets" class="checks">
             <label v-for="t in targets" :key="t.id" class="check">
-              <input type="checkbox" :checked="form.targets.includes(t.id)" @change="toggleTarget(t.id)" />
-              <span>{{ t.name }} <span class="muted">({{ t.kind === 's3' ? 'S3' : 'SFTP' }})</span></span>
+              <input
+                type="checkbox"
+                :checked="form.targets.includes(t.id)"
+                :disabled="t.kind !== 's3' && !form.targets.includes(t.id)"
+                @change="toggleTarget(t.id)"
+              />
+              <span>
+                {{ t.name }}
+                <span class="muted">{{ t.kind === 's3' ? '(S3)' : '(SFTP, không còn hỗ trợ: bỏ chọn)' }}</span>
+              </span>
             </label>
           </div>
         </div>

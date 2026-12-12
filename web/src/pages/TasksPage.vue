@@ -254,7 +254,7 @@ function onHistoryClose(): void {
           <header class="card-head">
             <div>
               <h2 id="bt-title" class="card-title">Lịch sao lưu</h2>
-              <p class="card-sub">Sao lưu thư mục trong /www/wwwroot hoặc database MariaDB, giữ trên VPS và/hoặc chép lên S3, SFTP.</p>
+              <p class="card-sub">Sao lưu thư mục trong /www/wwwroot hoặc database MariaDB, giữ trên VPS và/hoặc chép lên S3.</p>
             </div>
             <BaseButton v-if="tasks" variant="primary" size="sm" @click="editingBackup = 'new'">
               <template #icon><AppIcon name="plus" :size="14" /></template>

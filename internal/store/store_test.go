@@ -59,3 +59,18 @@ func TestOpenRelativePathAndSettings(t *testing.T) {
 		t.Fatalf("journal_mode = %q (%v)", mode, err)
 	}
 }
+
+func TestWALIsBoundedAndCheckpointed(t *testing.T) {
+	db, err := Open(t.TempDir() + "/p.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var limit int64
+	if err := db.QueryRow("PRAGMA journal_size_limit").Scan(&limit); err != nil || limit != 16<<20 {
+		t.Fatalf("journal_size_limit = %d %v", limit, err)
+	}
+	if err := db.Checkpoint(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}

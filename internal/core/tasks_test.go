@@ -130,14 +130,15 @@ func TestTaskValidation(t *testing.T) {
 		{Name: "x", Kind: rpc.TaskBuiltin, Action: rpc.TaskCleanFiles, Target: "/www/wwwroot", Days: 7, Schedule: daily},
 		{Name: "x", Kind: rpc.TaskBuiltin, Action: rpc.TaskCleanFiles, Target: "/www/wwwroot/a", Days: 0, Schedule: daily},
 		{Name: "x", Kind: rpc.TaskBuiltin, Action: rpc.TaskCleanFiles, Target: "/www/wwwroot/a", Days: 7, Pattern: "a/*.log", Schedule: daily},
+		{Name: "x", Kind: rpc.TaskBuiltin, Action: rpc.TaskCleanFiles, Target: "/www/wwwroot/a", Days: 7, Pattern: "*.log, [bad", Schedule: daily},
 	} {
 		_, err := call[rpc.TaskSettings, rpc.Task](h, rpc.MTasksCreate, m, &s)
 		wantCode(t, err, 400, "invalid")
 	}
 	// Fields of other kinds are dropped.
 	task, err := call[rpc.TaskSettings, rpc.Task](h, rpc.MTasksCreate, m, &rpc.TaskSettings{Name: "Dọn log", Kind: rpc.TaskBuiltin,
-		Action: rpc.TaskCleanFiles, Target: "/www/wwwroot/site/logs/", Days: 7, Pattern: "*.log", Command: "id", URL: "http://x", Schedule: daily})
-	if err != nil || task.Command != "" || task.URL != "" || task.Target != "/www/wwwroot/site/logs" {
+		Action: rpc.TaskCleanFiles, Target: "/www/wwwroot/site/logs/", Days: 7, Pattern: " *.log ,*.tmp,, *.gz", Command: "id", URL: "http://x", Schedule: daily})
+	if err != nil || task.Command != "" || task.URL != "" || task.Target != "/www/wwwroot/site/logs" || task.Pattern != "*.log, *.tmp, *.gz" {
 		t.Fatalf("%+v %v", task, err)
 	}
 

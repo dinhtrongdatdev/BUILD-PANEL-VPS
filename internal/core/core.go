@@ -522,6 +522,11 @@ func (c *Core) prune(ctx context.Context) {
 			c.log.Warn("prune failed", "err", err)
 		}
 	}
+	// What was just deleted, and ten minutes of metrics and events, are
+	// in the WAL: fold it in so the file stays small.
+	if err := c.db.Checkpoint(ctx); err != nil && ctx.Err() == nil {
+		c.log.Warn("wal checkpoint failed", "err", err)
+	}
 }
 
 // record writes an audit entry; a failure to audit is logged, not fatal.

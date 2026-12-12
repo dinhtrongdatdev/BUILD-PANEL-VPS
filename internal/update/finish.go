@@ -66,6 +66,8 @@ func Finish(ctx context.Context, from, to, actor string, out io.Writer) error {
 	if err := os.MkdirAll(Dir, 0o700); err != nil {
 		return err
 	}
+	// Each update appends to the log; it keeps only its recent past.
+	trimLog(LogPath(), maxLog, keepLog)
 	lf, err := os.OpenFile(LogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err

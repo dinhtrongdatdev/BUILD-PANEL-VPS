@@ -289,33 +289,34 @@ func TestBackupCopiedToStorage(t *testing.T) {
 	}
 }
 
-func TestSFTPTargetGetsAKey(t *testing.T) {
+func TestOnlyS3Storages(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	tg, err := h.core.backupTargetSet(ctx, nil, &rpc.BackupTarget{Name: "Hetzner box", Kind: rpc.TargetSFTP,
-		Host: "u1.your-storagebox.de", Port: 23, User: "u1", Dir: "backups", Auth: "key"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(tg.PublicKey, "ssh-ed25519 ") || !tg.HasSecret || tg.Password != "" {
-		t.Fatalf("%+v", tg)
-	}
-	tc, _ := h.core.loadTarget(ctx, tg.ID)
-	before := tc.PrivateKey
-	if _, err := h.core.backupTargetSet(ctx, nil, tg); err != nil {
-		t.Fatal(err)
-	}
-	if tc, _ := h.core.loadTarget(ctx, tg.ID); tc.PrivateKey != before {
-		t.Fatal("the key changed on save")
-	}
 	for _, bad := range []rpc.BackupTarget{
-		{Name: "x", Kind: rpc.TargetSFTP, Host: "bad host", User: "u", Dir: "d", Auth: "key"},
-		{Name: "x", Kind: rpc.TargetSFTP, Host: "h.example.com", User: "u", Dir: "d", Auth: "password"},
+		{Name: "x", Kind: "sftp"},
 		{Name: "x", Kind: "ftp"},
 		{Name: "x", Kind: rpc.TargetS3, Endpoint: "ftp://x", Bucket: "b", AccessKey: "a", SecretKey: "s"},
+		{Name: "x", Kind: rpc.TargetS3, Endpoint: "https://s3.example.com", Bucket: "b", AccessKey: "a"},
 	} {
 		_, err := h.core.backupTargetSet(ctx, nil, &bad)
 		wantCode(t, err, 400, "invalid")
+	}
+	// An SFTP storage saved by 0.13–0.14: listed, says why it fails, deletable.
+	res, err := h.db.Exec(`INSERT INTO backup_targets(name, kind, config, created_at) VALUES('Box', 'sftp',
+		'{"name":"Box","kind":"sftp","host":"h.example.com","user":"u","private_key":"x"}', 1)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	ts, err := h.core.backupTargets(ctx, nil, &rpc.Empty{})
+	if err != nil || len(ts.Targets) != 1 || ts.Targets[0].Kind != "sftp" {
+		t.Fatalf("%+v %v", ts, err)
+	}
+	if r, err := h.core.backupTargetTest(ctx, nil, &rpc.BackupIDReq{ID: id}); err != nil || r.OK || !strings.Contains(r.Error, "SFTP không còn") {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if _, err := h.core.backupTargetDelete(ctx, nil, &rpc.BackupIDReq{ID: id}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -338,5 +339,32 @@ func TestDefaultMariaDBBackupTask(t *testing.T) {
 	task, _ := h.core.tasksCreate(ctx, nil, &rpc.TaskSettings{Name: "db", Kind: rpc.TaskBackupMariaDB, Schedule: schedule.Spec{Type: schedule.Daily}})
 	if l := h.runTask(task.ID); l.Run.State != rpc.RunOK || !strings.Contains(l.Log, "chưa được cài") {
 		t.Fatalf("%+v", l)
+	}
+}
+
+func TestSweepStrays(t *testing.T) {
+	h := newHarness(t)
+	c := h.core
+	put := func(p string) {
+		os.MkdirAll(filepath.Dir(p), 0o700)
+		os.WriteFile(p, []byte("x"), 0o600)
+	}
+	followed := c.taskLogPath(41)
+	c.tasks.running[7] = 41
+	stray := c.taskLogPath(40)
+	tmp := filepath.Join(c.backupTmpDir(), "files_t1_20270101-000000.tar.gz")
+	half := filepath.Join(c.filesBackupDir(), "files_t1_20270101-000000.tar.gz.tmp")
+	kept := filepath.Join(c.filesBackupDir(), "files_t1_20270101-000001.tar.gz")
+	imp := filepath.Join(c.maria.BackupDir, ".import-abc")
+	dump := filepath.Join(c.maria.BackupDir, "shop_20270101-000000.sql.gz")
+	for _, p := range []string{followed, stray, tmp, half, kept, imp, dump} {
+		put(p)
+	}
+	c.sweepStrays()
+	for p, want := range map[string]bool{followed: true, stray: false, tmp: false, half: false, kept: true, imp: false, dump: true} {
+		_, err := os.Stat(p)
+		if (err == nil) != want {
+			t.Errorf("%s: exists=%v, want %v", filepath.Base(p), err == nil, want)
+		}
 	}
 }

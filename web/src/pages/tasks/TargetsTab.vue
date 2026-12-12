@@ -12,10 +12,10 @@ import EmptyState from '../../components/ui/EmptyState.vue'
 import SkeletonRows from '../../components/ui/SkeletonRows.vue'
 import { confirmDialog } from '../../state/confirm'
 import { toast, toastError } from '../../state/toast'
-import CopyValue from '../database/CopyValue.vue'
 import TargetDialog from './TargetDialog.vue'
 
-// "Nơi lưu trữ": S3-compatible buckets and SFTP servers backups are copied to.
+// "Nơi lưu trữ": S3 buckets (or compatible) backups are copied to. A storage
+// made over SFTP by 0.13–0.14 is still listed so it can be deleted.
 const targets = shallowRef<BackupTarget[] | null>(null)
 const error = ref('')
 const editing = shallowRef<BackupTarget | 'new' | null>(null)
@@ -36,16 +36,15 @@ onMounted(load)
 
 function where(t: BackupTarget): string {
   if (t.kind === 's3') return `${t.endpoint.replace(/^https?:\/\//, '')} · ${t.bucket}${t.prefix ? '/' + t.prefix : ''}`
-  return `${t.user}@${t.host}${t.port && t.port !== 22 ? ':' + t.port : ''} · ${t.dir}`
+  return 'Không còn hỗ trợ SFTP: hãy xóa nơi này'
 }
 
 async function test(t: BackupTarget): Promise<void> {
   testing.value = t.id
   try {
     const res = await api.testBackupTarget(t.id)
-    if (res.ok && !res.pinned) toast.success(`Kết nối tới ${t.name} tốt: ghi, đọc và xóa thử được`)
+    if (res.ok) toast.success(`Kết nối tới ${t.name} tốt: ghi, đọc và xóa thử được`)
     else result.value = { target: t, res }
-    void load()
   } catch (e) {
     toastError(e)
   } finally {
@@ -86,8 +85,8 @@ function onSaved(t: BackupTarget, isNew: boolean): void {
       <div>
         <h2 id="tg-title" class="card-title">Nơi lưu trữ</h2>
         <p class="card-sub">
-          Bản sao lưu được chép thêm ra khỏi VPS: S3 và dịch vụ tương thích (AWS, Cloudflare R2, Backblaze B2, Wasabi,
-          MinIO…) hoặc một máy chủ khác qua SFTP. Thêm và sửa cần nhập lại mã 2FA.
+          Bản sao lưu được chép thêm ra khỏi VPS, lên S3 hoặc dịch vụ tương thích S3 (AWS, Cloudflare R2, Backblaze B2,
+          Wasabi, MinIO…). Thêm và sửa cần nhập lại mã 2FA.
         </p>
       </div>
       <BaseButton variant="primary" size="sm" @click="editing = 'new'">
@@ -98,8 +97,7 @@ function onSaved(t: BackupTarget, isNew: boolean): void {
 
     <EmptyState v-if="!targets && error" icon="alert" title="Không tải được danh sách">{{ error }}</EmptyState>
     <EmptyState v-else-if="targets && targets.length === 0" icon="archive" title="Chưa có nơi lưu trữ nào">
-      Một bản sao lưu chỉ nằm trên chính VPS sẽ mất cùng VPS. Thêm một bucket S3 hoặc máy chủ SFTP để giữ bản sao ở nơi
-      khác.
+      Một bản sao lưu chỉ nằm trên chính VPS sẽ mất cùng VPS. Thêm một bucket S3 để giữ bản sao ở nơi khác.
     </EmptyState>
     <div v-else class="table-wrap">
       <table class="table" role="table" aria-label="Danh sách nơi lưu trữ">
@@ -116,16 +114,17 @@ function onSaved(t: BackupTarget, isNew: boolean): void {
             <tr v-for="t in targets" :key="t.id" role="row">
               <td role="cell" class="is-name">
                 <strong>{{ t.name }}</strong>
-                <span v-if="t.kind === 'sftp' && !t.host_fingerprint" class="cell-sub warn">Chưa kiểm tra kết nối</span>
               </td>
               <td role="cell"><BaseBadge :tone="t.kind === 's3' ? 'accent' : 'neutral'">{{ t.kind === 's3' ? 'S3' : 'SFTP' }}</BaseBadge></td>
-              <td role="cell" class="is-mono where">{{ where(t) }}</td>
+              <td role="cell" class="where" :class="t.kind === 's3' ? 'is-mono' : 'warn'">{{ where(t) }}</td>
               <td role="cell" class="is-action">
                 <div class="actions">
-                  <BaseButton size="sm" :loading="testing === t.id" @click="test(t)">Kiểm tra</BaseButton>
-                  <BaseButton size="sm" variant="ghost" :aria-label="`Sửa ${t.name}`" title="Sửa" @click="editing = t">
-                    <template #icon><AppIcon name="edit" :size="14" /></template>
-                  </BaseButton>
+                  <template v-if="t.kind === 's3'">
+                    <BaseButton size="sm" :loading="testing === t.id" @click="test(t)">Kiểm tra</BaseButton>
+                    <BaseButton size="sm" variant="ghost" :aria-label="`Sửa ${t.name}`" title="Sửa" @click="editing = t">
+                      <template #icon><AppIcon name="edit" :size="14" /></template>
+                    </BaseButton>
+                  </template>
                   <BaseButton
                     size="sm"
                     variant="ghost"
@@ -154,19 +153,11 @@ function onSaved(t: BackupTarget, isNew: boolean): void {
 
     <BaseModal :open="!!result" :title="`Kiểm tra ${result?.target.name ?? ''}`" size="md" @close="result = null">
       <div v-if="result" class="res">
-        <AlertBox v-if="result.res.ok" tone="ok">Ghi, đọc danh sách và xóa thử đều được.</AlertBox>
-        <AlertBox v-else tone="danger">{{ result.res.error }}</AlertBox>
-        <template v-if="result.res.pinned">
-          <p class="modal-text">
-            Lần đầu kết nối, panel đã ghi nhớ khóa của máy chủ SFTP. Hãy so vân tay dưới đây với máy chủ (lệnh
-            <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> trên đó). Từ nay, khóa khác đi sẽ bị từ chối.
-          </p>
-          <CopyValue label="Vân tay khóa máy chủ" :value="result.res.host_fingerprint" />
-        </template>
-        <template v-if="!result.res.ok && result.target.auth === 'key' && result.target.public_key">
-          <p class="modal-text">Nếu chưa làm, hãy thêm khóa công khai này vào <code>~/.ssh/authorized_keys</code> của user trên máy chủ SFTP:</p>
-          <CopyValue label="Khóa công khai" :value="result.target.public_key" />
-        </template>
+        <AlertBox tone="danger">{{ result.res.error }}</AlertBox>
+        <p class="modal-text">
+          Kiểm tra lại endpoint, region, tên bucket, access/secret key và quyền của key (cần ghi, đọc danh sách và xóa
+          trong bucket). Cloudflare R2 và MinIO cần bật kiểu đường dẫn.
+        </p>
       </div>
       <template #footer>
         <BaseButton variant="primary" @click="result = null">Đóng</BaseButton>

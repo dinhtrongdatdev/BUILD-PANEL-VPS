@@ -14,11 +14,9 @@ const (
 	MBackupTargetTest   = "BackupTargets.Test"   // POST /api/backup-targets/{id}/test
 )
 
-// Kinds of storage.
-const (
-	TargetS3   = "s3"
-	TargetSFTP = "sftp"
-)
+// Kinds of storage. Storages made over SFTP by 0.13–0.14 keep their kind
+// ("sftp") so they can be listed and deleted; they no longer work.
+const TargetS3 = "s3"
 
 // Backup is one backup file. Local: a copy is on this VPS; Targets: the
 // storages holding a copy.
@@ -63,14 +61,13 @@ type BackupRestoreReq struct {
 
 func (r *BackupRestoreReq) SetName(n string) { r.ID = parseID(n) }
 
-// BackupTarget is a storage backups are copied to. Secrets (SecretKey,
-// Password and the SFTP private key) are written, never read back:
-// HasSecret says one is stored, and an empty field on Set keeps it.
+// BackupTarget is an S3 bucket (or a compatible service) backups are
+// copied to. SecretKey is written, never read back: HasSecret says one is
+// stored, and an empty field on Set keeps it.
 type BackupTarget struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Kind string `json:"kind"`
-	// S3
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
 	Endpoint  string `json:"endpoint"`
 	Region    string `json:"region"`
 	Bucket    string `json:"bucket"`
@@ -78,22 +75,9 @@ type BackupTarget struct {
 	AccessKey string `json:"access_key"`
 	SecretKey string `json:"secret_key,omitempty"`
 	PathStyle bool   `json:"path_style"`
-	// SFTP. Auth is password or key; with key the panel makes the key pair
-	// and PublicKey is the line to add to the server's authorized_keys.
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	User     string `json:"user"`
-	Dir      string `json:"dir"`
-	Auth     string `json:"auth"`
-	Password string `json:"password,omitempty"`
 	// read only
-	PublicKey       string `json:"public_key"`
-	HostFingerprint string `json:"host_fingerprint"`
-	HasSecret       bool   `json:"has_secret"`
-	Created         int64  `json:"created"`
-	// ResetHostKey (Set only) forgets the pinned SFTP host key, to accept
-	// the new one of a reinstalled server at the next test.
-	ResetHostKey bool `json:"reset_host_key,omitempty"`
+	HasSecret bool  `json:"has_secret"`
+	Created   int64 `json:"created"`
 }
 
 func (r *BackupTarget) SetName(n string) { r.ID = parseID(n) }
@@ -102,12 +86,9 @@ type BackupTargetsResp struct {
 	Targets []BackupTarget `json:"targets"`
 }
 
-// BackupTargetTestResp: Pinned is set when this test accepted the SFTP
-// server's key (the first test): the administrator should check
-// HostFingerprint against the server.
+// BackupTargetTestResp is the outcome of writing, listing and deleting a
+// small file.
 type BackupTargetTestResp struct {
-	OK              bool   `json:"ok"`
-	Error           string `json:"error"`
-	HostFingerprint string `json:"host_fingerprint"`
-	Pinned          bool   `json:"pinned"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error"`
 }

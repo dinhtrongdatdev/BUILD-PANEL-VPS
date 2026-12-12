@@ -43,7 +43,10 @@ func Open(path string) (*DB, error) {
 	// _txlock=immediate: a transaction takes the write lock when it begins,
 	// so two writers queue on busy_timeout instead of failing halfway
 	// through with a snapshot conflict.
-	dsn := u.String() + "?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
+	dsn := u.String() + "?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)" +
+		// After a burst of writes the WAL file is cut back to this size
+		// rather than keeping its largest size for good.
+		"&_pragma=journal_size_limit(16777216)"
 
 	sdb, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -88,6 +91,13 @@ func (db *DB) migrate(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// Checkpoint folds the write-ahead log into the database and truncates
+// it, so it does not stay large after a burst of writes.
+func (db *DB) Checkpoint(ctx context.Context) error {
+	_, err := db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	return err
 }
 
 // Tx runs fn inside a transaction, rolling back on error.

@@ -2,7 +2,7 @@ package core
 
 // Backup tasks. A run makes the backup on this VPS (a .tar.gz of folders
 // of /www/wwwroot, or one .sql.gz per MariaDB database), records it in the
-// backups table, copies it to the task's storages (S3, SFTP), and then
+// backups table, copies it to the task's storages (S3), and then
 // keeps the last Keep backups of the task (per database), wherever they are.
 
 import (
@@ -23,8 +23,6 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
-
-	"golang.org/x/crypto/ssh"
 
 	"vpanel/internal/files"
 	"vpanel/internal/jobs"
@@ -54,7 +52,6 @@ var (
 	reFilesBackup = regexp.MustCompile(`^files_t[0-9]{1,12}_[0-9]{8}-[0-9]{6}\.tar\.gz$`)
 	reBucket      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 	rePrefix      = regexp.MustCompile(`^[A-Za-z0-9._/-]{0,200}$`)
-	reSSHUser     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,63}$`)
 	errNoBackup   = rpc.NewError(404, "not_found", "Không tìm thấy bản sao lưu")
 	errNoTarget   = rpc.NewError(404, "not_found", "Không tìm thấy nơi lưu trữ")
 )
@@ -795,12 +792,14 @@ func (c *Core) backupsDownload(ctx context.Context, call *rpc.Call, params url.V
 
 // ---- storages ----
 
-// targetConf is a storage as stored: its settings with the secrets.
+// targetConf is a storage as stored: its settings with the secret.
 type targetConf struct {
 	rpc.BackupTarget
-	PrivateKey string `json:"private_key,omitempty"`
-	HostKey    string `json:"host_key,omitempty"`
 }
+
+// errSFTPGone is what a storage made by 0.13–0.14 over SFTP answers: only
+// S3 is kept. Such a storage can still be listed and deleted.
+var errSFTPGone = errors.New("SFTP không còn được hỗ trợ: hãy xóa nơi lưu này và dùng S3 (hoặc chỉ giữ bản trên VPS)")
 
 func (c *Core) loadTarget(ctx context.Context, id int64) (targetConf, error) {
 	var tc targetConf
@@ -844,19 +843,11 @@ func (c *Core) allTargets(ctx context.Context) ([]targetConf, error) {
 	return out, nil
 }
 
-// view is a storage as the page sees it: no secrets.
+// view is a storage as the page sees it: no secret.
 func (tc targetConf) view() rpc.BackupTarget {
 	v := tc.BackupTarget
-	v.HasSecret = v.SecretKey != "" || v.Password != "" || tc.PrivateKey != ""
-	v.SecretKey, v.Password, v.ResetHostKey = "", "", false
-	if tc.PrivateKey != "" {
-		if signer, err := ssh.ParsePrivateKey([]byte(tc.PrivateKey)); err == nil {
-			v.PublicKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))) + " vpanel-backup"
-		}
-	}
-	if tc.HostKey != "" {
-		v.HostFingerprint = remote.Fingerprint(tc.HostKey)
-	}
+	v.HasSecret = v.SecretKey != ""
+	v.SecretKey = ""
 	return v
 }
 
@@ -872,23 +863,17 @@ func (c *Core) targetViews(ctx context.Context) ([]rpc.BackupTarget, error) {
 	return out, nil
 }
 
-// openStore connects to a storage. pin accepts an SFTP server's key when
-// none is pinned yet and returns it.
-func (c *Core) openStore(ctx context.Context, tc targetConf, pin bool) (remote.Store, string, error) {
-	switch tc.Kind {
-	case rpc.TargetS3:
-		s, err := remote.NewS3(remote.S3Config{Endpoint: tc.Endpoint, Region: tc.Region, Bucket: tc.Bucket, Prefix: tc.Prefix,
-			AccessKey: tc.AccessKey, SecretKey: tc.SecretKey, PathStyle: tc.PathStyle})
-		return s, "", err
-	case rpc.TargetSFTP:
-		return remote.DialSFTP(ctx, remote.SFTPConfig{Host: tc.Host, Port: tc.Port, User: tc.User, Password: tc.Password,
-			PrivateKey: tc.PrivateKey, HostKey: tc.HostKey, Dir: tc.Dir}, pin)
+// openStore connects to a storage.
+func (c *Core) openStore(tc targetConf) (remote.Store, error) {
+	if tc.Kind != rpc.TargetS3 {
+		return nil, errSFTPGone
 	}
-	return nil, "", errors.New("loại nơi lưu trữ không hợp lệ")
+	return remote.NewS3(remote.S3Config{Endpoint: tc.Endpoint, Region: tc.Region, Bucket: tc.Bucket, Prefix: tc.Prefix,
+		AccessKey: tc.AccessKey, SecretKey: tc.SecretKey, PathStyle: tc.PathStyle})
 }
 
-func (c *Core) withStore(ctx context.Context, tc targetConf, fn func(remote.Store) error) error {
-	s, _, err := c.openStore(ctx, tc, false)
+func (c *Core) withStore(_ context.Context, tc targetConf, fn func(remote.Store) error) error {
+	s, err := c.openStore(tc)
 	if err != nil {
 		return err
 	}
@@ -912,93 +897,39 @@ func (c *Core) checkTarget(req *rpc.BackupTarget, old *targetConf) (targetConf, 
 	if tc.Name == "" || utf8.RuneCountInString(tc.Name) > 64 || !validate.Printable(tc.Name, 256) {
 		return tc, rpc.Invalid("Hãy đặt tên (tối đa 64 ký tự)")
 	}
-	tc.PublicKey, tc.HostFingerprint, tc.HasSecret, tc.ResetHostKey = "", "", false, false
+	tc.HasSecret = false
+	if tc.Kind != rpc.TargetS3 {
+		return tc, rpc.Invalid("Chỉ hỗ trợ S3 và dịch vụ tương thích S3")
+	}
 	if old != nil && old.Kind != tc.Kind {
 		return tc, rpc.Invalid("Không đổi được loại nơi lưu trữ: hãy tạo nơi mới")
 	}
-	switch tc.Kind {
-	case rpc.TargetS3:
-		tc.Host, tc.Port, tc.User, tc.Dir, tc.Auth, tc.Password = "", 0, "", "", "", ""
-		tc.Region = strings.TrimSpace(tc.Region)
-		tc.Endpoint = strings.TrimRight(strings.TrimSpace(tc.Endpoint), "/")
-		if tc.Endpoint == "" && tc.Region != "" {
-			tc.Endpoint = "https://s3." + tc.Region + ".amazonaws.com"
-		}
-		tc.Bucket = strings.TrimSpace(tc.Bucket)
-		if !reBucket.MatchString(tc.Bucket) {
-			return tc, rpc.Invalid("Tên bucket không hợp lệ")
-		}
-		tc.Prefix = strings.Trim(strings.TrimSpace(tc.Prefix), "/")
-		if !rePrefix.MatchString(tc.Prefix) || strings.Contains(tc.Prefix, "..") || strings.Contains(tc.Prefix, "//") {
-			return tc, rpc.Invalid("Thư mục trong bucket chỉ gồm chữ, số và . _ - /")
-		}
-		tc.AccessKey = strings.TrimSpace(tc.AccessKey)
-		if tc.AccessKey == "" || !validate.Printable(tc.AccessKey, 256) {
-			return tc, rpc.Invalid("Access key không hợp lệ")
-		}
-		if tc.SecretKey == "" && old != nil {
-			tc.SecretKey = old.SecretKey
-		}
-		if tc.SecretKey == "" || !validate.Printable(tc.SecretKey, 512) {
-			return tc, rpc.Invalid("Hãy nhập secret key")
-		}
-		if _, err := remote.NewS3(remote.S3Config{Endpoint: tc.Endpoint, Region: tc.Region, Bucket: tc.Bucket,
-			AccessKey: tc.AccessKey, SecretKey: tc.SecretKey}); err != nil {
-			return tc, rpc.Invalid(err.Error())
-		}
-	case rpc.TargetSFTP:
-		tc.Endpoint, tc.Region, tc.Bucket, tc.Prefix, tc.AccessKey, tc.SecretKey, tc.PathStyle = "", "", "", "", "", "", false
-		tc.Host = strings.TrimSpace(strings.ToLower(tc.Host))
-		if _, err := validate.IP(tc.Host); err != nil && validate.Domain(tc.Host) != nil {
-			return tc, rpc.Invalid("Máy chủ phải là tên miền hoặc địa chỉ IP")
-		}
-		if tc.Port == 0 {
-			tc.Port = 22
-		}
-		if tc.Port < 1 || tc.Port > 65535 {
-			return tc, rpc.Invalid("Port không hợp lệ")
-		}
-		if !reSSHUser.MatchString(tc.User) {
-			return tc, rpc.Invalid("User SSH không hợp lệ")
-		}
-		tc.Dir = strings.TrimSpace(tc.Dir)
-		if tc.Dir == "" || len(tc.Dir) > 200 || !validate.Printable(tc.Dir, 200) {
-			return tc, rpc.Invalid("Hãy nhập thư mục trên máy chủ, ví dụ backups/vps1")
-		}
-		if old != nil {
-			tc.HostKey = old.HostKey
-			if old.Host != tc.Host || old.Port != tc.Port || req.ResetHostKey {
-				tc.HostKey = "" // another server: confirm its key again
-			}
-		}
-		switch tc.Auth {
-		case "password":
-			if tc.Password == "" && old != nil {
-				tc.Password = old.Password
-			}
-			if tc.Password == "" || !validate.Printable(tc.Password, 256) {
-				return tc, rpc.Invalid("Hãy nhập mật khẩu SSH")
-			}
-		case "key":
-			tc.Password = ""
-			if old != nil {
-				tc.PrivateKey = old.PrivateKey
-			}
-			if tc.PrivateKey == "" {
-				priv, _, err := remote.GenerateKey("vpanel-backup")
-				if err != nil {
-					return tc, err
-				}
-				tc.PrivateKey = priv
-			}
-		default:
-			return tc, rpc.Invalid("Cách đăng nhập phải là mật khẩu hoặc khóa SSH")
-		}
-		if tc.Auth == "password" {
-			tc.PrivateKey = ""
-		}
-	default:
-		return tc, rpc.Invalid("Loại nơi lưu trữ phải là S3 hoặc SFTP")
+	tc.Region = strings.TrimSpace(tc.Region)
+	tc.Endpoint = strings.TrimRight(strings.TrimSpace(tc.Endpoint), "/")
+	if tc.Endpoint == "" && tc.Region != "" {
+		tc.Endpoint = "https://s3." + tc.Region + ".amazonaws.com"
+	}
+	tc.Bucket = strings.TrimSpace(tc.Bucket)
+	if !reBucket.MatchString(tc.Bucket) {
+		return tc, rpc.Invalid("Tên bucket không hợp lệ")
+	}
+	tc.Prefix = strings.Trim(strings.TrimSpace(tc.Prefix), "/")
+	if !rePrefix.MatchString(tc.Prefix) || strings.Contains(tc.Prefix, "..") || strings.Contains(tc.Prefix, "//") {
+		return tc, rpc.Invalid("Thư mục trong bucket chỉ gồm chữ, số và . _ - /")
+	}
+	tc.AccessKey = strings.TrimSpace(tc.AccessKey)
+	if tc.AccessKey == "" || !validate.Printable(tc.AccessKey, 256) {
+		return tc, rpc.Invalid("Access key không hợp lệ")
+	}
+	if tc.SecretKey == "" && old != nil {
+		tc.SecretKey = old.SecretKey
+	}
+	if tc.SecretKey == "" || !validate.Printable(tc.SecretKey, 512) {
+		return tc, rpc.Invalid("Hãy nhập secret key")
+	}
+	if _, err := remote.NewS3(remote.S3Config{Endpoint: tc.Endpoint, Region: tc.Region, Bucket: tc.Bucket,
+		AccessKey: tc.AccessKey, SecretKey: tc.SecretKey}); err != nil {
+		return tc, rpc.Invalid(err.Error())
 	}
 	return tc, nil
 }
@@ -1013,7 +944,7 @@ func targetDetail(tc targetConf) string {
 	if tc.Kind == rpc.TargetS3 {
 		return "S3 " + tc.Endpoint + " bucket " + tc.Bucket + "/" + tc.Prefix
 	}
-	return "SFTP " + tc.User + "@" + tc.Host + ":" + strconv.Itoa(tc.Port) + " " + tc.Dir
+	return tc.Kind
 }
 
 func (c *Core) backupTargetSet(ctx context.Context, call *rpc.Call, req *rpc.BackupTarget) (*rpc.BackupTarget, error) {
@@ -1106,42 +1037,18 @@ func (c *Core) backupTargetDelete(ctx context.Context, call *rpc.Call, req *rpc.
 	return &rpc.Empty{}, nil
 }
 
-func (c *Core) backupTargetTest(ctx context.Context, call *rpc.Call, req *rpc.BackupIDReq) (*rpc.BackupTargetTestResp, error) {
+func (c *Core) backupTargetTest(ctx context.Context, _ *rpc.Call, req *rpc.BackupIDReq) (*rpc.BackupTargetTestResp, error) {
 	tc, err := c.loadTarget(ctx, req.ID)
 	if err != nil {
 		return nil, err
 	}
-	out := &rpc.BackupTargetTestResp{}
 	cctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	s, seen, err := c.openStore(cctx, tc, true)
-	if err == nil {
-		if tc.Kind == rpc.TargetSFTP && tc.HostKey == "" && seen != "" {
-			// Trust on first use: the page shows the fingerprint to check.
-			tc.HostKey = seen
-			raw, jerr := saveTargetJSON(tc)
-			if jerr == nil {
-				_, jerr = c.db.ExecContext(ctx, "UPDATE backup_targets SET config = ? WHERE id = ?", raw, tc.ID)
-			}
-			if jerr != nil {
-				s.Close()
-				return nil, jerr
-			}
-			out.Pinned = true
-			c.record(ctx, call, "backup_target.pin", tc.Name, remote.Fingerprint(seen), true)
-		}
-		err = remote.Test(cctx, s)
-		s.Close()
-	}
-	if tc.HostKey != "" {
-		out.HostFingerprint = remote.Fingerprint(tc.HostKey)
-	}
+	err = c.withStore(cctx, tc, func(s remote.Store) error { return remote.Test(cctx, s) })
 	if err != nil {
-		out.Error = firstLineOf(err)
-		return out, nil
+		return &rpc.BackupTargetTestResp{Error: firstLineOf(err)}, nil
 	}
-	out.OK = true
-	return out, nil
+	return &rpc.BackupTargetTestResp{OK: true}, nil
 }
 
 // ---- the daily MariaDB backup of earlier versions, as a task ----
@@ -1168,4 +1075,42 @@ func (c *Core) ensureDefaultBackupTask(ctx context.Context) {
 		return
 	}
 	_ = c.db.SetSetting(ctx, keyDefaultBackupTask, "1")
+}
+
+// sweepStrays removes what a previous core left half-done when it stopped:
+// task logs of runs nobody follows, temporary backup files, downloads for a
+// restore. It runs once at start, after reconcileRuns, before any new run.
+func (c *Core) sweepStrays() {
+	followed := map[string]bool{}
+	c.tasks.mu.Lock()
+	for _, run := range c.tasks.running {
+		followed[filepath.Base(c.taskLogPath(run))] = true
+	}
+	c.tasks.mu.Unlock()
+	removed := 0
+	sweep := func(dir string, match func(name string) bool) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			if !e.Type().IsRegular() || !match(e.Name()) {
+				continue
+			}
+			if os.Remove(filepath.Join(dir, e.Name())) == nil {
+				removed++
+			}
+		}
+	}
+	sweep(c.tasksDir(), func(n string) bool {
+		return strings.HasPrefix(n, "run-") && strings.HasSuffix(n, ".log") && !followed[n]
+	})
+	sweep(c.backupTmpDir(), func(string) bool { return true })
+	sweep(c.filesBackupDir(), func(n string) bool { return strings.HasSuffix(n, ".tmp") })
+	sweep(c.maria.BackupDir, func(n string) bool {
+		return strings.HasSuffix(n, ".tmp") || strings.HasPrefix(n, ".import-")
+	})
+	if removed > 0 {
+		c.log.Info("removed files left by an interrupted run", "count", removed)
+	}
 }

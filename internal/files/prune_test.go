@@ -31,7 +31,7 @@ func TestPruneOld(t *testing.T) {
 			}
 		}
 	}
-	n, size, err := m.PruneOld("/www/wwwroot/site/logs", time.Now().Add(-7*24*time.Hour), "*.log")
+	n, size, err := m.PruneOld("/www/wwwroot/site/logs", time.Now().Add(-7*24*time.Hour), []string{"*.log"})
 	if err != nil || n != 2 || size != 10 {
 		t.Fatalf("n=%d size=%d err=%v", n, size, err)
 	}
@@ -41,14 +41,22 @@ func TestPruneOld(t *testing.T) {
 			t.Errorf("%s: gone=%v, err=%v", name, gone, err)
 		}
 	}
-	if _, _, err := m.PruneOld("/www/wwwroot", time.Now(), ""); err == nil {
+	if _, _, err := m.PruneOld("/www/wwwroot", time.Now(), nil); err == nil {
 		t.Error("the area itself was accepted")
 	}
-	if _, _, err := m.PruneOld("/www/wwwroot/site/logs/c.txt", time.Now(), ""); err == nil {
+	if _, _, err := m.PruneOld("/www/wwwroot/site/logs/c.txt", time.Now(), nil); err == nil {
 		t.Error("a file was accepted as the folder")
 	}
-	if _, _, err := m.PruneOld("/www/wwwroot/site", time.Now(), "[bad"); err == nil {
+	if _, _, err := m.PruneOld("/www/wwwroot/site", time.Now(), []string{"*.txt", "[bad"}); err == nil {
 		t.Error("a bad pattern was accepted")
+	}
+	// Several patterns: any of them.
+	n, _, err = m.PruneOld("/www/wwwroot/site/logs", time.Now().Add(-7*24*time.Hour), SplitPatterns(" *.txt, ,*.gz "))
+	if err != nil || n != 1 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if _, err := os.Stat(filepath.Join(area, "site", "logs", "c.txt")); !os.IsNotExist(err) {
+		t.Error("c.txt should be gone")
 	}
 }
 
@@ -59,7 +67,7 @@ func TestPruneOldStaysInside(t *testing.T) {
 		t.Fatal(err)
 	}
 	// a/cache is a link to ../b: the neighbour's old file must survive.
-	if _, _, err := m.PruneOld("/www/wwwroot/a", time.Now(), ""); err != nil {
+	if _, _, err := m.PruneOld("/www/wwwroot/a", time.Now(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(secret); err != nil {

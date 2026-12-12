@@ -306,10 +306,17 @@ func (c *Core) checkTask(ctx context.Context, s *rpc.TaskSettings) (*schedule.Sc
 			if s.Days < 1 || s.Days > 3650 {
 				return nil, rpc.Invalid("Số ngày phải từ 1 đến 3650")
 			}
-			s.Pattern = strings.TrimSpace(s.Pattern)
-			if _, err := path.Match(s.Pattern, ""); err != nil || len(s.Pattern) > 100 || strings.Contains(s.Pattern, "/") {
-				return nil, rpc.Invalid("Mẫu tên file không hợp lệ (ví dụ: *.log)")
+			// Several patterns, comma-separated: "*.log, *.tmp, *.gz".
+			pats := files.SplitPatterns(s.Pattern)
+			if len(pats) > 20 || len(s.Pattern) > 300 {
+				return nil, rpc.Invalid("Tối đa 20 mẫu tên file")
 			}
+			for _, p := range pats {
+				if _, err := path.Match(p, ""); err != nil || strings.Contains(p, "/") {
+					return nil, rpc.Invalid("Mẫu tên file không hợp lệ: " + validate.Clip(p, 50) + " (ví dụ: *.log, *.tmp)")
+				}
+			}
+			s.Pattern = strings.Join(pats, ", ")
 		default:
 			return nil, rpc.Invalid("Tác vụ có sẵn không hợp lệ")
 		}
@@ -572,6 +579,7 @@ func (c *Core) tasksPreview(_ context.Context, _ *rpc.Call, req *rpc.TaskPreview
 // runTasks is the scheduler loop.
 func (c *Core) runTasks(ctx context.Context) {
 	c.reconcileRuns(ctx)
+	c.sweepStrays()
 	t := time.NewTicker(taskTick)
 	defer t.Stop()
 	for {
@@ -1116,7 +1124,7 @@ func (c *Core) execBuiltin(ctx context.Context, t rpc.Task) (string, error) {
 		}
 		return "Đã khởi động lại " + t.Target, nil
 	case rpc.TaskCleanFiles:
-		n, size, err := c.fs.PruneOld(t.Target, c.now().AddDate(0, 0, -t.Days), t.Pattern)
+		n, size, err := c.fs.PruneOld(t.Target, c.now().AddDate(0, 0, -t.Days), files.SplitPatterns(t.Pattern))
 		out := fmt.Sprintf("Đã xóa %d file cũ hơn %d ngày (%s) trong %s", n, t.Days, sizeText(size), t.Target)
 		if t.Pattern != "" {
 			out += ", tên khớp " + t.Pattern

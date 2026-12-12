@@ -365,13 +365,17 @@ async function submit(): Promise<void> {
                 :aria-describedby="f.describedby"
               />
             </FormField>
-            <FormField v-slot="f" label="Tên file khớp" hint="Ví dụ *.log; để trống = mọi file">
+            <FormField
+              v-slot="f"
+              label="Tên file khớp"
+              hint="Nhiều mẫu cách nhau bằng dấu phẩy, ví dụ *.log, *.tmp, *.gz; để trống = mọi file"
+            >
               <input
                 :id="f.id"
                 v-model.trim="form.pattern"
                 class="input is-mono"
                 type="text"
-                placeholder="*.log"
+                placeholder="*.log, *.tmp"
                 :aria-describedby="f.describedby"
               />
             </FormField>
