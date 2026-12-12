@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { errorMessage, isHandled } from '../api/http'
 import type { SessionInfo } from '../api/types'
@@ -25,6 +26,54 @@ import RootPassword from './settings/RootPassword.vue'
 
 const MIN_PASSWORD = 12
 const now = useNow()
+
+// ---- tabs (?tab=account), as on the database and logs pages ----
+// The old anchors still work: /settings#cap-nhat (from "Giám sát") opens the
+// update tab, /settings#mat-khau-root the server tab.
+
+type TabId = 'update' | 'account' | 'sessions' | 'server'
+
+const TABS: { id: TabId; label: string }[] = [
+  { id: 'update', label: 'Cập nhật' },
+  { id: 'account', label: 'Tài khoản' },
+  { id: 'sessions', label: 'Phiên đăng nhập' },
+  { id: 'server', label: 'Máy chủ' },
+]
+
+const route = useRoute()
+const router = useRouter()
+
+const tab = computed<TabId>(() => {
+  const q = route.query.tab
+  const found = TABS.find((t) => t.id === q)
+  if (found) return found.id
+  return route.hash === '#mat-khau-root' ? 'server' : 'update'
+})
+
+async function select(id: TabId): Promise<void> {
+  if (id === tab.value) return
+  await router.replace({
+    query: { ...route.query, tab: id === 'update' ? undefined : id },
+    hash: '',
+  })
+}
+
+const tablist = ref<HTMLElement | null>(null)
+
+// Arrow keys move between tabs (roving tabindex), as in the ARIA tabs pattern.
+async function onTabKeydown(e: KeyboardEvent): Promise<void> {
+  const i = TABS.findIndex((t) => t.id === tab.value)
+  let next = i
+  if (e.key === 'ArrowRight') next = (i + 1) % TABS.length
+  else if (e.key === 'ArrowLeft') next = (i - 1 + TABS.length) % TABS.length
+  else if (e.key === 'Home') next = 0
+  else if (e.key === 'End') next = TABS.length - 1
+  else return
+  e.preventDefault()
+  await select(TABS[next].id)
+  await nextTick()
+  tablist.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
+}
 
 // ---- change password ----
 
@@ -67,12 +116,24 @@ async function changePassword(): Promise<void> {
 // ---- recovery codes ----
 
 const recoveryLeft = computed(() => session.user?.recovery_left ?? 0)
-const regen = reactive({ open: false, code: '', busy: false, error: '', codes: [] as string[] })
+const regen = reactive({
+  open: false,
+  code: '',
+  busy: false,
+  error: '',
+  codes: [] as string[],
+})
 const regenOtp = ref<InstanceType<typeof OtpInput> | null>(null)
 const regenDone = ref<HTMLElement | null>(null)
 
 function openRegen(): void {
-  Object.assign(regen, { open: true, code: '', busy: false, error: '', codes: [] })
+  Object.assign(regen, {
+    open: true,
+    code: '',
+    busy: false,
+    error: '',
+    codes: [],
+  })
 }
 
 function closeRegen(): void {
@@ -116,8 +177,11 @@ async function regenerate(): Promise<void> {
 const sessions = shallowRef<SessionInfo[] | null>(null)
 const sessionsError = ref('')
 const revoking = ref('')
+const sessionsLoading = ref(false)
 
 async function loadSessions(): Promise<void> {
+  if (sessionsLoading.value) return
+  sessionsLoading.value = true
   try {
     sessions.value = await api.sessions()
     sessionsError.value = ''
@@ -125,6 +189,8 @@ async function loadSessions(): Promise<void> {
     if (isHandled(e)) return
     if (sessions.value) toastError(e)
     else sessionsError.value = errorMessage(e)
+  } finally {
+    sessionsLoading.value = false
   }
 }
 
@@ -148,8 +214,16 @@ async function revoke(s: SessionInfo): Promise<void> {
   }
 }
 
+// the list is read when its tab is opened (and again on every later visit)
+watch(
+  tab,
+  (t) => {
+    if (t === 'sessions') void loadSessions()
+  },
+  { immediate: true },
+)
+
 onMounted(() => {
-  void loadSessions()
   // recovery_left may have changed since sign-in (a code used on another device)
   refreshSession().catch(() => undefined)
 })
@@ -159,15 +233,41 @@ onMounted(() => {
   <div class="page">
     <PageHeader
       title="Cài đặt"
-      description="Cập nhật panel; mật khẩu, mã khôi phục và các phiên đăng nhập của tài khoản quản trị; mật khẩu root của máy chủ."
+      description="Cập nhật panel, tài khoản quản trị (mật khẩu, mã khôi phục, phiên đăng nhập) và mật khẩu root của máy chủ."
     />
 
-    <div class="grid">
-      <!-- Panel update (the health page links here: /settings#cap-nhat) -->
-      <PanelUpdate id="cap-nhat" class="span-12" />
+    <div ref="tablist" class="tabs settings-tabs" role="tablist" aria-label="Nhóm cài đặt" @keydown="onTabKeydown">
+      <button
+        v-for="t in TABS"
+        :id="`tab-${t.id}`"
+        :key="t.id"
+        type="button"
+        class="tab"
+        role="tab"
+        :aria-selected="tab === t.id"
+        :aria-controls="`tabpanel-${t.id}`"
+        :tabindex="tab === t.id ? 0 : -1"
+        @click="select(t.id)"
+      >
+        {{ t.label }}
+      </button>
+    </div>
 
+    <!-- Panel update (the health page links here: /settings#cap-nhat) -->
+    <div v-show="tab === 'update'" id="tabpanel-update" class="tabpanel" role="tabpanel" aria-labelledby="tab-update">
+      <PanelUpdate id="cap-nhat" />
+    </div>
+
+    <!-- The panel's admin account: password and recovery codes -->
+    <div
+      v-show="tab === 'account'"
+      id="tabpanel-account"
+      class="tabpanel grid"
+      role="tabpanel"
+      aria-labelledby="tab-account"
+    >
       <!-- Change password -->
-      <BaseCard class="span-6" title="Đổi mật khẩu">
+      <BaseCard class="span-7" title="Đổi mật khẩu" :subtitle="`Tài khoản quản trị ${session.user?.username ?? ''}`">
         <AlertBox v-if="pwError" tone="danger">{{ pwError }}</AlertBox>
         <form ref="pwForm" class="form" novalidate @submit.prevent="changePassword">
           <!-- lets password managers attach the new password to the right account -->
@@ -224,7 +324,7 @@ onMounted(() => {
       </BaseCard>
 
       <!-- Recovery codes -->
-      <BaseCard class="span-6" title="Mã khôi phục">
+      <BaseCard class="span-5" title="Mã khôi phục" subtitle="Đăng nhập khi không có ứng dụng xác thực">
         <div class="recovery">
           <p class="recovery-count" :class="{ 'is-low': recoveryLeft <= 2 }">
             <AppIcon name="key" :size="18" />
@@ -246,9 +346,23 @@ onMounted(() => {
           </div>
         </div>
       </BaseCard>
+    </div>
 
-      <!-- Sessions -->
-      <BaseCard class="span-12" title="Phiên đăng nhập" subtitle="Các thiết bị đang đăng nhập vào panel" flush>
+    <!-- Sessions -->
+    <div
+      v-show="tab === 'sessions'"
+      id="tabpanel-sessions"
+      class="tabpanel"
+      role="tabpanel"
+      aria-labelledby="tab-sessions"
+    >
+      <BaseCard title="Phiên đăng nhập" subtitle="Các thiết bị đang đăng nhập vào panel" flush>
+        <template #actions>
+          <BaseButton size="sm" :loading="sessionsLoading && !!sessions" @click="loadSessions">
+            <template #icon><AppIcon name="refresh" :size="14" /></template>
+            Làm mới
+          </BaseButton>
+        </template>
         <EmptyState v-if="!sessions && sessionsError" icon="alert" title="Không tải được danh sách phiên">
           {{ sessionsError }}
           <template #actions><BaseButton @click="loadSessions">Thử lại</BaseButton></template>
@@ -262,15 +376,21 @@ onMounted(() => {
                 <th scope="col">Trình duyệt</th>
                 <th scope="col">Tạo lúc</th>
                 <th scope="col">Hoạt động gần nhất</th>
-                <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+                <th scope="col" class="is-action">
+                  <span class="sr-only">Thao tác</span>
+                </th>
               </tr>
             </thead>
             <tbody>
               <template v-if="sessions">
                 <tr v-for="s in sessions" :key="s.id">
                   <td class="is-mono is-strong">{{ s.ip }}</td>
-                  <td :title="s.user_agent || undefined">{{ userAgentShort(s.user_agent) }}</td>
-                  <td class="is-nowrap is-num-left">{{ dateTime(s.created_at) }}</td>
+                  <td :title="s.user_agent || undefined">
+                    {{ userAgentShort(s.user_agent) }}
+                  </td>
+                  <td class="is-nowrap is-num-left">
+                    {{ dateTime(s.created_at) }}
+                  </td>
                   <td class="is-nowrap is-num-left">
                     {{ dateTime(s.last_seen) }}
                     <span class="cell-sub">{{ timeAgo(s.last_seen, now) }}</span>
@@ -294,9 +414,11 @@ onMounted(() => {
           </table>
         </div>
       </BaseCard>
+    </div>
 
-      <!-- The server's root account (not the panel's) -->
-      <RootPassword id="mat-khau-root" class="span-12" />
+    <!-- The server's root account (not the panel's) -->
+    <div v-show="tab === 'server'" id="tabpanel-server" class="tabpanel" role="tabpanel" aria-labelledby="tab-server">
+      <RootPassword id="mat-khau-root" />
     </div>
 
     <!-- Regenerate recovery codes -->
@@ -342,6 +464,15 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* four tabs do not fit a phone: the bar scrolls sideways instead of wrapping */
+.settings-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.settings-tabs .tab {
+  flex: none;
+  white-space: nowrap;
+}
 .recovery {
   display: grid;
   gap: 12px;
