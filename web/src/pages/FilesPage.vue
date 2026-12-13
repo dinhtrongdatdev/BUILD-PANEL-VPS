@@ -1089,19 +1089,22 @@ watch(
                         {{ e.name }}
                       </button>
                       <span v-else class="fname is-plain">{{ e.name }}</span>
-                    </span>
-                    <span v-if="e.uses?.length || e.tags?.length" class="ftags">
-                      <span
-                        v-for="u in e.uses"
-                        :key="u.kind + u.name"
-                        :class="['ftag', `is-${u.kind}`]"
-                        :title="u.path === e.path ? 'Thư mục của ' + useLabel(u) : 'Chứa ' + useLabel(u) + ' tại ' + shownPath(u.path)"
-                      >
-                        {{ useLabel(u) }}
+                      <!-- tags and note take what is left of the row and never widen the table -->
+                      <span v-if="e.uses?.length || e.tags?.length || e.note" class="fextra">
+                        <span v-if="e.uses?.length || e.tags?.length" class="ftags">
+                          <span
+                            v-for="u in e.uses"
+                            :key="u.kind + u.name"
+                            :class="['ftag', `is-${u.kind}`]"
+                            :title="u.path === e.path ? 'Thư mục của ' + useLabel(u) : 'Chứa ' + useLabel(u) + ' tại ' + shownPath(u.path)"
+                          >
+                            {{ useLabel(u) }}
+                          </span>
+                          <span v-for="t in e.tags" :key="t" class="ftag">{{ t }}</span>
+                        </span>
+                        <span v-if="e.note" class="fnote" :title="e.note">{{ e.note }}</span>
                       </span>
-                      <span v-for="t in e.tags" :key="t" class="ftag">{{ t }}</span>
                     </span>
-                    <span v-if="e.note" class="cell-sub fsub fnote" :title="e.note">{{ e.note }}</span>
                     <span v-if="e.link_target" class="cell-sub fsub">→ {{ e.link_target }}</span>
                     <span v-if="query" class="cell-sub fsub">{{ shownPath(parentDir(e.path)) }}</span>
                   </td>
@@ -1284,16 +1287,42 @@ nav.crumbs {
   color: var(--danger, #e5484d);
   white-space: normal;
 }
+.fname-row > .fname {
+  flex: 0 1 auto;
+}
+.ftable .col-name {
+  /* the name column takes the room the others leave, for the tags */
+  width: 100%;
+}
+.fextra {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
+  width: 0;
+  min-width: 0;
+  overflow: hidden;
+  /* what does not fit fades out instead of being cut */
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+}
+.ftags .ftag {
+  flex: none;
+}
 .ftags {
   display: flex;
-  flex-wrap: wrap;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
   gap: 4px;
-  margin: 4px 0 0 24px;
+  min-width: 0;
+  overflow: hidden;
 }
 .fnote {
-  display: block;
-  max-width: 48ch;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 40ch;
   overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1419,12 +1448,12 @@ nav.crumbs {
 }
 .fname-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
 .ficon {
-  margin-top: 1px;
+  flex: none;
   color: var(--text-3);
 }
 .ficon.is-dir {
