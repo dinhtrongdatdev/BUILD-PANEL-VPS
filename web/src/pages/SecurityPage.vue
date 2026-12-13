@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { errorMessage, isHandled } from '../api/http'
-import type { FirewallRules as FirewallRulesData, FirewallStatus } from '../api/types'
+import type { FirewallRule, FirewallRules as FirewallRulesData, FirewallStatus } from '../api/types'
 import AppIcon from '../components/ui/AppIcon.vue'
 import BaseBadge from '../components/ui/BaseBadge.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
@@ -17,7 +17,8 @@ import BanDialog from './security/BanDialog.vue'
 import BansCard from './security/BansCard.vue'
 import FirewallRules from './security/FirewallRules.vue'
 import GuardCard from './security/GuardCard.vue'
-import { canonicalAddr } from './security/net'
+import { canonicalAddr, displayPrefix } from './security/net'
+import { portLabel } from './security/rules'
 
 const route = useRoute()
 const router = useRouter()
@@ -26,6 +27,8 @@ const loading = ref(false)
 const error = ref('')
 /** the caller's address, from the firewall rules: never offered for a ban */
 const yourIp = ref('')
+/** the extra "mở thêm port" rules in effect (also while a change waits for confirmation: it is live) */
+const extraRules = shallowRef<FirewallRule[]>([])
 const banOpen = ref(false)
 /** bumped when bans changed outside the attackers card (or on "Làm mới"): it reads its list again */
 const attackersKey = ref(0)
@@ -131,11 +134,17 @@ const ports = computed(() => {
     ...s.web_ports.map((port) => ({ port, label: 'Web', hint: 'HTTP/HTTPS cho website' })),
     ...s.ssh_ports.map((port) => ({ port, label: 'SSH', hint: 'Đăng nhập từ xa' })),
     ...(s.panel_port ? [{ port: s.panel_port, label: 'Panel', hint: 'Bảng điều khiển này' }] : []),
+    ...extraRules.value.map((r) => ({
+      port: portLabel(r),
+      label: r.proto.toUpperCase(),
+      hint: [r.source ? `chỉ từ ${displayPrefix(r.source)}` : 'mọi IP', r.comment].filter(Boolean).join(' · '),
+    })),
   ]
 })
 
 function onRules(r: FirewallRulesData): void {
   yourIp.value = r.your_ip
+  extraRules.value = r.extra
 }
 
 function onBanned(): void {
@@ -210,7 +219,7 @@ function onBanned(): void {
                 }}
               </p>
               <ul v-if="ports.length" class="ports" aria-label="Cổng đang mở">
-                <li v-for="p in ports" :key="`${p.label}-${p.port}`" class="port">
+                <li v-for="p in ports" :key="`${p.label}-${p.port}-${p.hint}`" class="port">
                   <span class="port-num">{{ p.port }}</span>
                   <span class="port-text">
                     <span class="port-label">{{ p.label }}</span>
