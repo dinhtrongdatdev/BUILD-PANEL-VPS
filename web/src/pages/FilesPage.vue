@@ -1294,6 +1294,12 @@ nav.crumbs {
   /* the name column takes the room the others leave, for the tags */
   width: 100%;
 }
+/* the other columns keep their text on one line; only the name column gives */
+.ftable .col-perm,
+.ftable .col-perm .cell-sub,
+.ftable .is-num {
+  white-space: nowrap;
+}
 .fextra {
   display: flex;
   flex: 1 1 0;
