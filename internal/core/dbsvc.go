@@ -332,7 +332,11 @@ func (c *Core) jobGet(_ context.Context, _ *rpc.Call, req *rpc.JobReq) (*rpc.Job
 
 func (c *Core) mariaStatus(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.MariaDBStatus, error) {
 	st, err := c.maria.Status(ctx, c.mariaOptions(ctx).MariaDB)
-	return st, dbFail(err)
+	if err != nil {
+		return nil, dbFail(err)
+	}
+	c.markSavedPasswords(ctx, st)
+	return st, nil
 }
 
 func (c *Core) mariaCreate(ctx context.Context, call *rpc.Call, req *rpc.MariaDBCreateReq) (*rpc.MariaDBCreateResp, error) {
@@ -368,6 +372,7 @@ func (c *Core) mariaCreate(ctx context.Context, call *rpc.Call, req *rpc.MariaDB
 	out := &rpc.MariaDBCreateResp{Database: req.Database, User: req.User}
 	if newUser {
 		out.Password = pw
+		c.saveMariaPassword(ctx, req.User, pw)
 	}
 	return out, nil
 }
@@ -381,6 +386,7 @@ func (c *Core) mariaDrop(ctx context.Context, call *rpc.Call, req *rpc.MariaDBDr
 	if err != nil {
 		return nil, dbFail(err)
 	}
+	c.forgetMariaPasswords(ctx, gone...)
 	return &rpc.Empty{}, nil
 }
 
@@ -402,6 +408,7 @@ func (c *Core) mariaPassword(ctx context.Context, call *rpc.Call, req *rpc.Maria
 	if err != nil {
 		return nil, dbFail(err)
 	}
+	c.saveMariaPassword(ctx, req.User, pw)
 	return &rpc.MariaDBPasswordResp{User: req.User, Password: pw}, nil
 }
 

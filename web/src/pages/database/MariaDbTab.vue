@@ -29,6 +29,7 @@ import DbDropDialog from './DbDropDialog.vue'
 import DbImportDialog from './DbImportDialog.vue'
 import DbPasswordDialog from './DbPasswordDialog.vue'
 import DbRestoreDialog from './DbRestoreDialog.vue'
+import DbUserPassword from './DbUserPassword.vue'
 import JobDialog from './JobDialog.vue'
 import MariaDbUpgrade from './MariaDbUpgrade.vue'
 import ServiceControls from './ServiceControls.vue'
@@ -80,6 +81,9 @@ const reload = (): Promise<void> => load()
 const port = computed(() => status.value?.port || MARIADB_PORT)
 const databases = computed(() => status.value?.databases ?? [])
 const dbNames = computed(() => databases.value.map((d) => d.name))
+const users = computed(() => status.value?.users ?? [])
+/** bumped on a password change, so the user rows forget a password they showed */
+const pwGen = ref(0)
 
 // ---- tuning ----
 const tuning = ref(false)
@@ -138,6 +142,8 @@ function onPassword(r: MariaDBPasswordResp): void {
     port: port.value,
   }
   toast.success(`Đã đổi mật khẩu user ${r.user}`)
+  pwGen.value++
+  void reload()
 }
 
 function onDropped(name: string): void {
@@ -349,6 +355,50 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
         </div>
       </BaseCard>
 
+      <!-- users -->
+      <BaseCard
+        v-if="users.length > 0"
+        title="User"
+        subtitle="Mật khẩu được panel lưu mã hoá. Mỗi lần xem hoặc sao chép đều được ghi vào nhật ký."
+        flush
+      >
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th scope="col">User</th>
+                <th scope="col">Database</th>
+                <th scope="col">Mật khẩu</th>
+                <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="u in users" :key="u.name">
+                <td class="is-mono is-strong">{{ u.name }}</td>
+                <td>
+                  <span v-if="u.databases.length === 0" class="is-muted">–</span>
+                  <code v-for="d in u.databases" :key="d" class="dbname">{{ d }}</code>
+                </td>
+                <td class="pwcell">
+                  <DbUserPassword
+                    :key="`${u.name}:${pwGen}`"
+                    :user="u.name"
+                    :saved="u.password_saved"
+                    @change="passwordFor = u.name"
+                  />
+                </td>
+                <td class="is-action">
+                  <BaseButton size="sm" @click="passwordFor = u.name">
+                    <template #icon><AppIcon name="key" :size="14" /></template>
+                    Đổi mật khẩu
+                  </BaseButton>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </BaseCard>
+
       <!-- backups -->
       <BaseCard
         title="Sao lưu"
@@ -485,7 +535,8 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
   color: var(--text-2);
 }
 .fact code,
-.dbuser code {
+.dbuser code,
+.dbname {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
 }
@@ -542,6 +593,13 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
   gap: 2px;
   margin-right: 10px;
   white-space: nowrap;
+}
+.dbname {
+  margin-right: 8px;
+  white-space: nowrap;
+}
+.pwcell {
+  min-width: 220px;
 }
 .row-acts {
   display: inline-flex;

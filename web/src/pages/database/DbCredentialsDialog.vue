@@ -7,8 +7,8 @@ import CopyValue from './CopyValue.vue'
 import { goDsn, MARIADB_HOST, type Credentials } from './shared'
 
 // The connection details right after a database was created or a password was
-// changed. The server keeps no copy of the password, so this is the only time
-// it can be read.
+// changed. The panel keeps the password (encrypted): the User table shows it
+// again later.
 const props = defineProps<{ creds: Credentials | null }>()
 const emit = defineEmits<{ close: [] }>()
 
@@ -21,9 +21,8 @@ const dsn = computed(() => {
 <template>
   <BaseModal :open="!!creds" :title="creds?.title ?? ''" size="md" :close-on-backdrop="false" @close="emit('close')">
     <template v-if="creds">
-      <AlertBox v-if="creds.user" tone="warn">
-        <strong>Mật khẩu chỉ hiển thị một lần.</strong> Panel không lưu lại nó: hãy sao chép vào cấu hình ứng dụng ngay
-        bây giờ. Nếu quên, bạn chỉ có thể đặt mật khẩu mới.
+      <AlertBox v-if="creds.user" tone="info">
+        Panel đã lưu mật khẩu (mã hoá). Bạn xem lại hoặc sao chép nó bất cứ lúc nào ở bảng User bên dưới.
       </AlertBox>
       <AlertBox v-else tone="info">
         Database được tạo không kèm user. Hãy cấp quyền cho một user có sẵn hoặc tạo lại kèm user.
@@ -32,7 +31,7 @@ const dsn = computed(() => {
       <div class="creds">
         <CopyValue v-if="creds.database" label="Database" :value="creds.database" />
         <CopyValue v-if="creds.user" label="User" :value="creds.user" />
-        <CopyValue v-if="creds.user" label="Mật khẩu" :value="creds.password" />
+        <CopyValue v-if="creds.user" label="Mật khẩu" :value="creds.password" secret />
         <div class="creds-pair">
           <CopyValue label="Host" :value="MARIADB_HOST" />
           <CopyValue label="Port" :value="String(creds.port)" />
@@ -41,7 +40,7 @@ const dsn = computed(() => {
       </div>
     </template>
     <template #footer>
-      <BaseButton variant="primary" data-autofocus @click="emit('close')">Tôi đã lưu lại</BaseButton>
+      <BaseButton variant="primary" data-autofocus @click="emit('close')">Đóng</BaseButton>
     </template>
   </BaseModal>
 </template>

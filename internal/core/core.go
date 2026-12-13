@@ -67,7 +67,7 @@ type Core struct {
 	// session is fully signed in. Off unless the administrator turns it on.
 	stepUp bool
 	plan   tuner.Plan
-	hw    tuner.Hardware
+	hw     tuner.Hardware
 
 	svcMu    sync.Mutex
 	svcCache []sysinfo.Service
@@ -97,6 +97,8 @@ type Core struct {
 	// hostname is read once: asking the OS on every request is a syscall
 	// (or a file read) for a value that almost never changes.
 	hostname string
+	// secrets seals the passwords the panel keeps to show again.
+	secrets secretKey
 }
 
 // NewRunner returns the command runner with every program the core may start.
@@ -465,6 +467,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MMariaDBCreate, rpc.LevelSession, c.mariaCreate)
 	rpc.Register(s, rpc.MMariaDBDrop, rpc.LevelElevated, c.mariaDrop)
 	rpc.Register(s, rpc.MMariaDBPassword, rpc.LevelElevated, c.mariaPassword)
+	rpc.Register(s, rpc.MMariaDBPasswordShow, rpc.LevelElevated, c.mariaPasswordShow)
 	rpc.Register(s, rpc.MMariaDBTune, rpc.LevelElevated, c.mariaTune)
 	rpc.Register(s, rpc.MMariaDBBackup, rpc.LevelSession, c.mariaBackup)
 	rpc.Register(s, rpc.MMariaDBBackups, rpc.LevelSession, c.mariaBackups)

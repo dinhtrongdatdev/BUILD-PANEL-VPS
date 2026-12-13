@@ -40,7 +40,7 @@ export function goDsn(user: string, password: string, database: string, port = M
   return `${user}:${password}@tcp(${MARIADB_HOST}:${port})/${database}?parseTime=true&charset=utf8mb4`
 }
 
-/** What DbCredentialsDialog shows once. */
+/** What DbCredentialsDialog shows after a database is created or a password changed. */
 export interface Credentials {
   title: string
   /** "" when no database goes with it (a user that has several, or none) */

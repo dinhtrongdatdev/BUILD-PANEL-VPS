@@ -760,17 +760,19 @@ const (
 	MServiceUpgrade = "Services.Upgrade" // POST /api/services/{name}/upgrade
 	MJobGet         = "Jobs.Get"         // GET  /api/jobs/{id}?after=
 
-	MMariaDB         = "MariaDB.Status"         // GET  /api/mariadb
-	MMariaDBCreate   = "MariaDB.Create"         // POST /api/mariadb/databases
-	MMariaDBDrop     = "MariaDB.Drop"           // POST /api/mariadb/databases/delete
-	MMariaDBPassword = "MariaDB.Password"       // POST /api/mariadb/users/password
-	MMariaDBBackup   = "MariaDB.Backup"         // POST /api/mariadb/backups
-	MMariaDBBackups  = "MariaDB.Backups"        // GET  /api/mariadb/backups
-	MMariaDBBDelete  = "MariaDB.BackupDelete"   // POST /api/mariadb/backups/delete
-	MMariaDBRestore  = "MariaDB.Restore"        // POST /api/mariadb/backups/restore
-	MMariaDBImport   = "MariaDB.Import"         // PUT  /api/mariadb/import?database=  (raw .sql or .sql.gz body)
-	MMariaDBDownload = "MariaDB.BackupDownload" // GET  /api/mariadb/backups/download?id=
-	MMariaDBTune     = "MariaDB.Tune"           // POST /api/mariadb/tune
+	MMariaDB         = "MariaDB.Status"   // GET  /api/mariadb
+	MMariaDBCreate   = "MariaDB.Create"   // POST /api/mariadb/databases
+	MMariaDBDrop     = "MariaDB.Drop"     // POST /api/mariadb/databases/delete
+	MMariaDBPassword = "MariaDB.Password" // POST /api/mariadb/users/password
+	// MMariaDBPasswordShow reads back the stored password of an account.
+	MMariaDBPasswordShow = "MariaDB.PasswordShow"   // POST /api/mariadb/users/password/show
+	MMariaDBBackup       = "MariaDB.Backup"         // POST /api/mariadb/backups
+	MMariaDBBackups      = "MariaDB.Backups"        // GET  /api/mariadb/backups
+	MMariaDBBDelete      = "MariaDB.BackupDelete"   // POST /api/mariadb/backups/delete
+	MMariaDBRestore      = "MariaDB.Restore"        // POST /api/mariadb/backups/restore
+	MMariaDBImport       = "MariaDB.Import"         // PUT  /api/mariadb/import?database=  (raw .sql or .sql.gz body)
+	MMariaDBDownload     = "MariaDB.BackupDownload" // GET  /api/mariadb/backups/download?id=
+	MMariaDBTune         = "MariaDB.Tune"           // POST /api/mariadb/tune
 
 	MRedis         = "Redis.Status"   // GET  /api/redis
 	MRedisSettings = "Redis.Settings" // POST /api/redis/settings
@@ -873,6 +875,10 @@ type MariaDBDatabase struct {
 type MariaDBUser struct {
 	Name      string   `json:"name"`
 	Databases []string `json:"databases"`
+	// PasswordSaved: the panel keeps this account's password (sealed) and
+	// can show it again with MariaDB.PasswordShow. False for accounts made
+	// outside the panel or before it kept passwords.
+	PasswordSaved bool `json:"password_saved"`
 }
 
 // MariaDBTuning shows the main settings the panel derived for this VPS.
@@ -903,7 +909,8 @@ type MariaDBCreateReq struct {
 	Password string `json:"password"`
 }
 
-// MariaDBCreateResp returns the password once; it is not stored anywhere.
+// MariaDBCreateResp returns the password of a new account. The panel also
+// keeps it, sealed, for MariaDB.PasswordShow.
 type MariaDBCreateResp struct {
 	Database string `json:"database"`
 	User     string `json:"user"`
@@ -926,6 +933,11 @@ type MariaDBPasswordReq struct {
 type MariaDBPasswordResp struct {
 	User     string `json:"user"`
 	Password string `json:"password"`
+}
+
+// MariaDBUserReq names one account.
+type MariaDBUserReq struct {
+	User string `json:"user"`
 }
 
 type MariaDBDatabaseReq struct {

@@ -308,6 +308,8 @@ func (c *Core) serviceUninstall(ctx context.Context, call *rpc.Call, req *rpc.Se
 				}
 				_, _ = c.run.Run(ctx, "systemctl", "daemon-reload")
 				_, _ = c.db.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", keyMariaOverrides)
+				// The accounts went with the data.
+				_, _ = c.db.ExecContext(ctx, "DELETE FROM mariadb_passwords")
 			}
 			return err
 		}

@@ -392,4 +392,14 @@ CREATE TABLE file_labels (
   updated INTEGER NOT NULL
 );
 `,
+	// mariadb_passwords: the password of each MariaDB account the panel
+	// created or last set, sealed with the key in ConfDir (never plain
+	// text), so the database page can show it again.
+	`
+CREATE TABLE mariadb_passwords (
+  user    TEXT PRIMARY KEY,
+  sealed  TEXT NOT NULL,
+  updated INTEGER NOT NULL
+) WITHOUT ROWID;
+`,
 }

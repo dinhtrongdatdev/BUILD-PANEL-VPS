@@ -1055,6 +1055,8 @@ export interface MariaDBDatabase {
 export interface MariaDBUser {
   name: string
   databases: string[]
+  /** The panel keeps this user's password (encrypted) and can show it again. */
+  password_saved: boolean
 }
 
 export interface MariaDBTuning {

@@ -557,6 +557,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/mariadb/databases", post[rpc.MariaDBCreateReq](s, rpc.MMariaDBCreate))
 	mux.Handle("POST /api/mariadb/databases/delete", post[rpc.MariaDBDropReq](s, rpc.MMariaDBDrop))
 	mux.Handle("POST /api/mariadb/users/password", post[rpc.MariaDBPasswordReq](s, rpc.MMariaDBPassword))
+	mux.Handle("POST /api/mariadb/users/password/show", post[rpc.MariaDBUserReq](s, rpc.MMariaDBPasswordShow))
 	mux.Handle("POST /api/mariadb/tune", post[rpc.Empty](s, rpc.MMariaDBTune))
 	mux.Handle("GET /api/mariadb/backups", get(s, rpc.MMariaDBBackups))
 	mux.Handle("POST /api/mariadb/backups", post[rpc.MariaDBDatabaseReq](s, rpc.MMariaDBBackup))

@@ -899,6 +899,8 @@ export const api = {
   /** An empty password: the server generates one. */
   mariadbPassword: (user: string, password: string) =>
     post<MariaDBPasswordResp>('/api/mariadb/users/password', { user, password }),
+  /** Reads back a user's stored password (2FA re-check; every read is audited). */
+  mariadbPasswordShow: (user: string) => post<MariaDBPasswordResp>('/api/mariadb/users/password/show', { user }),
   /** Re-applies the auto-tuned configuration and restarts MariaDB. */
   mariadbTune: () => post<unknown>('/api/mariadb/tune'),
   /** An empty database backs up every database, one file each. */
