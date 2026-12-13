@@ -129,8 +129,11 @@ type Snapshot struct {
 	PanelUpdateFailed string
 	// TimeSynced is nil when unknown. TimeCause says why it is not: one
 	// of the Clock* values, "" when not known.
-	TimeSynced     *bool
-	TimeCause      string
+	TimeSynced *bool
+	TimeCause  string
+	// TimeByHTTPS: NTP does not get through, and the panel keeps the clock
+	// right against HTTPS sites (checked within the last hour, under 2 s off).
+	TimeByHTTPS    bool
 	RebootRequired bool
 }
 
@@ -148,9 +151,17 @@ const (
 	FixFirewallApply = "firewall-apply"
 )
 
-func clockCheck(synced bool, cause string) rpc.HealthCheck {
+func clockCheck(synced bool, cause string, byHTTPS bool) rpc.HealthCheck {
 	c := rpc.HealthCheck{Key: "sys:time", Group: "system", Where: "Đồng hồ hệ thống", Title: "Đồng hồ đồng bộ", Link: "/settings"}
 	if synced {
+		return c
+	}
+	if byHTTPS && cause != ClockContainer {
+		// Right to within a second or two: plenty for 2FA codes and
+		// certificates, so not a problem.
+		c.Level, c.Title = Info, "Giờ được chỉnh qua HTTPS"
+		c.Detail = "VPS không nhận được trả lời từ máy chủ NTP (UDP port 123 thường bị nhà cung cấp chặn), nên panel lấy giờ chuẩn từ các trang HTTPS lớn và tự chỉnh đồng hồ mỗi 30 phút. Sai số dưới 2 giây."
+		c.Hint = "Muốn chính xác hơn, nhờ nhà cung cấp VPS mở UDP port 123 chiều ra."
 		return c
 	}
 	c.Level, c.Title = Warn, "Đồng hồ chưa đồng bộ"
@@ -169,7 +180,7 @@ func clockCheck(synced bool, cause string) rpc.HealthCheck {
 		c.Fix = &rpc.HealthFix{ID: FixTimeSync, Command: "apt-get install systemd-timesyncd && timedatectl set-ntp true"}
 	case ClockWaiting:
 		c.Detail += " Đồng bộ giờ đã bật nhưng chưa đồng bộ được: dịch vụ vừa khởi động, hoặc VPS không tới được máy chủ NTP (UDP port 123 ra ngoài bị chặn)."
-		c.Hint = "Khởi động lại dịch vụ đồng bộ giờ. Nếu vẫn vậy sau vài phút, xem timedatectl timesync-status và hỏi nhà cung cấp có chặn UDP 123 không."
+		c.Hint = "Bấm Chạy ngay: panel khởi động lại dịch vụ đồng bộ giờ, thử máy chủ NTP qua IPv4, và nếu UDP 123 bị chặn thì tự chỉnh giờ qua HTTPS."
 		c.Fix = &rpc.HealthFix{ID: FixTimeSync, Command: "systemctl restart systemd-timesyncd"}
 	default:
 		c.Hint = "Bật đồng bộ giờ qua NTP."
@@ -333,7 +344,7 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 	add(oomCheck(s))
 	add(loadCheck(s))
 	if s.TimeSynced != nil {
-		add(clockCheck(*s.TimeSynced, s.TimeCause))
+		add(clockCheck(*s.TimeSynced, s.TimeCause, s.TimeByHTTPS))
 	}
 	if s.SecurityUpdates > 0 {
 		add(rpc.HealthCheck{Key: "sys:updates", Group: "system", Where: "Hệ điều hành", Level: Info, Link: "/system",

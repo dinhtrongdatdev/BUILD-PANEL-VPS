@@ -152,12 +152,18 @@ func TestClockAndFirewallFixes(t *testing.T) {
 			t.Errorf("%q: fix %+v, want %s %q", tc.cause, c.Fix, tc.fix, tc.cmd)
 		}
 	}
+	// NTP blocked, the panel keeping the clock right over HTTPS: no warning.
+	s := healthy()
+	s.TimeSynced, s.TimeCause, s.TimeByHTTPS = &no, ClockWaiting, true
+	if c := find(Evaluate(s), "sys:time"); c.Level != Info || c.Fix != nil {
+		t.Errorf("clock kept over HTTPS: %+v", c)
+	}
 	// Once synchronised, the warning and its fix are gone.
 	if c := find(Evaluate(healthy()), "sys:time"); c.Level != OK || c.Fix != nil {
 		t.Errorf("synced clock: %+v", c)
 	}
 
-	s := healthy()
+	s = healthy()
 	s.Security.FirewallUp = false
 	if c := find(Evaluate(s), "sec:firewall"); c.Fix == nil || c.Fix.ID != FixFirewallApply || c.Fix.Confirm == "" {
 		t.Errorf("firewall down: fix %+v", c.Fix)

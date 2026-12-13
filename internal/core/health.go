@@ -71,6 +71,9 @@ type monitor struct {
 	loaded   bool
 	sshPw    bool
 	sshPwAt  time.Time
+	// httpsClockAt: when the clock was last checked (and set) against
+	// HTTPS sites because NTP does not get through; zero = never.
+	httpsClockAt time.Time
 
 	// SSH guard state.
 	sshCursor       string
@@ -242,6 +245,9 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 		s.TimeSynced = &synced
 		if !synced && !c.dev {
 			s.TimeCause = c.clockCause(ctx)
+			m.mu.Lock()
+			s.TimeByHTTPS = !m.httpsClockAt.IsZero() && now.Sub(m.httpsClockAt) < httpsClockFresh
+			m.mu.Unlock()
 		}
 	}
 	if _, err := os.Stat("/var/run/reboot-required"); err == nil {

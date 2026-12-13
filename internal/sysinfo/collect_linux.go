@@ -236,6 +236,16 @@ func ClockSynced() (synced, known bool) {
 	return tx.Status&unix.STA_UNSYNC == 0, true
 }
 
+// StepClock moves the system clock by d (root only).
+func StepClock(d time.Duration) error {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_REALTIME, &ts); err != nil {
+		return err
+	}
+	ts = unix.NsecToTimespec(ts.Nano() + d.Nanoseconds())
+	return unix.ClockSettime(unix.CLOCK_REALTIME, &ts)
+}
+
 // FreeBytes is the space an unprivileged write could still use on the
 // file system holding path (-1 when unknown).
 func FreeBytes(path string) int64 {

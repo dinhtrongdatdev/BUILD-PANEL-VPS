@@ -3,6 +3,7 @@
 package sysinfo
 
 import (
+	"errors"
 	"math"
 	"os"
 	"runtime"
@@ -78,6 +79,9 @@ func OOMKills() (uint64, bool) { return 0, false }
 
 // ClockSynced is unknown outside Linux.
 func ClockSynced() (synced, known bool) { return false, false }
+
+// StepClock is not done off Linux.
+func StepClock(time.Duration) error { return errors.New("không chỉnh đồng hồ ngoài Linux") }
 
 // FreeBytes is unknown off Linux.
 func FreeBytes(string) int64 { return -1 }

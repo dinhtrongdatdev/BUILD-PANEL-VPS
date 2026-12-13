@@ -309,6 +309,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	c.ensureDefaultBackupTask(ctx)
 	go c.runTasks(ctx)
 	go c.watchHealth(ctx)
+	go c.watchClock(ctx)
 	go c.watchUpdates(ctx)
 	go c.watchCerts(ctx)
 	go c.watchTerms(ctx)

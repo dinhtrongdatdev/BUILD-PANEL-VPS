@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"vpanel/internal/clocksync"
 	"vpanel/internal/goapp"
 	"vpanel/internal/health"
 	"vpanel/internal/jobs"
@@ -137,29 +140,137 @@ func (c *Core) fixTimeSync(ctx context.Context, log jobs.Log) error {
 	if _, err := c.run.Run(ctx, "timedatectl", "set-ntp", "true"); err != nil {
 		return fmt.Errorf("timedatectl set-ntp true: %s", firstLineOf(err))
 	}
-	if u := c.ntpUnit(ctx); u != "" {
-		log.Printf("$ systemctl restart %s", u)
-		if _, err := c.run.Run(ctx, "systemctl", "restart", u); err != nil {
-			return fmt.Errorf("không khởi động lại được %s: %s", u, firstLineOf(err))
-		}
+	unit := c.ntpUnit(ctx)
+	if err := c.restartUnit(ctx, log, unit); err != nil {
+		return err
 	}
-	log.Printf("Chờ đồng hồ đồng bộ (tối đa 60 giây)…")
-	for range 30 {
+	if synced, err := waitClockSynced(ctx, log, 30*time.Second); synced || err != nil {
+		return err
+	}
+
+	// Not synchronised: find out whether NTP gets through at all. A VPS
+	// with a broken IPv6 route has the NTP client wait on IPv6 addresses
+	// first; it is pointed at IPv4 addresses that answer.
+	log.Printf("Chưa đồng bộ được. Thử hỏi giờ các máy chủ NTP qua IPv4…")
+	ok := clocksync.NTPAnswering(ctx, clocksync.NTPServers, 4)
+	if len(ok) > 0 && unit == "systemd-timesyncd.service" {
+		log.Printf("Máy chủ NTP trả lời qua IPv4: %s", strings.Join(ok, ", "))
+		log.Printf("Ghi %s (chỉ dùng các địa chỉ IPv4 này)", timesyncdDropIn)
+		if err := writeTimesyncdDropIn(ok); err != nil {
+			return err
+		}
+		if err := c.restartUnit(ctx, log, unit); err != nil {
+			return err
+		}
+		if synced, err := waitClockSynced(ctx, log, 45*time.Second); synced || err != nil {
+			return err
+		}
+	} else if len(ok) == 0 {
+		log.Printf("Không máy chủ NTP nào trả lời qua UDP port 123: nhà cung cấp VPS nhiều khả năng chặn NTP.")
+	}
+
+	// NTP does not work here: keep the clock right against HTTPS sites.
+	log.Printf("Lấy giờ chuẩn qua HTTPS (%s)…", strings.Join(clocksync.HTTPSSites, ", "))
+	off, err := c.syncClockByHTTPS(ctx)
+	if err != nil {
+		return err
+	}
+	log.Printf("Đồng hồ lệch %.1f giây so với giờ chuẩn; đã chỉnh lại.", off.Seconds())
+	log.Printf("Panel sẽ tự kiểm tra và chỉnh lại giờ qua HTTPS mỗi 30 phút.")
+	return nil
+}
+
+const timesyncdDropIn = "/etc/systemd/timesyncd.conf.d/vpanel.conf"
+
+func writeTimesyncdDropIn(ips []string) error {
+	if err := os.MkdirAll(filepath.Dir(timesyncdDropIn), 0o755); err != nil {
+		return err
+	}
+	body := "# Written by VPanel: NTP servers that answer over IPv4.\n[Time]\nNTP=" + strings.Join(ips, " ") + "\n"
+	return os.WriteFile(timesyncdDropIn, []byte(body), 0o644)
+}
+
+func (c *Core) restartUnit(ctx context.Context, log jobs.Log, unit string) error {
+	if unit == "" {
+		return nil
+	}
+	log.Printf("$ systemctl restart %s", unit)
+	if _, err := c.run.Run(ctx, "systemctl", "restart", unit); err != nil {
+		return fmt.Errorf("không khởi động lại được %s: %s", unit, firstLineOf(err))
+	}
+	return nil
+}
+
+func waitClockSynced(ctx context.Context, log jobs.Log, max time.Duration) (bool, error) {
+	log.Printf("Chờ đồng hồ đồng bộ (tối đa %.0f giây)…", max.Seconds())
+	for end := time.Now().Add(max); time.Now().Before(end); {
 		if synced, known := sysinfo.ClockSynced(); known && synced {
 			log.Printf("Đồng hồ đã đồng bộ.")
-			return nil
+			return true, nil
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return false, ctx.Err()
 		case <-time.After(2 * time.Second):
 		}
 	}
-	log.Printf("$ timedatectl timesync-status")
-	if res, err := c.run.Run(ctx, "timedatectl", "timesync-status"); err == nil {
-		_, _ = log.Write([]byte(res.Stdout))
+	return false, nil
+}
+
+// ---- the clock kept right over HTTPS ----
+
+const (
+	httpsClockEvery = 30 * time.Minute
+	// httpsClockFresh: how long a check counts for the health page.
+	httpsClockFresh = time.Hour
+	// Offsets smaller than this are left alone.
+	httpsClockSlack = time.Second
+)
+
+// syncClockByHTTPS measures the offset against HTTPS sites and steps the
+// clock when it is more than a second off. It returns the offset found.
+func (c *Core) syncClockByHTTPS(ctx context.Context) (time.Duration, error) {
+	off, err := clocksync.HTTPSOffset(ctx, clocksync.HTTPSSites)
+	if err != nil {
+		return 0, err
 	}
-	return errors.New("đã bật đồng bộ giờ nhưng sau 60 giây đồng hồ vẫn chưa đồng bộ: VPS có thể không tới được máy chủ NTP (UDP port 123 ra ngoài bị chặn)")
+	if off > httpsClockSlack || off < -httpsClockSlack {
+		if err := sysinfo.StepClock(off); err != nil {
+			return off, fmt.Errorf("không chỉnh được đồng hồ: %w", err)
+		}
+		c.log.Info("clock stepped over HTTPS", "offset", off.String())
+	}
+	c.mon.mu.Lock()
+	c.mon.httpsClockAt = time.Now()
+	c.mon.mu.Unlock()
+	c.mon.invalidate()
+	return off, nil
+}
+
+// watchClock keeps the clock right over HTTPS while NTP is switched on but
+// does not synchronise it (UDP 123 blocked). A clock whose NTP the
+// administrator switched off is left alone.
+func (c *Core) watchClock(ctx context.Context) {
+	if c.dev {
+		return
+	}
+	t := time.NewTicker(httpsClockEvery)
+	defer t.Stop()
+	first := time.After(2 * time.Minute)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-first:
+		case <-t.C:
+		}
+		if synced, known := sysinfo.ClockSynced(); !known || synced || c.clockCause(ctx) != health.ClockWaiting {
+			continue
+		}
+		if _, err := c.syncClockByHTTPS(ctx); err != nil {
+			c.log.Warn("clock check over HTTPS failed", "err", err)
+		}
+	}
 }
 
 func (c *Core) fixFirewall(ctx context.Context, log jobs.Log) error {
