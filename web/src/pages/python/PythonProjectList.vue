@@ -1,24 +1,23 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '../api'
-import { errorMessage, isHandled } from '../api/http'
-import type { Project, ProjectDefaults, ProjectSettings } from '../api/types'
-import AlertBox from '../components/ui/AlertBox.vue'
-import AppIcon from '../components/ui/AppIcon.vue'
-import BaseBadge from '../components/ui/BaseBadge.vue'
-import BaseButton from '../components/ui/BaseButton.vue'
-import BaseModal from '../components/ui/BaseModal.vue'
-import EmptyState from '../components/ui/EmptyState.vue'
-import PageHeader from '../components/ui/PageHeader.vue'
-import SkeletonRows from '../components/ui/SkeletonRows.vue'
-import { usePolling } from '../composables/usePolling'
-import { toast } from '../state/toast'
-import { fromMB } from '../utils/format'
-import PythonProjectForm from './python/PythonProjectForm.vue'
-import { projectBadge, runLine } from './python/shared'
+import { api } from '../../api'
+import { errorMessage, isHandled } from '../../api/http'
+import type { Project, ProjectDefaults, ProjectSettings } from '../../api/types'
+import AlertBox from '../../components/ui/AlertBox.vue'
+import AppIcon from '../../components/ui/AppIcon.vue'
+import BaseBadge from '../../components/ui/BaseBadge.vue'
+import BaseButton from '../../components/ui/BaseButton.vue'
+import BaseModal from '../../components/ui/BaseModal.vue'
+import EmptyState from '../../components/ui/EmptyState.vue'
+import SkeletonRows from '../../components/ui/SkeletonRows.vue'
+import { usePolling } from '../../composables/usePolling'
+import { toast } from '../../state/toast'
+import { fromMB } from '../../utils/format'
+import PythonProjectForm from './PythonProjectForm.vue'
+import { projectBadge, runLine } from './shared'
 
-// "Python Project": Flask, Django, FastAPI… apps, each with its own Python
+// The Python tab of "Project": Flask, Django, FastAPI… apps, each with its own Python
 // environment, run by the panel like Go projects (own user, sandbox, start
 // at boot, restart on crash). Python versions are installed in Ứng dụng →
 // Python.
@@ -98,20 +97,23 @@ function open(p: Project): void {
 </script>
 
 <template>
-  <div class="page">
-    <PageHeader
-      title="Python Project"
-      description="Chạy app Flask, Django, FastAPI… mỗi project một môi trường Python riêng, user riêng, sandbox, tự chạy khi khởi động và tự hồi sinh khi lỗi."
-    >
-      <BaseButton @click="router.push({ name: 'app-python' })">
-        <template #icon><AppIcon name="settings" :size="14" /></template>
-        Phiên bản Python
-      </BaseButton>
-      <BaseButton variant="primary" :disabled="!defaults" @click="createOpen = true">
-        <template #icon><AppIcon name="plus" :size="14" /></template>
-        Tạo project
-      </BaseButton>
-    </PageHeader>
+  <div>
+    <div class="tab-head">
+      <p class="tab-desc">
+        Chạy app Flask, Django, FastAPI… mỗi project một môi trường Python riêng, user riêng, sandbox, tự chạy khi khởi
+        động và tự hồi sinh khi lỗi.
+      </p>
+      <div class="tab-actions">
+        <BaseButton @click="router.push({ name: 'app-python' })">
+          <template #icon><AppIcon name="settings" :size="14" /></template>
+          Phiên bản Python
+        </BaseButton>
+        <BaseButton variant="primary" :disabled="!defaults" @click="createOpen = true">
+          <template #icon><AppIcon name="plus" :size="14" /></template>
+          Tạo project Python
+        </BaseButton>
+      </div>
+    </div>
 
     <AlertBox v-if="defaults && !pythons.length" tone="info" class="block">
       Chưa cài Python nào cho project.
@@ -216,6 +218,28 @@ function open(p: Project): void {
 </template>
 
 <style scoped>
+/* what the tab is for, and its buttons (the page header belongs to "Project") */
+.tab-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+}
+.tab-desc {
+  flex: 1 1 360px;
+  max-width: 72ch;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.tab-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 /* empty state with the steps (as on the Go project page) */
 .intro {
   display: grid;

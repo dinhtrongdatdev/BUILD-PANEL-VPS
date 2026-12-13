@@ -326,9 +326,10 @@ watch(
       </FormField>
       <div v-else class="noproj">
         <p>
-          Chưa có project nào. Tạo project ở trang
-          <RouterLink :to="{ name: 'projects' }">Go Project</RouterLink> hoặc
-          <RouterLink :to="{ name: 'python-projects' }">Python Project</RouterLink> trước, rồi quay lại đây.
+          Chưa có project nào. Tạo project
+          <RouterLink :to="{ name: 'projects' }">Go</RouterLink> hoặc
+          <RouterLink :to="{ name: 'projects', query: { tab: 'python' } }">Python</RouterLink> ở trang Project trước, rồi
+          quay lại đây.
         </p>
       </div>
       <p v-if="projectsError" class="field-error" role="alert">

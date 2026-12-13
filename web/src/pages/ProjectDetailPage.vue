@@ -79,12 +79,12 @@ const poll = usePolling(async (signal) => {
   }
 }, 3000)
 
-// The router titles every page of the module "Go Project" (again after each
+// The router titles every page of the module "Project" (again after each
 // tab switch, which is a navigation too); say which project.
 watch(
   [name, () => route.query.tab],
   ([n]) => {
-    if (n) document.title = `${n} · Go Project · VPanel`
+    if (n) document.title = `${n} · Project Go · VPanel`
   },
   { immediate: true, flush: 'post' },
 )
@@ -242,7 +242,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
       <div class="page-heading">
         <RouterLink class="crumb" :to="{ name: 'projects' }">
           <AppIcon name="arrow-left" :size="14" />
-          Go Project
+          Project · Go
         </RouterLink>
         <div class="title-row">
           <h1 class="page-title">{{ name }}</h1>

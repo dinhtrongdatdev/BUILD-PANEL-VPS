@@ -89,13 +89,13 @@ function onFinished(j: Job): void {
         </RouterLink>
         <h1 class="page-title">Python</h1>
         <p class="page-desc">
-          Các phiên bản Python cho Python Project. Mỗi bản nằm riêng trong thư mục của panel, không đụng tới python3 của
+          Các phiên bản Python cho project Python. Mỗi bản nằm riêng trong thư mục của panel, không đụng tới python3 của
           Ubuntu; mỗi project tạo môi trường riêng (.venv) từ bản nó chọn.
         </p>
       </div>
-      <BaseButton @click="router.push({ name: 'python-projects' })">
+      <BaseButton @click="router.push({ name: 'projects', query: { tab: 'python' } })">
         <template #icon><AppIcon name="code" :size="14" /></template>
-        Python Project
+        Project Python
       </BaseButton>
     </header>
 

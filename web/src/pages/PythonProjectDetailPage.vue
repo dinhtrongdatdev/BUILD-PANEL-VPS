@@ -23,7 +23,7 @@ import PythonProjectForm from './python/PythonProjectForm.vue'
 import PythonSetupSteps from './python/PythonSetupSteps.vue'
 import { installRunning, projectBadge, runLine, setupSteps, startLabel } from './python/shared'
 
-// One Python project (/python/<name>): its state and actions, installing its
+// One Python project (/projects/python/<name>): its state and actions, installing its
 // packages, settings, and logs.
 type TabId = 'overview' | 'settings' | 'logs'
 const TABS: { id: TabId; label: string }[] = [
@@ -174,7 +174,7 @@ async function remove(): Promise<void> {
     await api.deleteProject(p.name)
     gone = true
     toast.success(`Đã xóa project ${p.name}`)
-    void router.push({ name: 'python-projects' })
+    void router.push({ name: 'projects', query: { tab: 'python' } })
   } catch (e) {
     toastError(e)
   }
@@ -187,9 +187,9 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
   <div class="page">
     <header class="page-head">
       <div>
-        <RouterLink class="crumb" :to="{ name: 'python-projects' }">
+        <RouterLink class="crumb" :to="{ name: 'projects', query: { tab: 'python' } }">
           <AppIcon name="arrow-left" :size="14" />
-          Python Project
+          Project · Python
         </RouterLink>
         <h1 class="page-title">
           {{ name }}
@@ -200,7 +200,7 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
 
     <div v-if="missing" class="card">
       <EmptyState icon="alert" title="Không có project này">
-        <template #actions><BaseButton @click="router.push({ name: 'python-projects' })">Về danh sách</BaseButton></template>
+        <template #actions><BaseButton @click="router.push({ name: 'projects', query: { tab: 'python' } })">Về danh sách</BaseButton></template>
       </EmptyState>
     </div>
     <div v-else-if="error && !project" class="card">

@@ -1,5 +1,5 @@
 // The modules of the panel. This array drives both the sidebar and the router:
-// to add a module (Go Project, Website, Database, File, …) append one entry
+// to add a module (Project, Website, Database, File, …) append one entry
 // here and create the page component it points to. Nothing else changes.
 
 import type { Component } from 'vue'
@@ -70,21 +70,16 @@ export const navItems: NavItem[] = [
   {
     name: 'projects',
     path: 'projects',
-    label: 'Go Project',
+    label: 'Project',
     icon: 'box',
     component: () => import('./pages/ProjectsPage.vue'),
     subPages: [
+      {
+        name: 'python-project-detail',
+        path: 'projects/python/:name',
+        component: () => import('./pages/PythonProjectDetailPage.vue'),
+      },
       { name: 'project-detail', path: 'projects/:name', component: () => import('./pages/ProjectDetailPage.vue') },
-    ],
-  },
-  {
-    name: 'python-projects',
-    path: 'python',
-    label: 'Python Project',
-    icon: 'code',
-    component: () => import('./pages/PythonProjectsPage.vue'),
-    subPages: [
-      { name: 'python-project-detail', path: 'python/:name', component: () => import('./pages/PythonProjectDetailPage.vue') },
     ],
   },
   {

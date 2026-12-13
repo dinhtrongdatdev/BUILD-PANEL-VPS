@@ -55,6 +55,9 @@ const routes: RouteRecordRaw[] = [
       ),
     ]),
   },
+  // Go and Python projects were two modules before they became the tabs of "Project".
+  { path: '/python', redirect: (to) => ({ path: '/projects', query: { ...to.query, tab: 'python' }, hash: to.hash }) },
+  { path: '/python/:name', redirect: (to) => ({ path: `/projects/python/${encodeURIComponent(String(to.params.name))}`, query: to.query, hash: to.hash }) },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 
