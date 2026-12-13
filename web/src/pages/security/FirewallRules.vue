@@ -11,11 +11,12 @@ import BaseCard from '../../components/ui/BaseCard.vue'
 import EmptyState from '../../components/ui/EmptyState.vue'
 import SkeletonBlock from '../../components/ui/SkeletonBlock.vue'
 import { useNow } from '../../composables/useNow'
+import { confirmDialog } from '../../state/confirm'
 import { toast, toastError } from '../../state/toast'
 import AddressList from './AddressList.vue'
 import ExtraRuleDialog from './ExtraRuleDialog.vue'
 import { coveringEntry, displayPrefix } from './net'
-import { cautions, lockouts, portLabel, setKey, toSet, validPort } from './rules'
+import { cautions, lockouts, portLabel, sameRule, setKey, toSet, validPort } from './rules'
 
 // "Luật tường lửa": the editable policy. Edits stay local until "Áp dụng"
 // sends the whole set. A change is live at once but rolls back by itself
@@ -130,14 +131,72 @@ function openRule(index: number): void {
   ruleDialog.open = true
 }
 
-function saveRule(r: FirewallRule): void {
-  if (ruleDialog.index >= 0) draft.extra.splice(ruleDialog.index, 1, r)
-  else draft.extra.push(r)
-  ruleDialog.open = false
+// A port rule takes effect at once: adding, editing or removing one sends the
+// applied policy with only the port rules changed, then confirms it straight
+// away. Such a change cannot cut anyone off (the SSH and panel ports stay
+// open whatever the extra rules say), so it needs no 2-minute safety window.
+// Other edits in the working copy are left as they are, still to be applied.
+const ruleBusy = ref(false)
+
+async function applyExtra(extra: FirewallRule[], done: string): Promise<boolean> {
+  const cur = rules.value
+  if (!cur || busy.value || ruleBusy.value) return false
+  if (cur.pending) {
+    toast.error('Đang có thay đổi tường lửa chờ xác nhận: hãy Xác nhận hoặc Hoàn tác trước.')
+    return false
+  }
+  ruleBusy.value = true
+  let applied = false
+  try {
+    const sent = plain({ ...toSet(cur), extra })
+    take(await api.firewallApply(sent), false)
+    applied = true
+    const r = await api.firewallConfirm()
+    take(r, false)
+    draft.extra = r.extra.map((x) => ({ ...x }))
+    toast.success(done)
+    emit('changed')
+    return true
+  } catch (e) {
+    toastError(e)
+    if (applied && !isHandled(e)) void load()
+    return false
+  } finally {
+    ruleBusy.value = false
+  }
 }
 
-function removeRule(index: number): void {
-  draft.extra.splice(index, 1)
+async function saveRule(r: FirewallRule): Promise<void> {
+  const cur = rules.value
+  if (!cur) return
+  const extra = cur.extra.map((x) => ({ ...x }))
+  const old = ruleDialog.index >= 0 ? draft.extra[ruleDialog.index] : undefined
+  const at = old ? extra.findIndex((x) => sameRule(x, old)) : -1
+  if (at >= 0) extra.splice(at, 1, r)
+  else extra.push(r)
+  const label = `${String(r.proto).toUpperCase()} ${portLabel(r)}`
+  if (await applyExtra(extra, old ? `Đã cập nhật luật port ${label}` : `Đã mở port ${label}`)) ruleDialog.open = false
+}
+
+async function removeRule(index: number): Promise<void> {
+  const cur = rules.value
+  const r = draft.extra[index]
+  if (!cur || !r) return
+  const label = `${String(r.proto).toUpperCase()} ${portLabel(r)}`
+  const ok = await confirmDialog({
+    title: `Đóng port ${label}?`,
+    message: 'Luật bị xóa và port đóng lại ngay: dịch vụ đang dùng port này sẽ không nhận được kết nối từ bên ngoài nữa.',
+    confirmText: 'Đóng port',
+    danger: true,
+  })
+  if (!ok) return
+  const applied = cur.extra.filter((x) => !sameRule(x, r))
+  if (applied.length === cur.extra.length) {
+    // only in the working copy (never applied): nothing to send
+    draft.extra.splice(index, 1)
+    return
+  }
+  await applyExtra(applied, `Đã đóng port ${label}`)
 }
 
 // ---- the IP lists ----
@@ -402,7 +461,10 @@ async function rollback(): Promise<void> {
               Thêm luật
             </BaseButton>
           </div>
-          <p class="fw-hint">Cho các dịch vụ khác cần nhận kết nối từ bên ngoài (một API, game server, VPN…).</p>
+          <p class="fw-hint">
+            Cho các dịch vụ khác cần nhận kết nối từ bên ngoài (một API, game server, VPN…). Thêm, sửa hay xóa luật có
+            hiệu lực ngay.
+          </p>
           <div v-if="draft.extra.length" class="table-wrap fw-table">
             <table class="table">
               <thead>
@@ -540,7 +602,14 @@ async function rollback(): Promise<void> {
       </div>
     </BaseCard>
 
-    <ExtraRuleDialog :open="ruleDialog.open" :rule="editing" :others="otherRules" @close="ruleDialog.open = false" @save="saveRule" />
+    <ExtraRuleDialog
+      :open="ruleDialog.open"
+      :rule="editing"
+      :others="otherRules"
+      :saving="ruleBusy"
+      @close="ruleDialog.open = false"
+      @save="saveRule"
+    />
   </div>
 </template>
 

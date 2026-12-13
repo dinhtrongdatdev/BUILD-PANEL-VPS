@@ -7,14 +7,16 @@ import FormField from '../../components/ui/FormField.vue'
 import { canonicalPrefix, prefixError } from './net'
 import { COMMENT_MAX, parsePortSpec, portLabel, sameRule } from './rules'
 
-// "Mở thêm port": adds or edits one extra allow rule of the working copy
-// (nothing is sent until "Áp dụng").
+// "Mở thêm port": adds or edits one extra allow rule. The parent applies it
+// at once and closes the dialog when that worked.
 const props = defineProps<{
   open: boolean
   /** the rule being edited; null = a new one */
   rule: FirewallRule | null
   /** the other rules, to refuse an exact duplicate */
   others: FirewallRule[]
+  /** the rule is being applied */
+  saving?: boolean
 }>()
 const emit = defineEmits<{ close: []; save: [rule: FirewallRule] }>()
 
@@ -37,6 +39,7 @@ watch(
 )
 
 function submit(): void {
+  if (props.saving) return
   const spec = parsePortSpec(form.ports)
   errs.ports = 'error' in spec ? spec.error : ''
   const src = form.source.trim()
@@ -126,8 +129,8 @@ function submit(): void {
       <p v-if="errs.form" class="field-error" role="alert">{{ errs.form }}</p>
     </form>
     <template #footer>
-      <BaseButton @click="emit('close')">Huỷ</BaseButton>
-      <BaseButton variant="primary" @click="submit">{{ rule ? 'Lưu luật' : 'Thêm luật' }}</BaseButton>
+      <BaseButton :disabled="saving" @click="emit('close')">Huỷ</BaseButton>
+      <BaseButton variant="primary" :loading="saving" @click="submit">{{ rule ? 'Lưu và áp dụng' : 'Mở port' }}</BaseButton>
     </template>
   </BaseModal>
 </template>
