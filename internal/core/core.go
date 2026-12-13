@@ -487,6 +487,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MFilesDelete, rpc.LevelSession, c.filesDelete)
 	rpc.Register(s, rpc.MFilesChmod, rpc.LevelSession, c.filesChmod)
 	rpc.Register(s, rpc.MFilesChown, rpc.LevelSession, c.filesChown)
+	rpc.Register(s, rpc.MFilesLabel, rpc.LevelSession, c.filesLabel)
 	rpc.Register(s, rpc.MFilesExtract, rpc.LevelSession, c.filesExtract)
 	rpc.Register(s, rpc.MFilesCompress, rpc.LevelSession, c.filesCompress)
 	rpc.Register(s, rpc.MFilesRestore, rpc.LevelSession, c.filesRestore)

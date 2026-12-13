@@ -817,6 +817,8 @@ export const api = {
     post<unknown>('/api/files/chmod', { paths, mode, recursive }),
   fileChown: (paths: string[], owner: string, recursive: boolean) =>
     post<unknown>('/api/files/chown', { paths, owner, recursive }),
+  /** Tags and a note on a path; both empty clears them. */
+  fileLabel: (path: string, tags: string[], note: string) => post<unknown>('/api/files/label', { path, tags, note }),
   fileExtract: async (path: string, dest: string, overwrite: boolean): Promise<FileExtractResp> => {
     const r = await post<FileExtractResp>('/api/files/extract', { path, dest, overwrite })
     r.skipped = list(r.skipped)

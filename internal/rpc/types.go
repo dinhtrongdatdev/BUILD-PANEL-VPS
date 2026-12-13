@@ -562,6 +562,7 @@ const (
 	MFilesTrash    = "Files.Trash"    // GET  /api/files/trash
 	MFilesRestore  = "Files.Restore"  // POST /api/files/trash/restore
 	MFilesPurge    = "Files.Purge"    // POST /api/files/trash/purge   ({"id":""} empties the bin)
+	MFilesLabel    = "Files.Label"    // POST /api/files/label
 )
 
 // FileEntry describes one file or directory. Type is "file", "dir" or
@@ -580,6 +581,28 @@ type FileEntry struct {
 	MTime      int64  `json:"mtime"`
 	LinkTarget string `json:"link_target,omitempty"`
 	Executable bool   `json:"executable"`
+	// Tags and Note: what the administrator wrote on the path (Files.Label).
+	// Uses: for a directory, the projects and websites whose folder it is or
+	// holds; the panel finds them itself. Filled in by Files.List only.
+	Tags []string  `json:"tags,omitempty"`
+	Note string    `json:"note,omitempty"`
+	Uses []FileUse `json:"uses,omitempty"`
+}
+
+// FileUse is a project or website living in (or below) a directory. Kind is
+// "go", "python" or "website"; Path is that project's own folder.
+type FileUse struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// FileLabelReq sets the tags (at most 8, 24 characters each) and the note
+// (at most 500 characters) of a path; both empty clears them.
+type FileLabelReq struct {
+	Path string   `json:"path"`
+	Tags []string `json:"tags"`
+	Note string   `json:"note"`
 }
 
 // FilePathReq names one path. It is also the query of the GET routes.

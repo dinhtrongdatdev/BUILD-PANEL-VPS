@@ -20,6 +20,7 @@ import FileArchiveDialog from './files/FileArchiveDialog.vue'
 import FileDeleteDialog from './files/FileDeleteDialog.vue'
 import FileEditor from './files/FileEditor.vue'
 import FileNameDialog, { type NameKind } from './files/FileNameDialog.vue'
+import FileLabelDialog from './files/FileLabelDialog.vue'
 import FilePermDialog from './files/FilePermDialog.vue'
 import FileTrashDialog from './files/FileTrashDialog.vue'
 import {
@@ -41,8 +42,10 @@ import {
   parentDir,
   shownPath,
   TRASH_DAYS,
+  typedPath,
   typeLabel,
 } from './files/paths'
+import { useLabel } from './files/labels'
 import UploadQueue from './files/UploadQueue.vue'
 import { enqueue, uploadDone } from './files/uploads'
 import { ensureProjectDefaults, projectDefaults } from './projects/shared'
@@ -68,6 +71,42 @@ function folderRoute(dir: string, q = ''): { name: string; query: Record<string,
   if (dir !== FILE_ROOT) out.path = dir
   if (q) out.q = q
   return { name: 'files', query: out }
+}
+
+// ---- the location bar: click its empty space (or the pencil) to type a path ----
+
+const typing = ref(false)
+const typed = ref('')
+const typedError = ref('')
+const locInput = ref<HTMLInputElement | null>(null)
+
+async function startTyping(): Promise<void> {
+  typed.value = path.value
+  typedError.value = ''
+  typing.value = true
+  await nextTick()
+  locInput.value?.focus()
+  locInput.value?.select()
+}
+
+function onCrumbsClick(e: MouseEvent): void {
+  // a click on a folder name follows its link; anywhere else edits the path
+  if (!(e.target as HTMLElement).closest('a, button')) void startTyping()
+}
+
+function stopTyping(): void {
+  typing.value = false
+  typedError.value = ''
+}
+
+async function goTyped(): Promise<void> {
+  const p = typedPath(typed.value)
+  if (!p) {
+    typedError.value = `Chỉ mở được thư mục trong ${FILE_ROOT}.`
+    return
+  }
+  stopTyping()
+  if (p !== path.value || query.value) await router.push(folderRoute(p))
 }
 
 // ---- listing ----
@@ -237,6 +276,27 @@ function onArchived(message: string): void {
   toast.success(message)
   selected.value.clear()
   void load()
+}
+
+// ---- tags and note ----
+
+const labeling = reactive({ open: false, entry: null as FileEntry | null })
+/** the tags used in this folder, for the dialog to suggest */
+const knownTags = computed(() => {
+  const seen = new Map<string, string>()
+  for (const e of entries.value ?? []) for (const t of e.tags ?? []) if (!seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t)
+  return [...seen.values()].sort((a, b) => byName.compare(a, b))
+})
+
+function onLabelDone(): void {
+  labeling.open = false
+  toast.success('Đã lưu tag và ghi chú')
+  void load()
+}
+
+/** "0755" -> "755"; a mode with setuid/setgid/sticky keeps its fourth digit */
+function octal(mode: string): string {
+  return mode.length === 4 && mode[0] === '0' ? mode.slice(1) : mode
 }
 
 function onPermsDone(): void {
@@ -711,6 +771,9 @@ async function onMenuPick(action: FileAction, ev: MouseEvent): Promise<void> {
     case 'owner':
       if (one) Object.assign(perms, { open: true, entry: one, owner: action === 'owner' })
       break
+    case 'label':
+      if (one) Object.assign(labeling, { open: true, entry: one })
+      break
     case 'copypath': {
       const text = list.map((e) => e.path).join('\n')
       if (await copyText(text)) toast.success(list.length > 1 ? `Đã chép ${list.length} đường dẫn` : 'Đã chép đường dẫn')
@@ -793,13 +856,37 @@ watch(
       @drop.prevent="onDrop"
     >
       <!-- where we are -->
-      <nav class="crumbs" aria-label="Vị trí">
+      <form v-if="typing" class="crumbs is-typing" role="search" novalidate @submit.prevent="goTyped">
+        <AppIcon name="folder" :size="16" />
+        <label class="sr-only" for="file-loc">Đường dẫn thư mục</label>
+        <input
+          id="file-loc"
+          ref="locInput"
+          v-model="typed"
+          class="loc-input"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          :aria-invalid="!!typedError || undefined"
+          aria-describedby="file-loc-hint"
+          @keydown.esc.prevent="stopTyping"
+          @input="typedError = ''"
+          @blur="typedError || stopTyping()"
+        />
+        <span id="file-loc-hint" class="loc-hint" :class="{ 'is-error': typedError }">
+          {{ typedError || 'Enter để mở · Esc để hủy' }}
+        </span>
+      </form>
+      <nav v-else class="crumbs" aria-label="Vị trí" title="Bấm vào chỗ trống để nhập đường dẫn" @click="onCrumbsClick">
         <AppIcon name="folder" :size="16" />
         <template v-for="(c, i) in trail" :key="c.path">
           <AppIcon v-if="i > 0" class="crumb-sep" name="chevron-right" :size="14" />
           <span v-if="i === trail.length - 1 && !query" class="crumb is-here" aria-current="page">{{ c.label }}</span>
           <RouterLink v-else class="crumb" :to="folderRoute(c.path)">{{ c.label }}</RouterLink>
         </template>
+        <button type="button" class="icon-btn icon-btn-sm loc-edit" aria-label="Nhập đường dẫn" @click="startTyping">
+          <AppIcon name="edit" :size="14" />
+        </button>
       </nav>
 
       <!-- the ticked rows' actions take the toolbar's place, so the list below never moves -->
@@ -1003,12 +1090,24 @@ watch(
                       </button>
                       <span v-else class="fname is-plain">{{ e.name }}</span>
                     </span>
+                    <span v-if="e.uses?.length || e.tags?.length" class="ftags">
+                      <span
+                        v-for="u in e.uses"
+                        :key="u.kind + u.name"
+                        :class="['ftag', `is-${u.kind}`]"
+                        :title="u.path === e.path ? 'Thư mục của ' + useLabel(u) : 'Chứa ' + useLabel(u) + ' tại ' + shownPath(u.path)"
+                      >
+                        {{ useLabel(u) }}
+                      </span>
+                      <span v-for="t in e.tags" :key="t" class="ftag">{{ t }}</span>
+                    </span>
+                    <span v-if="e.note" class="cell-sub fsub fnote" :title="e.note">{{ e.note }}</span>
                     <span v-if="e.link_target" class="cell-sub fsub">→ {{ e.link_target }}</span>
                     <span v-if="query" class="cell-sub fsub">{{ shownPath(parentDir(e.path)) }}</span>
                   </td>
                   <td class="is-num">{{ sizeOf(e) }}</td>
-                  <td class="col-perm" :title="e.mode">
-                    <span class="fperm">{{ e.perm }}</span>
+                  <td class="col-perm" :title="e.perm">
+                    <span class="fperm">{{ octal(e.mode) }}</span>
                     <span class="cell-sub">{{ e.owner }}:{{ e.group }}</span>
                   </td>
                   <td class="col-time is-nowrap is-num-left">{{ dateTime(e.mtime) }}</td>
@@ -1080,6 +1179,13 @@ watch(
       @close="perms.open = false"
       @done="onPermsDone"
     />
+    <FileLabelDialog
+      :open="labeling.open"
+      :entry="labeling.entry"
+      :known="knownTags"
+      @close="labeling.open = false"
+      @done="onLabelDone"
+    />
     <FileTrashDialog :open="trashOpen" @close="trashOpen = false" @restored="load" />
     <FileEditor :path="editing" @close="editing = ''" @saved="onSaved" />
     <ProjectCreateDialog
@@ -1136,6 +1242,60 @@ watch(
 .crumb.is-here {
   font-weight: 600;
   color: var(--text);
+}
+nav.crumbs {
+  cursor: text;
+}
+.crumbs .crumb {
+  cursor: pointer;
+}
+.loc-edit {
+  margin-left: auto;
+  cursor: pointer;
+}
+.crumbs.is-typing {
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.loc-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  outline: 0;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+.loc-input[aria-invalid='true'] {
+  border-color: var(--danger, #e5484d);
+}
+.loc-hint {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.loc-hint.is-error {
+  color: var(--danger, #e5484d);
+  white-space: normal;
+}
+.ftags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 0 24px;
+}
+.fnote {
+  display: block;
+  max-width: 48ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tools {
@@ -1296,7 +1456,7 @@ button.fname:hover {
 }
 .fperm {
   font-family: var(--font-mono);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 .col-name {

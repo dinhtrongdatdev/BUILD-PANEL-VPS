@@ -859,6 +859,18 @@ export interface FileEntry {
   link_target?: string
   /** a regular file with an execute bit */
   executable: boolean
+  /** what the administrator wrote on it (Tag và ghi chú) */
+  tags?: string[]
+  note?: string
+  /** a folder: the projects and websites whose folder it is or holds */
+  uses?: FileUse[]
+}
+
+/** A project or website living in (or below) a folder; path is its own folder. */
+export interface FileUse {
+  kind: 'go' | 'python' | 'website' | (string & {})
+  name: string
+  path: string
 }
 
 export interface FileListResp {

@@ -79,3 +79,23 @@ export function typeLabel(e: Pick<FileEntry, 'type' | 'name' | 'executable'>): s
   if (isArchive(e.name)) return 'Gói nén'
   return e.executable ? 'File chạy được' : 'Tệp'
 }
+
+/**
+ * A path typed in the location bar, as an absolute path: "/www/wwwroot/shop",
+ * "wwwroot/shop" (as shown), "shop/web" (below the root) or a Windows-style
+ * "shop\web"; "." and ".." are resolved. null when it lands outside the root.
+ */
+export function typedPath(text: string, root = FILE_ROOT): string | null {
+  let p = text.trim().replace(/\\/g, '/')
+  if (!p) return root
+  if (p === ROOT_LABEL || p.startsWith(`${ROOT_LABEL}/`)) p = `${root.slice(0, -ROOT_LABEL.length - 1)}/${p}`
+  else if (!p.startsWith('/')) p = `${root}/${p}`
+  const out: string[] = []
+  for (const seg of p.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') out.pop()
+    else out.push(seg)
+  }
+  const abs = `/${out.join('/')}`
+  return isInRoot(abs, root) ? abs : null
+}

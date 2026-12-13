@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os/user"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,8 +27,13 @@ func short(paths []string) string {
 	return s
 }
 
-func (c *Core) filesList(_ context.Context, _ *rpc.Call, req *rpc.FilePathReq) (*rpc.FileListResp, error) {
-	return c.fs.List(req.Path)
+func (c *Core) filesList(ctx context.Context, _ *rpc.Call, req *rpc.FilePathReq) (*rpc.FileListResp, error) {
+	l, err := c.fs.List(req.Path)
+	if err != nil {
+		return nil, err
+	}
+	c.labelEntries(ctx, l.Path, l.Entries)
+	return l, nil
 }
 
 func (c *Core) filesRead(_ context.Context, _ *rpc.Call, req *rpc.FilePathReq) (*rpc.FileReadResp, error) {
@@ -62,6 +68,7 @@ func (c *Core) filesRename(ctx context.Context, call *rpc.Call, req *rpc.FileRen
 	if err != nil {
 		return nil, err
 	}
+	c.moveLabels(ctx, req.Path, e.Path)
 	return &rpc.FileEntryResp{Entry: e}, nil
 }
 
@@ -80,6 +87,9 @@ func (c *Core) filesMove(ctx context.Context, call *rpc.Call, req *rpc.FileTrans
 	if err != nil {
 		return nil, err
 	}
+	for _, src := range req.Sources {
+		c.moveLabels(ctx, src, strings.TrimSuffix(req.Dest, "/")+"/"+path.Base(src))
+	}
 	return &rpc.Empty{}, nil
 }
 
@@ -92,6 +102,9 @@ func (c *Core) filesDelete(ctx context.Context, call *rpc.Call, req *rpc.FileDel
 	c.record(ctx, call, action, short(req.Paths), "", err == nil)
 	if err != nil {
 		return nil, err
+	}
+	for _, p := range req.Paths {
+		c.dropLabels(ctx, p)
 	}
 	return &rpc.Empty{}, nil
 }

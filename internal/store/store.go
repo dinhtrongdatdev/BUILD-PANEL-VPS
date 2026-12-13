@@ -382,4 +382,14 @@ CREATE TABLE backup_targets (
   created_at INTEGER NOT NULL
 );
 `,
+	// file_labels: the tags (JSON list) and note the administrator gave a
+	// path in the file manager.
+	`
+CREATE TABLE file_labels (
+  path    TEXT PRIMARY KEY,
+  tags    TEXT NOT NULL DEFAULT '[]',
+  note    TEXT NOT NULL DEFAULT '',
+  updated INTEGER NOT NULL
+);
+`,
 }

@@ -590,6 +590,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/files/delete", post[rpc.FileDeleteReq](s, rpc.MFilesDelete))
 	mux.Handle("POST /api/files/chmod", post[rpc.FileChmodReq](s, rpc.MFilesChmod))
 	mux.Handle("POST /api/files/chown", post[rpc.FileChownReq](s, rpc.MFilesChown))
+	mux.Handle("POST /api/files/label", post[rpc.FileLabelReq](s, rpc.MFilesLabel))
 	mux.Handle("POST /api/files/extract", post[rpc.FileExtractReq](s, rpc.MFilesExtract))
 	mux.Handle("POST /api/files/compress", post[rpc.FileCompressReq](s, rpc.MFilesCompress))
 	mux.Handle("POST /api/files/trash/restore", post[rpc.TrashIDReq](s, rpc.MFilesRestore))

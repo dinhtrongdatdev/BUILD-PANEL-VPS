@@ -18,6 +18,7 @@ export type FileAction =
   | 'perms'
   | 'owner'
   | 'copypath'
+  | 'label'
   | 'size'
   | 'project'
   | 'delete'
@@ -89,6 +90,7 @@ export function entryMenu(list: FileEntry[], o: { clip: number; pasteInto: strin
     info.push({ id: 'perms', label: 'Phân quyền', icon: 'key' })
     info.push({ id: 'owner', label: 'Chủ sở hữu', icon: 'user' })
   }
+  if (one) info.push({ id: 'label', label: 'Tag và ghi chú', icon: 'edit' })
   info.push({ id: 'copypath', label: 'Sao chép đường dẫn', icon: 'link' })
   if (one?.type === 'dir') info.push({ id: 'size', label: 'Tính dung lượng', icon: 'disk' })
   if (one?.type === 'file' && one.executable) info.push({ id: 'project', label: 'Tạo Go project từ file này', icon: 'box' })
