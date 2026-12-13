@@ -357,6 +357,9 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
   font-size: var(--fs-sm);
   color: var(--text-2);
 }
+.crumb:hover {
+  color: var(--accent);
+}
 .block {
   margin-bottom: 14px;
 }

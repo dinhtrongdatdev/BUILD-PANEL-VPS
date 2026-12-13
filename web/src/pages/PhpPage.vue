@@ -325,6 +325,9 @@ const loadLogs: LogLoader = (p, opts) => api.serviceLogs('php', p, opts)
   font-size: var(--fs-sm);
   color: var(--text-2);
 }
+.crumb:hover {
+  color: var(--accent);
+}
 .page-desc {
   margin: 4px 0 0;
   color: var(--text-2);

@@ -199,7 +199,7 @@ async function submit(): Promise<void> {
   cursor: pointer;
 }
 .link-btn:hover {
-  text-decoration: underline;
+  opacity: 0.8;
 }
 .check {
   display: flex;

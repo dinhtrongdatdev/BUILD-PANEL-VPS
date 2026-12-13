@@ -49,8 +49,10 @@ button {
   cursor: pointer;
 }
 
+/* no underline anywhere: the colour says it is a link */
 a {
   color: var(--accent);
+  text-decoration: none;
 }
 
 code {
