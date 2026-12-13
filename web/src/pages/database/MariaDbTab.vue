@@ -84,6 +84,17 @@ const dbNames = computed(() => databases.value.map((d) => d.name))
 const users = computed(() => status.value?.users ?? [])
 /** bumped on a password change, so the user rows forget a password they showed */
 const pwGen = ref(0)
+/**
+ * Every user on at most one database and every database with at most one
+ * user: the password sits in the database table, no separate user table.
+ * Once an account is shared, users get their own table again.
+ */
+const oneToOne = computed(
+  () => users.value.every((u) => u.databases.length <= 1) && databases.value.every((d) => d.users.length <= 1),
+)
+const userByName = computed(() => new Map(users.value.map((u) => [u.name, u])))
+/** the users the user table lists: all of them, or (one-to-one) those on no database */
+const listedUsers = computed(() => (oneToOne.value ? users.value.filter((u) => u.databases.length === 0) : users.value))
 
 // ---- tuning ----
 const tuning = ref(false)
@@ -300,6 +311,7 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
                 <th scope="col" class="is-num">Dung lượng</th>
                 <th scope="col" class="is-num">Bảng</th>
                 <th scope="col">User</th>
+                <th v-if="oneToOne" scope="col">Mật khẩu</th>
                 <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
               </tr>
             </thead>
@@ -322,6 +334,16 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
                       <AppIcon name="key" :size="14" />
                     </button>
                   </span>
+                </td>
+                <td v-if="oneToOne" class="pwcell">
+                  <span v-if="d.users.length === 0" class="is-muted">–</span>
+                  <DbUserPassword
+                    v-else
+                    :key="`${d.users[0]}:${pwGen}`"
+                    :user="d.users[0]"
+                    :saved="!!userByName.get(d.users[0])?.password_saved"
+                    @change="passwordFor = d.users[0]"
+                  />
                 </td>
                 <td class="is-action">
                   <div class="row-acts">
@@ -357,8 +379,8 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
 
       <!-- users -->
       <BaseCard
-        v-if="users.length > 0"
-        title="User"
+        v-if="listedUsers.length > 0"
+        :title="oneToOne ? 'User chưa gán database' : 'User'"
         subtitle="Mật khẩu được panel lưu mã hoá. Mỗi lần xem hoặc sao chép đều được ghi vào nhật ký."
         flush
       >
@@ -373,7 +395,7 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="u in users" :key="u.name">
+              <tr v-for="u in listedUsers" :key="u.name">
                 <td class="is-mono is-strong">{{ u.name }}</td>
                 <td>
                   <span v-if="u.databases.length === 0" class="is-muted">–</span>

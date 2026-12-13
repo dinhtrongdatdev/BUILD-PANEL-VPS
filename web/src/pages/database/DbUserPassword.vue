@@ -90,8 +90,7 @@ async function copy(): Promise<void> {
   min-width: 0;
 }
 .upw-value {
-  flex: 1;
-  min-width: 0;
+  flex: none;
   max-width: 300px;
   padding: 3px 8px;
   border: 1px solid var(--border);
@@ -100,7 +99,7 @@ async function copy(): Promise<void> {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
   color: var(--text);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   user-select: all;
 }
 .upw-value.is-masked {
@@ -118,7 +117,6 @@ async function copy(): Promise<void> {
   background: none;
   color: var(--accent);
   font: inherit;
-  text-decoration: underline;
   cursor: pointer;
 }
 </style>
