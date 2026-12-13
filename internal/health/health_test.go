@@ -125,6 +125,48 @@ func TestProblems(t *testing.T) {
 	}
 }
 
+func TestClockAndFirewallFixes(t *testing.T) {
+	no := false
+	cases := []struct {
+		cause, level, fix, cmd string
+	}{
+		{"", Warn, FixTimeSync, "timedatectl set-ntp true"},
+		{ClockOff, Warn, FixTimeSync, "timedatectl set-ntp true"},
+		// set-ntp alone fails without an NTP client: the fix installs one.
+		{ClockNoService, Warn, FixTimeSync, "apt-get install systemd-timesyncd && timedatectl set-ntp true"},
+		{ClockWaiting, Warn, FixTimeSync, "systemctl restart systemd-timesyncd"},
+		// Nothing to do inside a container: not a problem to fix.
+		{ClockContainer, Info, "", ""},
+	}
+	for _, tc := range cases {
+		s := healthy()
+		s.TimeSynced, s.TimeCause = &no, tc.cause
+		c := find(Evaluate(s), "sys:time")
+		if c.Level != tc.level {
+			t.Errorf("%q: level %s, want %s", tc.cause, c.Level, tc.level)
+		}
+		switch {
+		case tc.fix == "" && c.Fix != nil:
+			t.Errorf("%q: unexpected fix %+v", tc.cause, c.Fix)
+		case tc.fix != "" && (c.Fix == nil || c.Fix.ID != tc.fix || c.Fix.Command != tc.cmd):
+			t.Errorf("%q: fix %+v, want %s %q", tc.cause, c.Fix, tc.fix, tc.cmd)
+		}
+	}
+	// Once synchronised, the warning and its fix are gone.
+	if c := find(Evaluate(healthy()), "sys:time"); c.Level != OK || c.Fix != nil {
+		t.Errorf("synced clock: %+v", c)
+	}
+
+	s := healthy()
+	s.Security.FirewallUp = false
+	if c := find(Evaluate(s), "sec:firewall"); c.Fix == nil || c.Fix.ID != FixFirewallApply || c.Fix.Confirm == "" {
+		t.Errorf("firewall down: fix %+v", c.Fix)
+	}
+	if c := find(Evaluate(healthy()), "sec:firewall"); c.Fix != nil {
+		t.Errorf("firewall up still offers a fix")
+	}
+}
+
 func TestParseSSH(t *testing.T) {
 	cases := []struct {
 		msg        string

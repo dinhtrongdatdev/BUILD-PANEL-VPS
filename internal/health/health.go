@@ -127,9 +127,55 @@ type Snapshot struct {
 	// wrong with an update in the last day.
 	PanelUpdate       string
 	PanelUpdateFailed string
-	// TimeSynced is nil when unknown.
+	// TimeSynced is nil when unknown. TimeCause says why it is not: one
+	// of the Clock* values, "" when not known.
 	TimeSynced     *bool
+	TimeCause      string
 	RebootRequired bool
+}
+
+// Why the clock is not synchronised.
+const (
+	ClockNoService = "no-service" // no NTP client installed: set-ntp alone fails
+	ClockOff       = "off"        // an NTP client exists but is switched off
+	ClockWaiting   = "waiting"    // switched on, has not synchronised (yet)
+	ClockContainer = "container"  // the host's clock: nothing to do inside
+)
+
+// Repairs the core can run (rpc.HealthFix.ID).
+const (
+	FixTimeSync      = "time-sync"
+	FixFirewallApply = "firewall-apply"
+)
+
+func clockCheck(synced bool, cause string) rpc.HealthCheck {
+	c := rpc.HealthCheck{Key: "sys:time", Group: "system", Where: "Đồng hồ hệ thống", Title: "Đồng hồ đồng bộ", Link: "/settings"}
+	if synced {
+		return c
+	}
+	c.Level, c.Title = Warn, "Đồng hồ chưa đồng bộ"
+	c.Detail = "Giờ của VPS không được đồng bộ qua NTP. Mã 2FA và chứng chỉ SSL phụ thuộc vào giờ chính xác."
+	switch cause {
+	case ClockContainer:
+		// The kernel is the host's: only the provider can fix it, and the
+		// clock is usually right anyway.
+		c.Level, c.Title = Info, "Đồng hồ do máy chủ ảo hóa quản lý"
+		c.Detail = "VPS chạy dạng container (OpenVZ/LXC) nên dùng chung đồng hồ với máy chủ vật lý; không đồng bộ được từ bên trong VPS."
+		c.Hint = "Nếu giờ bị lệch, báo nhà cung cấp VPS."
+		return c
+	case ClockNoService:
+		c.Detail += " VPS chưa cài dịch vụ đồng bộ giờ (systemd-timesyncd), nên lệnh timedatectl set-ntp true không có tác dụng."
+		c.Hint = "Cài systemd-timesyncd rồi bật đồng bộ giờ."
+		c.Fix = &rpc.HealthFix{ID: FixTimeSync, Command: "apt-get install systemd-timesyncd && timedatectl set-ntp true"}
+	case ClockWaiting:
+		c.Detail += " Đồng bộ giờ đã bật nhưng chưa đồng bộ được: dịch vụ vừa khởi động, hoặc VPS không tới được máy chủ NTP (UDP port 123 ra ngoài bị chặn)."
+		c.Hint = "Khởi động lại dịch vụ đồng bộ giờ. Nếu vẫn vậy sau vài phút, xem timedatectl timesync-status và hỏi nhà cung cấp có chặn UDP 123 không."
+		c.Fix = &rpc.HealthFix{ID: FixTimeSync, Command: "systemctl restart systemd-timesyncd"}
+	default:
+		c.Hint = "Bật đồng bộ giờ qua NTP."
+		c.Fix = &rpc.HealthFix{ID: FixTimeSync, Command: "timedatectl set-ntp true"}
+	}
+	return c
 }
 
 // AppWatch is what a Go project was seen doing.
@@ -287,13 +333,7 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 	add(oomCheck(s))
 	add(loadCheck(s))
 	if s.TimeSynced != nil {
-		c := rpc.HealthCheck{Key: "sys:time", Group: "system", Where: "Đồng hồ hệ thống", Title: "Đồng hồ đồng bộ", Link: "/settings"}
-		if !*s.TimeSynced {
-			c.Level, c.Title = Warn, "Đồng hồ chưa đồng bộ"
-			c.Detail = "Giờ của VPS không được đồng bộ qua NTP. Mã 2FA và chứng chỉ SSL phụ thuộc vào giờ chính xác."
-			c.Hint = "Chạy: timedatectl set-ntp true"
-		}
-		add(c)
+		add(clockCheck(*s.TimeSynced, s.TimeCause))
 	}
 	if s.SecurityUpdates > 0 {
 		add(rpc.HealthCheck{Key: "sys:updates", Group: "system", Where: "Hệ điều hành", Level: Info, Link: "/system",
@@ -304,7 +344,7 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 		add(rpc.HealthCheck{Key: "sys:reboot", Group: "system", Where: "Hệ điều hành", Level: Info, Link: "/system",
 			Title:  "Cần khởi động lại",
 			Detail: "Bản cập nhật bảo mật (thường là kernel) chỉ có hiệu lực sau khi khởi động lại VPS.",
-			Hint:   "Chọn lúc ít người dùng rồi chạy: reboot"})
+			Hint:   "Chọn lúc ít người dùng rồi bấm Khởi động lại trong trang Hệ thống."})
 	}
 
 	switch {
@@ -685,7 +725,9 @@ func securityChecks(s Security) []rpc.HealthCheck {
 	if !s.FirewallUp {
 		c.Level, c.Title = Crit, "Firewall không hoạt động"
 		c.Detail = "Mọi port đang nghe trên VPS có thể bị truy cập từ Internet."
-		c.Hint = "Chạy: vpanel firewall apply, rồi vpanel doctor."
+		c.Hint = "Nạp lại tường lửa theo cấu hình đã lưu."
+		c.Fix = &rpc.HealthFix{ID: FixFirewallApply, Command: "vpanel firewall apply",
+			Confirm: "Nạp lại tường lửa theo cấu hình đã lưu trong panel: chỉ các port đã mở trong trang Bảo mật nhận kết nối từ Internet."}
 	}
 	out = append(out, c)
 

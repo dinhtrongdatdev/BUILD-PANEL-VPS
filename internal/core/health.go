@@ -240,6 +240,9 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 	}
 	if synced, known := sysinfo.ClockSynced(); known {
 		s.TimeSynced = &synced
+		if !synced && !c.dev {
+			s.TimeCause = c.clockCause(ctx)
+		}
 	}
 	if _, err := os.Stat("/var/run/reboot-required"); err == nil {
 		s.RebootRequired = true

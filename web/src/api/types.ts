@@ -182,8 +182,18 @@ export interface HealthCheck {
   hint: string
   /** panel route where it can be dealt with ("/apps/mariadb", "/security"); "" = none */
   link: string
+  /** a repair the panel can run itself ("Chạy ngay"); null when there is none */
+  fix: HealthFix | null
   /** when the current problem started; 0 when ok */
   since: number
+}
+
+/** A repair from the core's fixed list: `id` is sent back, `command` is shown. */
+export interface HealthFix {
+  id: string
+  command: string
+  /** asked before running, when set */
+  confirm?: string
 }
 
 /** One address that failed to sign in or probed the panel (last 24 hours). */

@@ -104,7 +104,7 @@ func NewRunner() *execx.Runner {
 	return execx.New(append([]string{"nft", "systemctl", "systemd-run", "sshd", "ss", "sysctl",
 		"useradd", "userdel", "usermod", "ufw", "swapon", "mkswap", "fallocate", "journalctl",
 		"apt-get", "apt-cache", "dpkg-query", "gpg", "chown", "mariadb", "mariadb-dump", "mariadb-upgrade",
-		"passwd", "chpasswd", "nginx"}, phprt.Programs()...)...)
+		"passwd", "chpasswd", "nginx", "timedatectl", "systemd-detect-virt"}, phprt.Programs()...)...)
 }
 
 // New builds a Core on an open database.
@@ -453,6 +453,9 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MUpdateSettings, rpc.LevelElevated, c.updateSettingsSet)
 	rpc.Register(s, rpc.MHealthIncidents, rpc.LevelSession, c.healthIncidents)
 	rpc.Register(s, rpc.MHealthHistory, rpc.LevelSession, c.healthHistory)
+	// The repairs are a fixed list that only puts back what the panel set
+	// up (time sync, the saved firewall); nothing the caller sends runs.
+	rpc.Register(s, rpc.MHealthFix, rpc.LevelSession, c.healthFix)
 	rpc.Register(s, rpc.MServiceConfig, rpc.LevelSession, c.serviceConfig)
 	rpc.Register(s, rpc.MServiceConfigSet, rpc.LevelElevated, c.serviceConfigSet)
 	rpc.Register(s, rpc.MServiceUninstall, rpc.LevelElevated, c.serviceUninstall)

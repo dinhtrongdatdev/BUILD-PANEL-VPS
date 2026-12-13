@@ -1073,7 +1073,22 @@ const (
 	MHealth          = "Health.Status"    // GET /api/health
 	MHealthIncidents = "Health.Incidents" // GET /api/health/incidents?before=&limit=
 	MHealthHistory   = "Health.History"   // GET /api/health/history?range=6h|24h|7d|30d
+	MHealthFix       = "Health.Fix"       // POST /api/health/fix {id}
 )
+
+// HealthFix is a repair the panel can run itself for a check: ID names one
+// of a fixed list of actions in the core (never a command line), Command is
+// what it amounts to, shown next to the hint.
+type HealthFix struct {
+	ID      string `json:"id"`
+	Command string `json:"command"`
+	// Confirm, when set, is asked before running.
+	Confirm string `json:"confirm,omitempty"`
+}
+
+type HealthFixReq struct {
+	ID string `json:"id"`
+}
 
 // HealthCheck is one thing the panel watches. Level is ok, info, warn or
 // crit. Where names the place ("Ổ đĩa /", "MariaDB", "Project shop"); Link
@@ -1088,6 +1103,8 @@ type HealthCheck struct {
 	Detail string `json:"detail"`
 	Hint   string `json:"hint"`
 	Link   string `json:"link"`
+	// Fix, when not nil, is a repair the panel can run (button "Chạy ngay").
+	Fix *HealthFix `json:"fix,omitempty"`
 	// Since is when the current problem started (0 when ok).
 	Since int64 `json:"since"`
 }

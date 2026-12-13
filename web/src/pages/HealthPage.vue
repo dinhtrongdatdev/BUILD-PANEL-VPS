@@ -105,7 +105,7 @@ const updated = computed(() => {
           </ul>
         </section>
 
-        <ProblemList :checks="problems" :now="now" />
+        <ProblemList :checks="problems" :now="now" @changed="refresh" />
         <CheckGroups :checks="health.checks" />
       </template>
 

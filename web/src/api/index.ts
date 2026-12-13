@@ -495,6 +495,7 @@ export const api = {
       detail: c.detail || '',
       hint: c.hint || '',
       link: c.link || '',
+      fix: c.fix?.id ? c.fix : null,
       since: c.since || 0,
     }))
     const a = r.attacks
@@ -509,6 +510,8 @@ export const api = {
     }
     return r
   },
+  /** Runs one of the repairs the core offers on a check (HealthCheck.fix.id). */
+  healthFix: async (id: string) => (await post<JobStartResp>('/api/health/fix', { id })).job,
   /** Newest first; the next page is `before` = the smallest id seen. Fewer than `limit` rows = the end. */
   healthIncidents: async (p: { before?: number; limit: number }, opts?: RequestOptions): Promise<Incident[]> =>
     list((await get<IncidentsResp>('/api/health/incidents', { before: p.before || undefined, limit: p.limit }, opts)).incidents),

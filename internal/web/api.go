@@ -445,6 +445,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/health/history", query(s, rpc.MHealthHistory, func(q url.Values, r *rpc.HealthHistoryReq) {
 		r.Range = q.Get("range")
 	}))
+	mux.Handle("POST /api/health/fix", post[rpc.HealthFixReq](s, rpc.MHealthFix))
 
 	mux.Handle("GET /api/audit", list(s, rpc.MAuditList))
 	mux.Handle("GET /api/audit/verify", get(s, rpc.MAuditVerify))

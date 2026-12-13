@@ -9,6 +9,19 @@ import (
 	"vpanel/internal/rpc"
 )
 
+func TestHealthFixAllowsOnlyKnownRepairs(t *testing.T) {
+	h := newHarness(t)
+	m, _, _ := h.signIn()
+	for _, id := range []string{"", "reboot", "timedatectl set-ntp true", "time-sync; rm -rf /"} {
+		_, err := call[rpc.HealthFixReq, rpc.JobStartResp](h, rpc.MHealthFix, m, &rpc.HealthFixReq{ID: id})
+		wantCode(t, err, 400, "invalid")
+	}
+	// A known repair is still refused on a development machine: it would
+	// change the host.
+	_, err := call[rpc.HealthFixReq, rpc.JobStartResp](h, rpc.MHealthFix, m, &rpc.HealthFixReq{ID: "time-sync"})
+	wantCode(t, err, 400, "invalid")
+}
+
 func TestHealthStatusAndIncidents(t *testing.T) {
 	h := newHarness(t)
 	m, _, _ := h.signIn()

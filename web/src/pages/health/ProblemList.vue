@@ -1,18 +1,58 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import type { HealthCheck } from '../../api/types'
+import { computed, ref } from 'vue'
+import { api } from '../../api'
+import type { HealthCheck, Job } from '../../api/types'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseBadge from '../../components/ui/BaseBadge.vue'
+import BaseButton from '../../components/ui/BaseButton.vue'
 import BaseCard from '../../components/ui/BaseCard.vue'
 import EmptyState from '../../components/ui/EmptyState.vue'
+import { confirmDialog } from '../../state/confirm'
+import { toast, toastError } from '../../state/toast'
 import { dateTime } from '../../utils/format'
+import JobDialog from '../database/JobDialog.vue'
 import { levelMeta, panelRoute, since } from './levels'
 
 // "Cần xử lý": every check at warn or crit (the server sends them worst
 // first), with what was measured, what to do and a way to the page that fixes it.
+// A check the panel can repair itself carries a fix: its command is shown
+// and "Chạy ngay" runs it as a job (only its id goes to the server, which
+// keeps the list of repairs), then the checks are read again.
 const props = defineProps<{ checks: HealthCheck[]; now: number }>()
+const emit = defineEmits<{ changed: [] }>()
 
 const rows = computed(() => props.checks.map((c) => ({ c, meta: levelMeta(c.level), to: panelRoute(c.link, c.key) })))
+
+const starting = ref('')
+const job = ref<Job | null>(null)
+
+async function runFix(c: HealthCheck): Promise<void> {
+  const fix = c.fix
+  if (!fix || starting.value) return
+  if (
+    fix.confirm &&
+    !(await confirmDialog({ title: `${c.where}: chạy lệnh sửa?`, message: fix.confirm, confirmText: 'Chạy ngay' }))
+  )
+    return
+  starting.value = c.key
+  try {
+    job.value = await api.healthFix(fix.id)
+  } catch (e) {
+    toastError(e)
+  } finally {
+    starting.value = ''
+  }
+}
+
+function onFinished(j: Job): void {
+  if (j.state === 'done') toast.success(`${j.title || 'Sửa lỗi'}: hoàn tất`)
+  emit('changed')
+}
+
+function closeJob(): void {
+  job.value = null
+  emit('changed')
+}
 </script>
 
 <template>
@@ -36,10 +76,20 @@ const rows = computed(() => props.checks.map((c) => ({ c, meta: levelMeta(c.leve
           <span v-if="c.value" class="problem-value">{{ c.value }}</span>
         </div>
         <p v-if="c.detail" class="problem-detail">{{ c.detail }}</p>
-        <p v-if="c.hint" class="problem-hint">
+        <div v-if="c.hint || c.fix" class="problem-hint">
           <AppIcon name="info" :size="14" />
-          <span><strong>Cách xử lý:</strong> {{ c.hint }}</span>
-        </p>
+          <div class="problem-hint-body">
+            <span><strong>Cách xử lý:</strong> {{ c.hint }}</span>
+            <div v-if="c.fix" class="problem-fix">
+              <code class="problem-cmd">{{ c.fix.command }}</code>
+              <BaseButton size="sm" variant="primary" :loading="starting === c.key" :disabled="!!starting && starting !== c.key" @click="runFix(c)">
+                <template #icon><AppIcon name="play" :size="13" /></template>
+                Chạy ngay
+                <span class="sr-only">: {{ c.fix.command }}</span>
+              </BaseButton>
+            </div>
+          </div>
+        </div>
         <div v-if="c.since || to" class="problem-foot">
           <span v-if="c.since" class="problem-since">
             <AppIcon name="clock" :size="13" />
@@ -57,6 +107,7 @@ const rows = computed(() => props.checks.map((c) => ({ c, meta: levelMeta(c.leve
     <EmptyState v-else icon="check-circle" title="Không có vấn đề nào">
       Mọi kiểm tra đều bình thường. Trang tự kiểm tra lại mỗi phút.
     </EmptyState>
+    <JobDialog :job="job" @finished="onFinished" @close="closeJob" />
   </BaseCard>
 </template>
 
@@ -133,9 +184,30 @@ const rows = computed(() => props.checks.map((c) => ({ c, meta: levelMeta(c.leve
   font-size: var(--fs-sm);
   overflow-wrap: anywhere;
 }
-.problem-hint .icon {
+.problem-hint > .icon {
+  flex: none;
   margin-top: 2px;
   color: var(--accent);
+}
+.problem-hint-body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.problem-fix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.problem-cmd {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
 }
 .problem-foot {
   display: flex;
