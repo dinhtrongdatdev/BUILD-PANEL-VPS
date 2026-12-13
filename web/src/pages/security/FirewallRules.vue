@@ -507,13 +507,17 @@ async function rollback(): Promise<void> {
         </section>
 
         <!-- apply -->
-        <section class="fw-sec fw-apply">
+        <section class="fw-sec fw-apply" :class="{ 'is-dirty': dirty }">
           <AlertBox v-for="b in blocking" :key="b" tone="danger">{{ b }}</AlertBox>
           <AlertBox v-for="w in warnings" :key="w" tone="warn">{{ w }}</AlertBox>
           <AlertBox v-if="applyError" tone="danger">{{ applyError }}</AlertBox>
           <p class="fw-hint">
             <template v-if="rules.pending">
               Đang có thay đổi chờ xác nhận: hãy Xác nhận hoặc Hoàn tác trước khi áp dụng thay đổi mới.
+            </template>
+            <template v-else-if="dirty">
+              <strong>Có thay đổi chưa áp dụng.</strong> Port mới chỉ mở sau khi bấm Áp dụng. Nếu không được xác nhận
+              trong khoảng 2 phút, tường lửa tự quay lại luật cũ, để một luật sai không khóa bạn ở ngoài.
             </template>
             <template v-else>
               Thay đổi có hiệu lực ngay khi áp dụng. Nếu không được xác nhận trong khoảng 2 phút, tường lửa tự quay lại
@@ -733,5 +737,17 @@ async function rollback(): Promise<void> {
 }
 .fw-apply {
   gap: 10px;
+}
+/* With unapplied edits the apply bar stays in view, so a rule added near the
+   top of the card is not left waiting for a button far below it. */
+.fw-apply.is-dirty {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0 -16px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -6px 12px -8px rgba(0, 0, 0, 0.35);
 }
 </style>
