@@ -2016,3 +2016,93 @@ type TermListResp struct {
 type TermCloseReq struct {
 	ID string `json:"id"`
 }
+
+// ---- customers' domains and the remote API ----
+
+const (
+	MSitesCustomList   = "Sites.CustomList"   // GET  /api/sites/{name}/custom-domains
+	MSitesCustomAdd    = "Sites.CustomAdd"    // POST /api/sites/{name}/custom-domains
+	MSitesCustomRemove = "Sites.CustomRemove" // POST /api/sites/{name}/custom-domains/remove
+	MSitesCustomSSL    = "Sites.CustomSSL"    // POST /api/sites/{name}/custom-domains/ssl
+
+	MAPITokensList   = "APITokens.List"   // GET  /api/api-tokens
+	MAPITokensCreate = "APITokens.Create" // POST /api/api-tokens (2FA re-check)
+	MAPITokensRevoke = "APITokens.Revoke" // POST /api/api-tokens/revoke (2FA re-check)
+
+	// The remote API (/papi/v1), called with an API token.
+	MPAPIDomainAdd    = "PAPI.DomainAdd"    // POST   /papi/v1/sites/{site}/domains
+	MPAPIDomainGet    = "PAPI.DomainGet"    // GET    /papi/v1/sites/{site}/domains/{domain}
+	MPAPIDomainRemove = "PAPI.DomainRemove" // DELETE /papi/v1/sites/{site}/domains/{domain}
+)
+
+// CustomDomain is a customer's name attached to a website (through the
+// API or by hand), with its own certificate. SSL: "pending" (being
+// issued, or waiting for a retry), "active" or "failed" (Error says why;
+// the panel tries again every hour). ExpiresAt: the certificate's end.
+type CustomDomain struct {
+	Domain    string `json:"domain"`
+	Site      string `json:"site"`
+	SSL       string `json:"ssl"`
+	Error     string `json:"error"`
+	ExpiresAt int64  `json:"expires_at"`
+	RenewAt   int64  `json:"renew_at"`
+	Issuer    string `json:"issuer"`
+	Test      bool   `json:"test"`
+	LastTry   int64  `json:"last_try"`
+	CreatedAt int64  `json:"created_at"`
+	AddedBy   string `json:"added_by"`
+	Job       *Job   `json:"job"`
+}
+
+type CustomDomainsResp struct {
+	Domains []CustomDomain `json:"domains"`
+}
+
+// CustomDomainReq names a site (from the URL) and one of its customers'
+// domains.
+type CustomDomainReq struct {
+	Site   string `json:"site"`
+	Domain string `json:"domain"`
+}
+
+func (r *CustomDomainReq) SetName(n string) { r.Site = n }
+
+// CustomDomainResp. Created: the domain was new (the API answers 202).
+type CustomDomainResp struct {
+	CustomDomain
+	Created bool `json:"created"`
+}
+
+// APIToken is a remote API key as listed (the key itself is shown once,
+// at creation). Sites: the websites it may change (empty: all).
+// AllowIPs: the addresses or CIDR ranges it may be used from (empty: any).
+type APIToken struct {
+	ID        int64    `json:"id"`
+	Name      string   `json:"name"`
+	Prefix    string   `json:"prefix"`
+	Sites     []string `json:"sites"`
+	AllowIPs  []string `json:"allow_ips"`
+	CreatedAt int64    `json:"created_at"`
+	LastUsed  int64    `json:"last_used"`
+	LastIP    string   `json:"last_ip"`
+}
+
+type APITokensResp struct {
+	Tokens []APIToken `json:"tokens"`
+}
+
+type APITokenCreateReq struct {
+	Name     string   `json:"name"`
+	Sites    []string `json:"sites"`
+	AllowIPs []string `json:"allow_ips"`
+}
+
+// APITokenCreateResp: Key is the bearer token, shown this once.
+type APITokenCreateResp struct {
+	Key   string   `json:"key"`
+	Token APIToken `json:"token"`
+}
+
+type APITokenRevokeReq struct {
+	ID int64 `json:"id"`
+}

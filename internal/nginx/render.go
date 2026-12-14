@@ -99,6 +99,9 @@ http {
 	sendfile on;
 	tcp_nopush on;
 	types_hash_max_size 2048;
+	# Room for many long names (customers' domains added through the API).
+	server_names_hash_max_size 4096;
+	server_names_hash_bucket_size 128;
 	server_tokens off;
 	include /etc/nginx/mime.types;
 	default_type application/octet-stream;
@@ -201,7 +204,20 @@ type Site struct {
 	FastCGICache bool
 	CacheMinutes int
 	NoExecDirs   []string
+	// Custom are the customers' own names added through the API (served
+	// like Domains, not counted in their limit). One with HasCert gets its
+	// own HTTPS server with the certificate in CustomCertDir(name).
+	Custom []CustomDomain
 }
+
+// CustomDomain is a customer's name attached to a site.
+type CustomDomain struct {
+	Name    string
+	HasCert bool
+}
+
+// MaxCustomDomains bounds the customers' names of one site.
+const MaxCustomDomains = 5000
 
 var (
 	reSocket = regexp.MustCompile(`^/run/[a-z0-9][a-z0-9/._-]{0,200}\.sock$`)
@@ -311,6 +327,22 @@ func (s Site) Normalize() (Site, error) {
 		}
 	}
 	s.Domains = doms
+	if len(s.Custom) > MaxCustomDomains {
+		return s, fmt.Errorf("tối đa %d tên miền khách cho một website", MaxCustomDomains)
+	}
+	var custom []CustomDomain
+	for _, cd := range s.Custom {
+		n, err := NormalizeDomain(cd.Name)
+		if err != nil {
+			return s, err
+		}
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		custom = append(custom, CustomDomain{Name: n, HasCert: cd.HasCert})
+	}
+	s.Custom = custom
 	switch s.Kind {
 	case KindStatic:
 		r, err := cleanRoot(s.Root)
@@ -556,12 +588,23 @@ func RenderSite(s Site, o Options) (string, error) {
 		w("fastcgi_cache_path %s/%s levels=1:2 keys_zone=%s:16m max_size=1024m inactive=%dm use_temp_path=off;",
 			CacheDir, s.Name, zoneName(s.Name), max(60, s.CacheMinutes*2))
 	}
+	names80 := names
+	names443 := names
+	var ownCert []string
+	for _, cd := range s.Custom {
+		names80 += " " + cd.Name
+		if cd.HasCert {
+			ownCert = append(ownCert, cd.Name)
+		} else {
+			names443 += " " + cd.Name
+		}
+	}
 	w("server {")
 	w("\tlisten 80;")
 	if o.IPv6 {
 		w("\tlisten [::]:80;")
 	}
-	w("\tserver_name %s;", names)
+	w("\tserver_name %s;", names80)
 	logs()
 	acme()
 	if s.HTTPS && s.ForceHTTPS {
@@ -573,7 +616,7 @@ func RenderSite(s Site, o Options) (string, error) {
 	}
 	w("}")
 
-	if s.HTTPS {
+	https := func(serverName, certDir string) {
 		w("server {")
 		if o.Version.http2Directive() {
 			w("\tlisten 443 ssl;")
@@ -587,9 +630,9 @@ func RenderSite(s Site, o Options) (string, error) {
 				w("\tlisten [::]:443 ssl http2;")
 			}
 		}
-		w("\tserver_name %s;", names)
-		w("\tssl_certificate %s/%s/fullchain.pem;", CertDir, s.Name)
-		w("\tssl_certificate_key %s/%s/privkey.pem;", CertDir, s.Name)
+		w("\tserver_name %s;", serverName)
+		w("\tssl_certificate %s/fullchain.pem;", certDir)
+		w("\tssl_certificate_key %s/privkey.pem;", certDir)
 		if s.HSTS {
 			w("\tadd_header Strict-Transport-Security \"max-age=31536000\" always;")
 		}
@@ -597,6 +640,13 @@ func RenderSite(s Site, o Options) (string, error) {
 		acme()
 		content()
 		w("}")
+	}
+	if s.HTTPS {
+		https(names443, CertDir+"/"+s.Name)
+	}
+	for _, d := range ownCert {
+		w("# Tên miền khách %s: chứng chỉ riêng.", d)
+		https(d, CustomCertDir(d))
 	}
 	return b.String(), nil
 }

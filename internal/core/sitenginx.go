@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -129,6 +130,13 @@ func (c *Core) sitesNginxSet(ctx context.Context, call *rpc.Call, req *rpc.SiteN
 	ng, err := normalizeNginx(req.SiteNginx, r)
 	if err != nil {
 		return nil, err
+	}
+	if ng.Mode == nginx.ModeFull {
+		if cs, err := c.siteCustoms(ctx, r.s.Name); err != nil {
+			return nil, err
+		} else if len(cs) > 0 {
+			return nil, rpc.Invalid(fmt.Sprintf("Website có %d tên miền khách (thêm qua API); file nginx tự viết sẽ không phục vụ chúng. Gỡ các tên miền khách trước", len(cs)))
+		}
 	}
 	next := r
 	next.ng = ng

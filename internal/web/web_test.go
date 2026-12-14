@@ -34,6 +34,7 @@ type stack struct {
 	http     *http.Client
 	core     *core.Core
 	secret   string // TOTP secret, once signIn has enrolled it
+	db       *store.DB
 }
 
 func newStack(t testing.TB) *stack {
@@ -82,7 +83,7 @@ func newStack(t testing.TB) *stack {
 	hc := ts.Client()
 	hc.Jar, _ = cookiejar.New(nil)
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &stack{t: t, srv: s, url: ts.URL, entrance: res.Entrance, pass: res.Password, http: hc, core: c}
+	return &stack{t: t, srv: s, url: ts.URL, entrance: res.Entrance, pass: res.Password, http: hc, core: c, db: db}
 }
 
 type reply struct {

@@ -208,3 +208,35 @@ func TestRenderPHPSite(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderCustomDomains(t *testing.T) {
+	base := Site{Name: "app", Domains: []string{"app.saas.test"}, Kind: KindProxy, Upstream: "http://127.0.0.1:9000", HTTPS: true,
+		Custom: []CustomDomain{{Name: "A.customer.test", HasCert: true}, {Name: "b.customer.test"}, {Name: "app.saas.test"}}}
+	out, err := RenderSite(base, Options{Version: Version{1, 26, 0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"\tserver_name app.saas.test a.customer.test b.customer.test;\n", // port 80: every name
+		"\tserver_name app.saas.test b.customer.test;\n",                 // the site's certificate
+		"\tserver_name a.customer.test;\n\tssl_certificate " + CustomCertDir("a.customer.test") + "/fullchain.pem;\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	if n := strings.Count(out, "location ^~ /.well-known/acme-challenge/"); n != 3 {
+		t.Errorf("ACME challenge in %d server blocks, want 3", n)
+	}
+	// Without a certificate of its own, a site still serves its customers'
+	// certified names over HTTPS.
+	base.HTTPS = false
+	out, _ = RenderSite(base, Options{})
+	if strings.Count(out, "listen 443") != 1 || strings.Contains(out, CertDir+"/app/") {
+		t.Errorf("no site certificate:\n%s", out)
+	}
+	base.Custom = []CustomDomain{{Name: "bad domain"}}
+	if _, err := RenderSite(base, Options{}); err == nil {
+		t.Error("a bad customer's domain was rendered")
+	}
+}

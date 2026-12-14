@@ -132,6 +132,9 @@ func (c *Core) renderPanelSite(ctx context.Context, r siteRow) (string, error) {
 	ns := nginx.Site{Name: r.s.Name, Domains: r.s.Domains, Kind: r.s.Kind, HTTPS: r.cert.Mode != "",
 		ForceHTTPS: r.s.ForceHTTPS, HSTS: r.s.HSTS, MaxBodyMB: r.s.MaxBodyMB, TimeoutSec: r.s.TimeoutSec, Streaming: r.s.Streaming,
 		CustomServer: r.ng.Server, CustomLocation: r.ng.Location}
+	if ns.Custom, err = c.customNginx(ctx, r.s.Name); err != nil {
+		return "", err
+	}
 	switch r.s.Kind {
 	case nginx.KindStatic:
 		ns.Root = target
@@ -249,6 +252,15 @@ func (c *Core) normalizeSite(ctx context.Context, s rpc.SiteSettings, existing s
 			if seen[d] {
 				return s, rpc.Invalid(fmt.Sprintf("Tên miền %s đã thuộc website %s", d, o.s.Name))
 			}
+		}
+	}
+	customs, err := c.allCustoms(ctx)
+	if err != nil {
+		return s, err
+	}
+	for _, cr := range customs {
+		if seen[cr.domain] {
+			return s, rpc.Invalid(fmt.Sprintf("Tên miền %s đang là tên miền khách của website %s; gỡ nó ở đó trước", cr.domain, cr.site))
 		}
 	}
 	// Let the renderer check the rest (paths, sizes, timeouts).
@@ -490,6 +502,7 @@ func (c *Core) sitesDelete(ctx context.Context, call *rpc.Call, req *rpc.SiteDel
 	if !c.dev {
 		_ = os.RemoveAll(nginx.SiteCertDir(r.s.Name))
 	}
+	c.dropSiteCustoms(ctx, r.s.Name)
 	if r.s.Kind == nginx.KindPHP {
 		c.dropSitePHP(ctx, r.s)
 	}
@@ -546,7 +559,11 @@ func (c *Core) reapplyProjectSites(ctx context.Context, project string) {
 // ---- certificates ----
 
 func writeCert(name string, cert, key []byte) error {
-	dir := nginx.SiteCertDir(name)
+	return writeCertTo(nginx.SiteCertDir(name), cert, key)
+}
+
+// writeCertTo puts a certificate and its key in dir (root-only).
+func writeCertTo(dir string, cert, key []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -781,15 +798,22 @@ func (c *Core) watchCerts(ctx context.Context) {
 	if c.dev {
 		return
 	}
-	t := time.NewTicker(renewEvery)
+	// Customers' domains are looked at every hour (a first certificate
+	// that failed is retried that often); websites' own every renewEvery.
+	t := time.NewTicker(customRetry)
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
 		return
 	case <-time.After(2 * time.Minute):
 	}
+	var last time.Time
 	for {
-		c.renewCerts(ctx)
+		if time.Since(last) >= renewEvery {
+			c.renewCerts(ctx)
+			last = time.Now()
+		}
+		c.renewCustomCerts(ctx)
 		select {
 		case <-ctx.Done():
 			return

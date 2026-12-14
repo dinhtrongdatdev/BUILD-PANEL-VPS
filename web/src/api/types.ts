@@ -1697,3 +1697,60 @@ export interface TermListResp {
   /** false where the panel cannot start a terminal (development) */
   supported: boolean
 }
+
+// ---- customers' domains and the remote API ----
+
+/**
+ * A customer's name attached to a website (through the remote API or by
+ * hand), with its own certificate. `ssl`: pending (being issued or waiting
+ * for a retry), active, or failed (`error` says why; retried every hour).
+ */
+export interface CustomDomain {
+  domain: string
+  site: string
+  ssl: 'pending' | 'active' | 'failed' | (string & {})
+  error: string
+  expires_at: number
+  renew_at: number
+  issuer: string
+  test: boolean
+  last_try: number
+  created_at: number
+  /** "api:<token>" or the administrator's name */
+  added_by: string
+  job: Job | null
+}
+
+export interface CustomDomainsResp {
+  domains: CustomDomain[]
+}
+
+/** A remote API key as listed; the key itself is only shown at creation. */
+export interface ApiToken {
+  id: number
+  name: string
+  /** the key's first characters, to recognise it */
+  prefix: string
+  /** websites it may change; empty: all */
+  sites: string[]
+  /** addresses or CIDR ranges it may be used from; empty: any */
+  allow_ips: string[]
+  created_at: number
+  last_used: number
+  last_ip: string
+}
+
+export interface ApiTokensResp {
+  tokens: ApiToken[]
+}
+
+export interface ApiTokenCreateReq {
+  name: string
+  sites: string[]
+  allow_ips: string[]
+}
+
+export interface ApiTokenCreateResp {
+  key: string
+  token: ApiToken
+}

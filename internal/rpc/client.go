@@ -17,6 +17,7 @@ const (
 	hdrClientIP = "X-Vp-Client-Ip"
 	hdrUA       = "X-Vp-Ua"
 	hdrName     = "X-Vp-Name"
+	hdrAPIKey   = "X-Vp-Apikey"
 )
 
 // InvokeDownload calls a download method. On success the caller must close
@@ -108,6 +109,9 @@ func (c *Client) send(ctx context.Context, target, contentType string, m Meta, b
 	hr.Header.Set("Content-Type", contentType)
 	if m.Ticket != "" {
 		hr.Header.Set(hdrTicket, m.Ticket)
+	}
+	if m.APIKey != "" {
+		hr.Header.Set(hdrAPIKey, m.APIKey)
 	}
 	hr.Header.Set(hdrClientIP, m.ClientIP)
 	hr.Header.Set(hdrUA, m.UserAgent)

@@ -3,6 +3,12 @@
 
 import { get, post, upload, type RequestOptions, type UploadOptions } from './http'
 import type {
+  ApiToken,
+  ApiTokenCreateReq,
+  ApiTokenCreateResp,
+  ApiTokensResp,
+  CustomDomain,
+  CustomDomainsResp,
   AttackerDetail,
   AttackerRow,
   AttackersParams,
@@ -363,6 +369,36 @@ const serviceUrl = (name: string, rest: string): string => `/api/services/${enco
 const projectUrl =(name: string, rest = ''): string => `/api/projects/${encodeURIComponent(name)}${rest}`
 
 const siteUrl = (name: string, rest = ''): string => `/api/sites/${encodeURIComponent(name)}${rest}`
+
+function customDomain(d: CustomDomain): CustomDomain {
+  return {
+    domain: d.domain || '',
+    site: d.site || '',
+    ssl: d.ssl || 'pending',
+    error: d.error || '',
+    expires_at: d.expires_at || 0,
+    renew_at: d.renew_at || 0,
+    issuer: d.issuer || '',
+    test: !!d.test,
+    last_try: d.last_try || 0,
+    created_at: d.created_at || 0,
+    added_by: d.added_by || '',
+    job: d.job ?? null,
+  }
+}
+
+function apiToken(t: ApiToken | null | undefined): ApiToken {
+  return {
+    id: t?.id || 0,
+    name: t?.name || '',
+    prefix: t?.prefix || '',
+    sites: list(t?.sites),
+    allow_ips: list(t?.allow_ips),
+    created_at: t?.created_at || 0,
+    last_used: t?.last_used || 0,
+    last_ip: t?.last_ip || '',
+  }
+}
 
 function siteNginx(r: SiteNginxResp): SiteNginxResp {
   return {
@@ -779,6 +815,27 @@ export const api = {
     const r = await get<SiteLogsResp>(siteUrl(name, '/logs'), q, opts)
     return { entries: list(r.entries), cursor: r.cursor || '' }
   },
+  /** Customers' domains attached to the website (through the remote API or by hand). */
+  customDomains: async (name: string, opts?: RequestOptions): Promise<CustomDomain[]> =>
+    list((await get<CustomDomainsResp>(siteUrl(name, '/custom-domains'), undefined, opts)).domains).map(customDomain),
+  addCustomDomain: async (name: string, domain: string): Promise<CustomDomain> =>
+    customDomain(await post<CustomDomain>(siteUrl(name, '/custom-domains'), { domain })),
+  removeCustomDomain: (name: string, domain: string) =>
+    post<unknown>(siteUrl(name, '/custom-domains/remove'), { domain }),
+  /** Asks Let's Encrypt for the name's certificate again now. */
+  retryCustomDomain: async (name: string, domain: string): Promise<CustomDomain> =>
+    customDomain(await post<CustomDomain>(siteUrl(name, '/custom-domains/ssl'), { domain })),
+
+  // ---- remote API tokens ----
+  apiTokens: async (): Promise<ApiToken[]> => list((await get<ApiTokensResp>('/api/api-tokens')).tokens).map(apiToken),
+  /** Needs 2FA. The key is in the reply only. */
+  createApiToken: async (req: ApiTokenCreateReq): Promise<ApiTokenCreateResp> => {
+    const r = await post<ApiTokenCreateResp>('/api/api-tokens', req)
+    return { key: r.key || '', token: apiToken(r.token) }
+  },
+  /** Needs 2FA. */
+  revokeApiToken: (id: number) => post<unknown>('/api/api-tokens/revoke', { id }),
+
   /** Resolves the name on the server and compares it with this VPS's addresses. */
   siteCheck: async (domain: string, opts?: RequestOptions): Promise<DomainCheck> => {
     const r = await get<DomainCheck>('/api/sites/check', { domain }, opts)

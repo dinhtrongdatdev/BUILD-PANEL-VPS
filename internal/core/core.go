@@ -91,6 +91,10 @@ type Core struct {
 	tasks       *taskRunner
 	term        *termManager
 	projMu      sync.Mutex // serialises changes to projects
+
+	// obtainHook, when set, replaces the CA for customers' certificates
+	// (tests).
+	obtainHook func(ctx context.Context, domains []string, email, replaces string) (*acme.Issued, error)
 	// decoy holds the cost parameters of the stored password hash; the
 	// unknown-user decoy check is made to cost exactly the same.
 	decoy auth.Params
@@ -449,6 +453,16 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MSitesNginxSet, rpc.LevelElevated, c.sitesNginxSet)
 	rpc.Register(s, rpc.MSitesNginxPreview, rpc.LevelSession, c.sitesNginxPreview)
 	rpc.Register(s, rpc.MSitesNginxVersion, rpc.LevelSession, c.sitesNginxVersion)
+	rpc.Register(s, rpc.MSitesCustomList, rpc.LevelSession, c.sitesCustomList)
+	rpc.Register(s, rpc.MSitesCustomAdd, rpc.LevelSession, c.sitesCustomAdd)
+	rpc.Register(s, rpc.MSitesCustomRemove, rpc.LevelSession, c.sitesCustomRemove)
+	rpc.Register(s, rpc.MSitesCustomSSL, rpc.LevelSession, c.sitesCustomSSL)
+	rpc.Register(s, rpc.MAPITokensList, rpc.LevelSession, c.apiTokens)
+	rpc.Register(s, rpc.MAPITokensCreate, rpc.LevelElevated, c.apiTokenCreate)
+	rpc.Register(s, rpc.MAPITokensRevoke, rpc.LevelElevated, c.apiTokenRevoke)
+	rpc.Register(s, rpc.MPAPIDomainAdd, rpc.LevelToken, c.papiDomainAdd)
+	rpc.Register(s, rpc.MPAPIDomainGet, rpc.LevelToken, c.papiDomainGet)
+	rpc.Register(s, rpc.MPAPIDomainRemove, rpc.LevelToken, c.papiDomainRemove)
 	rpc.Register(s, rpc.MAttackerDetail, rpc.LevelSession, c.attackerDetail)
 	rpc.Register(s, rpc.MGuardSettings, rpc.LevelSession, c.guardSettingsGet)
 	rpc.Register(s, rpc.MGuardSettingsSet, rpc.LevelElevated, c.guardSettingsSet)
@@ -590,8 +604,8 @@ func (c *Core) record(ctx context.Context, call *rpc.Call, action, target, detai
 	e := audit.Entry{Actor: "system", Action: action, Target: target, Detail: detail, OK: ok}
 	if call != nil {
 		e.IP = call.ClientIP
-		if call.Session != nil {
-			e.Actor = call.Session.Username
+		if call.Session != nil || call.Token != nil {
+			e.Actor = actorOf(call)
 		}
 	}
 	if err := c.audit.Append(ctx, e); err != nil {

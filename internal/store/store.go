@@ -402,4 +402,29 @@ CREATE TABLE mariadb_passwords (
   updated INTEGER NOT NULL
 ) WITHOUT ROWID;
 `,
+	// api_tokens: remote API keys (only their SHA-256 is kept); sites and
+	// allow_ips are JSON lists that limit them. site_domains: customers'
+	// names attached to a website through the API, each with its own
+	// certificate (cert is rpc.SiteCert).
+	`
+CREATE TABLE api_tokens (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  hash       TEXT NOT NULL UNIQUE,
+  prefix     TEXT NOT NULL,
+  sites      TEXT NOT NULL DEFAULT '[]',
+  allow_ips  TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  last_used  INTEGER NOT NULL DEFAULT 0,
+  last_ip    TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE site_domains (
+  domain     TEXT PRIMARY KEY,
+  site       TEXT NOT NULL,
+  cert       TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  added_by   TEXT NOT NULL DEFAULT ''
+) WITHOUT ROWID;
+CREATE INDEX site_domains_site ON site_domains(site);
+`,
 }

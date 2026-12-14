@@ -31,6 +31,9 @@ const (
 	LevelElevated
 	// LevelRoot: only a local root process (the rescue CLI).
 	LevelRoot
+	// LevelToken: an API token (the remote API at /papi/), never a
+	// session. Methods at this level check the token's own limits.
+	LevelToken
 )
 
 // Meta is the per-request context the web tier attaches to a call.
@@ -38,6 +41,8 @@ type Meta struct {
 	Ticket    string
 	ClientIP  string
 	UserAgent string
+	// APIKey is the bearer token of a remote API call.
+	APIKey string
 }
 
 // Session is a resolved, live session.
@@ -57,6 +62,22 @@ type Call struct {
 	Meta
 	PeerUID uint32
 	Session *Session
+	// Token is set instead of Session for LevelToken methods.
+	Token *TokenCaller
+}
+
+// TokenCaller is a live API token. Sites are the websites it may change
+// (empty: every website).
+type TokenCaller struct {
+	ID    int64
+	Name  string
+	Sites []string
+}
+
+// TokenAuthenticator turns an API key into a live token. The core
+// implements it beside Authenticator.
+type TokenAuthenticator interface {
+	AuthenticateToken(ctx context.Context, m Meta) (*TokenCaller, error)
 }
 
 // Authenticator turns a ticket into a live session or ErrUnauthorized.
@@ -187,6 +208,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Ticket:    r.Header.Get(hdrTicket),
 			ClientIP:  r.Header.Get(hdrClientIP),
 			UserAgent: r.Header.Get(hdrUA),
+			APIKey:    r.Header.Get(hdrAPIKey),
 		},
 		PeerUID: p.uid,
 	}
@@ -194,6 +216,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 2. Does the caller hold what this method demands?
 	switch m.level {
 	case LevelPeer:
+	case LevelToken:
+		ta, ok := s.auth.(TokenAuthenticator)
+		if !ok {
+			writeErr(w, ErrUnauthorized)
+			return
+		}
+		tok, err := ta.AuthenticateToken(r.Context(), c.Meta)
+		if err != nil {
+			s.fail(w, name, err)
+			return
+		}
+		c.Token = tok
 	case LevelRoot:
 		if !s.dev && p.uid != 0 {
 			writeErr(w, ErrForbidden)

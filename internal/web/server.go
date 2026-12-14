@@ -39,9 +39,11 @@ type Server struct {
 
 	limAll  *limiter // every request
 	limAuth *limiter // sign-in and other secret-guessing endpoints
+	limAPI  *limiter // the remote API (/papi/)
 	probes  *probeReporter
 	static  http.Handler
 	api     http.Handler
+	papi    http.Handler
 	xorigin *http.CrossOriginProtection
 }
 
@@ -170,6 +172,7 @@ func New(core *rpc.Client, cfg *rpc.WebConfig, dev bool, log *slog.Logger) (*Ser
 		cookieGate:    "__Host-vp_g",
 		limAll:        newLimiter(40, 160),
 		limAuth:       newLimiter(10.0/60, 10),
+		limAPI:        newLimiter(5, 30),
 		probes:        newProbeReporter(core),
 		static:        static,
 		xorigin:       http.NewCrossOriginProtection(),
@@ -179,13 +182,14 @@ func New(core *rpc.Client, cfg *rpc.WebConfig, dev bool, log *slog.Logger) (*Ser
 		s.cookieSession, s.cookieGate = "vp_s", "vp_g"
 	}
 	s.api = s.routes()
+	s.papi = s.papiRoutes()
 	return s, nil
 }
 
 // Background starts the periodic work: reporting probes to the core and
 // sweeping idle rate-limit buckets.
 func (s *Server) Background(ctx context.Context) {
-	go s.probes.run(ctx, s.limAll, s.limAuth)
+	go s.probes.run(ctx, s.limAll, s.limAuth, s.limAPI)
 }
 
 // clientIP returns the peer address in canonical form: IPv4-mapped
@@ -293,6 +297,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, papiPrefix) && s.servePAPI(w, r, ip, now) {
 		return
 	}
 	gc, err := r.Cookie(s.cookieGate)

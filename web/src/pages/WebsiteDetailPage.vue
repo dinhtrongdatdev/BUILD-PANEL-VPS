@@ -15,6 +15,7 @@ import { useNow } from '../composables/useNow'
 import { usePolling } from '../composables/usePolling'
 import { toast } from '../state/toast'
 import { dateTime } from '../utils/format'
+import SiteCustomDomains from './websites/SiteCustomDomains.vue'
 import SiteDanger from './websites/SiteDanger.vue'
 import SiteNginx from './websites/SiteNginx.vue'
 import SitePhpCard from './websites/SitePhpCard.vue'
@@ -23,14 +24,15 @@ import SiteSsl from './websites/SiteSsl.vue'
 import SiteSslBadge from './websites/SiteSslBadge.vue'
 import { KINDS, siteLink } from './websites/shared'
 
-// One website (/websites/<name>): tabs Tổng quan, SSL, Cấu hình nginx and
-// Nhật ký (?tab=ssl|nginx|logs). ?issue=1 with the SSL tab opens the Let's Encrypt dialog
+// One website (/websites/<name>): tabs Tổng quan, SSL, Tên miền khách, Cấu hình nginx and
+// Nhật ký (?tab=ssl|customers|nginx|logs). ?issue=1 with the SSL tab opens the Let's Encrypt dialog
 // once (from "Xin SSL miễn phí ngay" after creating the site).
 
-type TabId = 'overview' | 'ssl' | 'nginx' | 'logs'
+type TabId = 'overview' | 'ssl' | 'customers' | 'nginx' | 'logs'
 const TABS: { id: TabId; label: string }[] = [
   { id: 'overview', label: 'Tổng quan' },
   { id: 'ssl', label: 'SSL' },
+  { id: 'customers', label: 'Tên miền khách' },
   { id: 'nginx', label: 'Cấu hình nginx' },
   { id: 'logs', label: 'Nhật ký' },
 ]
@@ -382,6 +384,10 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
           @refresh="refresh"
           @consumed="onAutoIssueConsumed"
         />
+      </div>
+
+      <div v-if="tab === 'customers'" id="sitepanel-customers" role="tabpanel" aria-labelledby="sitetab-customers">
+        <SiteCustomDomains :key="`customers-${site.name}`" :site="site" :now="now" />
       </div>
 
       <div v-if="tab === 'nginx'" id="sitepanel-nginx" role="tabpanel" aria-labelledby="sitetab-nginx">

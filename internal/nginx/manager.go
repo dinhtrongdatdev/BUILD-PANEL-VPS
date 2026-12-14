@@ -275,6 +275,10 @@ func SiteFile(name string) string { return filepath.Join(SitesDir, name+".conf")
 // SiteCertDir is where a site's certificate lives.
 func SiteCertDir(name string) string { return filepath.Join(CertDir, name) }
 
+// CustomCertDir is where a customer's name attached through the API keeps
+// its own certificate. "_custom" cannot be a site name.
+func CustomCertDir(domain string) string { return CertDir + "/_custom/" + domain }
+
 // AccessLog and ErrorLog of a site.
 func AccessLog(name string) string { return filepath.Join(LogDir, name+".access.log") }
 func ErrorLog(name string) string  { return filepath.Join(LogDir, name+".error.log") }

@@ -155,6 +155,8 @@ func TestEveryPrivilegedMethodNeedsASession(t *testing.T) {
 		rpc.MServiceLogs, rpc.MServiceConfig, rpc.MServiceConfigSet, rpc.MServiceUninstall,
 		rpc.MPMA, rpc.MPMAInstall, rpc.MPMASettings, rpc.MPMAUninstall,
 		rpc.MTermOpen, rpc.MTermList, rpc.MTermClose,
+		rpc.MSitesCustomList, rpc.MSitesCustomAdd, rpc.MSitesCustomRemove, rpc.MSitesCustomSSL,
+		rpc.MAPITokensList, rpc.MAPITokensCreate, rpc.MAPITokensRevoke,
 	} {
 		if open[name] {
 			t.Fatalf("%s must not be open", name)

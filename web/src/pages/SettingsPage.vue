@@ -21,6 +21,7 @@ import { confirmDialog } from '../state/confirm'
 import { refreshSession, session } from '../state/session'
 import { toast, toastError } from '../state/toast'
 import { dateTime, timeAgo, userAgentShort } from '../utils/format'
+import ApiTokens from './settings/ApiTokens.vue'
 import PanelUpdate from './settings/PanelUpdate.vue'
 import RootPassword from './settings/RootPassword.vue'
 
@@ -31,12 +32,13 @@ const now = useNow()
 // The old anchors still work: /settings#cap-nhat (from "Giám sát") opens the
 // update tab, /settings#mat-khau-root the server tab.
 
-type TabId = 'update' | 'account' | 'sessions' | 'server'
+type TabId = 'update' | 'account' | 'sessions' | 'api' | 'server'
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'update', label: 'Cập nhật' },
   { id: 'account', label: 'Tài khoản' },
   { id: 'sessions', label: 'Phiên đăng nhập' },
+  { id: 'api', label: 'API' },
   { id: 'server', label: 'Máy chủ' },
 ]
 
@@ -483,6 +485,11 @@ onMounted(() => {
           </table>
         </div>
       </BaseCard>
+    </div>
+
+    <!-- Remote API tokens -->
+    <div v-if="tab === 'api'" id="tabpanel-api" class="tabpanel" role="tabpanel" aria-labelledby="tab-api">
+      <ApiTokens />
     </div>
 
     <!-- The server's root account (not the panel's) -->
