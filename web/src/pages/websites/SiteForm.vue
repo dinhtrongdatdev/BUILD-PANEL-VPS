@@ -16,6 +16,7 @@ import {
   DEFAULT_CACHE_MINUTES,
   DEFAULT_TIMEOUT_SEC,
   derivedName,
+  wildcardBase,
   MAX_BODY_MB,
   MAX_DOMAINS,
   MAX_TIMEOUT_SEC,
@@ -49,13 +50,13 @@ const isPhp = computed(() => props.form.kind === 'php')
 
 const domainHint = computed(
   () =>
-    `Mỗi dòng một tên miền, dòng đầu là tên miền chính (tối đa ${MAX_DOMAINS}). Muốn có cả www thì thêm dòng www.… Không hỗ trợ wildcard (*.example.com).`,
+    `Mỗi dòng một tên miền, dòng đầu là tên miền chính (tối đa ${MAX_DOMAINS}). Muốn có cả www thì thêm dòng www.… Wildcard (*.example.com) nhận mọi tên miền con, dùng với chứng chỉ tải lên (ví dụ Cloudflare Origin CA).`,
 )
 
 // ---- static: the folder, picked with the file browser ----
 
 const picking = ref(false)
-const defaultRoot = computed(() => `${FILE_ROOT}/${mainDomain.value || 'example.com'}`)
+const defaultRoot = computed(() => `${FILE_ROOT}/${wildcardBase(mainDomain.value) || 'example.com'}`)
 const pickerStart = computed(() => {
   const r = cleanPath(props.form.root)
   return r && isInRoot(r) ? r : FILE_ROOT

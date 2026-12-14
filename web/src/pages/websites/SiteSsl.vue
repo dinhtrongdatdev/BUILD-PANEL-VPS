@@ -14,7 +14,7 @@ import AppJobStrip from '../apps/AppJobStrip.vue'
 import JobDialog from '../database/JobDialog.vue'
 import DomainCheckList from './DomainCheckList.vue'
 import type { DomainItem } from './form'
-import { certState, covers, issuerText, isSslRunning, settingsOf, uncovered } from './shared'
+import { certState, covers, issuerText, isSslRunning, settingsOf, uncovered, wildcardOf } from './shared'
 import SslIssueDialog from './SslIssueDialog.vue'
 import SslUploadDialog from './SslUploadDialog.vue'
 
@@ -45,6 +45,8 @@ const st = computed(() => certState(cert.value, props.now))
 const running = computed(() => isSslRunning(props.site))
 const missing = computed(() => uncovered(props.site))
 const isLe = computed(() => cert.value.mode === 'letsencrypt')
+/** Let's Encrypt gives "*." names through DNS only, which the panel does not do */
+const wildcard = computed(() => wildcardOf(props.site))
 /** the DNS and port 80 requirements are worth showing */
 const explain = computed(() => !st.value.has || !!cert.value.last_error || missing.value.length > 0)
 const items = computed<DomainItem[]>(() =>
@@ -62,7 +64,8 @@ watch(
   () => props.autoIssue,
   (want) => {
     if (!want) return
-    if (!running.value) issuing.value = true
+    if (wildcard.value) uploading.value = true
+    else if (!running.value) issuing.value = true
     emit('consumed')
   },
   { immediate: true },
@@ -177,8 +180,12 @@ async function toggle(field: Switch, e: Event): Promise<void> {
           <div class="nocert-text">
             <p class="nocert-title">Website chưa có chứng chỉ SSL</p>
             <p>
-              Website đang chạy bằng HTTP: trình duyệt báo “Không bảo mật” và dữ liệu đi qua mạng không được mã hoá. Xin
-              chứng chỉ Let's Encrypt miễn phí (panel tự gia hạn) hoặc tải lên chứng chỉ bạn đã có.
+              Website đang chạy bằng HTTP: trình duyệt báo “Không bảo mật” và dữ liệu đi qua mạng không được mã hoá.
+              {{
+                wildcard
+                  ? 'Tải lên chứng chỉ bạn đã có.'
+                  : "Xin chứng chỉ Let's Encrypt miễn phí (panel tự gia hạn) hoặc tải lên chứng chỉ bạn đã có."
+              }}
             </p>
           </div>
         </div>
@@ -262,7 +269,14 @@ async function toggle(field: Switch, e: Event): Promise<void> {
           </p>
         </AlertBox>
 
-        <div v-if="explain" class="req">
+        <AlertBox v-if="wildcard" tone="info">
+          Website có tên miền wildcard <code>{{ wildcard }}</code>: Let's Encrypt chỉ cấp loại này qua DNS, panel chưa hỗ
+          trợ. Hãy tải lên chứng chỉ phủ cả <code>{{ wildcard }}</code>. Website chạy sau Cloudflare (đám mây cam): tạo
+          chứng chỉ miễn phí ở Cloudflare → SSL/TLS → Origin Server → Create Certificate, hạn tới 15 năm, rồi bật chế độ
+          SSL Full (strict).
+        </AlertBox>
+
+        <div v-else-if="explain" class="req">
           <p class="req-title">Để Let's Encrypt cấp được chứng chỉ (kiểm tra HTTP-01):</p>
           <ul class="req-list">
             <li>mọi tên miền của website trỏ về VPS này (bản ghi A/AAAA);</li>
@@ -276,6 +290,7 @@ async function toggle(field: Switch, e: Event): Promise<void> {
 
         <div class="ssl-actions">
           <BaseButton
+            v-if="!wildcard"
             :variant="!st.has || missing.length || cert.last_error || st.tone !== 'ok' ? 'primary' : 'secondary'"
             :disabled="running"
             @click="issuing = true"
@@ -283,7 +298,7 @@ async function toggle(field: Switch, e: Event): Promise<void> {
             <template #icon><AppIcon :name="isLe ? 'refresh' : 'lock'" :size="14" /></template>
             {{ isLe ? 'Xin lại chứng chỉ' : "Xin chứng chỉ Let's Encrypt" }}
           </BaseButton>
-          <BaseButton :disabled="running" @click="uploading = true">
+          <BaseButton :variant="wildcard ? 'primary' : 'secondary'" :disabled="running" @click="uploading = true">
             <template #icon><AppIcon name="upload" :size="14" /></template>
             Tải lên chứng chỉ
           </BaseButton>

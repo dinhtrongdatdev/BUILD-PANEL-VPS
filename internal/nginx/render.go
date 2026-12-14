@@ -234,6 +234,24 @@ func ValidName(s string) error {
 	return nil
 }
 
+// NormalizeSiteDomain is NormalizeDomain for a site's own names, which may
+// also be one-level wildcards ("*.example.com"): nginx serves them, and the
+// certificate is uploaded (Let's Encrypt gives wildcards through DNS only).
+func NormalizeSiteDomain(d string) (string, error) {
+	t := strings.ToLower(strings.TrimSpace(d))
+	if !strings.HasPrefix(t, "*.") {
+		return NormalizeDomain(d)
+	}
+	n, err := NormalizeDomain(t[2:])
+	if err != nil {
+		return "", fmt.Errorf("tên miền wildcard không hợp lệ: %s", t)
+	}
+	return "*." + n, nil
+}
+
+// IsWildcard tells a "*.example.com" name.
+func IsWildcard(d string) bool { return strings.HasPrefix(d, "*.") }
+
 // NormalizeDomain lowercases and checks one host name. Internationalised
 // names must be given in their xn-- form. Wildcards are refused: HTTP-01
 // cannot validate them.
@@ -317,7 +335,7 @@ func (s Site) Normalize() (Site, error) {
 	seen := map[string]bool{}
 	var doms []string
 	for _, d := range s.Domains {
-		n, err := NormalizeDomain(d)
+		n, err := NormalizeSiteDomain(d)
 		if err != nil {
 			return s, err
 		}

@@ -82,10 +82,23 @@ export function uncovered(site: Site): string[] {
   return site.domains.filter((d) => !covers(site.cert.domains, d))
 }
 
-/** https:// when the certificate covers the name, http:// otherwise. */
-export function siteLink(site: Site, domain = site.domains[0] ?? ''): string {
-  const https = !!site.cert.mode && covers(site.cert.domains, domain)
-  return `${https ? 'https' : 'http'}://${domain}`
+export const isWildcard = (domain: string): boolean => domain.startsWith('*.')
+
+/** The site's first "*." name, "" when it has none. */
+export const wildcardOf = (site: Site): string => site.domains.find(isWildcard) ?? ''
+
+/**
+ * https:// when the certificate covers the name, http:// otherwise. The
+ * default is the first name that is not a wildcard; a wildcard opens www.
+ * under it, which it serves.
+ */
+export function siteLink(
+  site: Site,
+  domain = site.domains.find((d) => !isWildcard(d)) ?? site.domains[0] ?? '',
+): string {
+  const host = isWildcard(domain) ? `www.${domain.slice(2)}` : domain
+  const https = !!site.cert.mode && covers(site.cert.domains, host)
+  return `${https ? 'https' : 'http'}://${host}`
 }
 
 export const isSslRunning = (site: Site): boolean => site.job?.state === 'running'

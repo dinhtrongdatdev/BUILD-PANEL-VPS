@@ -28,7 +28,8 @@ func TestSites(t *testing.T) {
 	}
 	for name, bad := range map[string]rpc.SiteSettings{
 		"no domain":       {Kind: "static"},
-		"wildcard":        {Domains: []string{"*.a.com"}, Kind: "static"},
+		"wildcard TLD":    {Domains: []string{"*.com"}, Kind: "static"},
+		"two wildcards":   {Domains: []string{"*.*.a.com"}, Kind: "static"},
 		"root outside":    {Domains: []string{"b.com"}, Kind: "static", Root: "/etc"},
 		"bad upstream":    {Domains: []string{"b.com"}, Kind: "proxy", Upstream: "file:///etc/passwd"},
 		"unknown project": {Domains: []string{"b.com"}, Kind: "project", Project: "nope"},
@@ -80,6 +81,51 @@ func TestSites(t *testing.T) {
 		t.Fatal("deleted site still there")
 	}
 }
+
+// A site may hold "*.example.com" (SaaS subdomains behind Cloudflare): it
+// takes an uploaded certificate, Let's Encrypt is refused up front.
+func TestWildcardSite(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	c := h.core
+	call := &rpc.Call{Meta: rpc.Meta{ClientIP: "203.0.113.1"}}
+	s, err := c.sitesCreate(ctx, call, &rpc.SiteSettings{Domains: []string{"*.App.example.com", "app.example.com"}, Kind: "static"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Name != "wildcard-app-example-com" || s.Root != "/www/wwwroot/wildcard.app.example.com" ||
+		len(s.Domains) != 2 || s.Domains[0] != "*.app.example.com" {
+		t.Fatalf("defaults: %+v", s)
+	}
+	v, err := c.sitesNginx(ctx, call, &rpc.SiteNameReq{Name: s.Name})
+	if err != nil || !strings.Contains(v.Generated, "server_name *.app.example.com app.example.com;") {
+		t.Fatalf("nginx: %v\n%s", err, v.Generated)
+	}
+	if _, err := c.sitesSSL(ctx, call, &rpc.SiteSSLReq{Name: s.Name, Mode: "letsencrypt", AgreeTOS: true}); err == nil ||
+		!strings.Contains(err.Error(), "wildcard") {
+		t.Fatalf("Let's Encrypt for a wildcard: %v", err)
+	}
+	if err := c.issueCert(ctx, nopLog{}, s.Name, "", ""); err == nil || !strings.Contains(err.Error(), "wildcard") {
+		t.Fatalf("renewal for a wildcard: %v", err)
+	}
+	cert, key, _ := acme.SelfSigned([]string{"app.example.com", "*.app.example.com"})
+	res, err := c.sitesSSL(ctx, call, &rpc.SiteSSLReq{Name: s.Name, Mode: "custom", Cert: string(cert), Key: string(key)})
+	if err != nil || res.Site.Cert.Mode != "custom" {
+		t.Fatalf("upload: %+v %v", res, err)
+	}
+	// The exact name is still free for another site; the wildcard is not.
+	if _, err := c.sitesCreate(ctx, call, &rpc.SiteSettings{Domains: []string{"*.app.example.com"}, Kind: "static", Name: "dup"}); err == nil {
+		t.Fatal("a wildcard was given to two sites")
+	}
+	if _, err := c.sitesCreate(ctx, call, &rpc.SiteSettings{Domains: []string{"shop.app.example.com"}, Kind: "static"}); err != nil {
+		t.Fatalf("an exact name under the wildcard: %v", err)
+	}
+}
+
+type nopLog struct{}
+
+func (nopLog) Printf(string, ...any)       {}
+func (nopLog) Write(p []byte) (int, error) { return len(p), nil }
 
 func TestSiteNginxConfig(t *testing.T) {
 	h := newHarness(t)

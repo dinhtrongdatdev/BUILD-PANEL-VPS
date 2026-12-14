@@ -17,6 +17,7 @@ import {
   type SitePreset,
 } from './form'
 import SiteForm from './SiteForm.vue'
+import { wildcardOf } from './shared'
 
 // "Thêm website" (also "Gắn tên miền" on a Go project, with the kind and the
 // project chosen already). Once created, the dialog offers the free
@@ -48,6 +49,8 @@ watch(
     created.value = null
   },
 )
+
+const createdWildcard = computed(() => (created.value ? wildcardOf(created.value) : ''))
 
 const createdItems = computed<DomainItem[]>(() =>
   (created.value?.domains ?? []).map((d) => ({ input: d, domain: d, error: '', converted: false })),
@@ -120,8 +123,14 @@ function close(): void {
       <section class="offer" :aria-labelledby="`${sslId}-title`">
         <span class="offer-icon" aria-hidden="true"><AppIcon name="lock" :size="20" /></span>
         <div class="offer-text">
-          <h3 :id="`${sslId}-title`" class="offer-title">Bật HTTPS miễn phí</h3>
-          <p>
+          <h3 :id="`${sslId}-title`" class="offer-title">
+            {{ createdWildcard ? 'Bật HTTPS' : 'Bật HTTPS miễn phí' }}
+          </h3>
+          <p v-if="createdWildcard">
+            Tên miền wildcard {{ createdWildcard }} cần chứng chỉ tải lên (Let's Encrypt chỉ cấp loại này qua DNS). Sau
+            Cloudflare: dùng chứng chỉ Origin CA miễn phí của Cloudflare.
+          </p>
+          <p v-else>
             Let's Encrypt cấp chứng chỉ trong khoảng một phút và panel tự gia hạn trước khi hết hạn. Điều kiện: mọi tên
             miền đã trỏ về VPS này.
           </p>
@@ -140,8 +149,8 @@ function close(): void {
       <template v-else>
         <BaseButton @click="emit('done', created, false)">Để sau</BaseButton>
         <BaseButton :id="sslId" variant="primary" @click="emit('done', created, true)">
-          <template #icon><AppIcon name="lock" :size="14" /></template>
-          Xin SSL miễn phí ngay
+          <template #icon><AppIcon :name="createdWildcard ? 'upload' : 'lock'" :size="14" /></template>
+          {{ createdWildcard ? 'Tải lên chứng chỉ' : 'Xin SSL miễn phí ngay' }}
         </BaseButton>
       </template>
     </template>

@@ -303,7 +303,14 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
                 <dd>
                   <ul class="domains">
                     <li v-for="(d, i) in site.domains" :key="d">
-                      <a :href="siteLink(site, d)" target="_blank" rel="noopener noreferrer" class="domain-link">
+                      <span v-if="d.startsWith('*.')" class="domain-wild">{{ d }}</span>
+                      <a
+                        v-else
+                        :href="siteLink(site, d)"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="domain-link"
+                      >
                         {{ d }}
                         <AppIcon name="external" :size="12" />
                         <span class="sr-only">(mở trong thẻ mới)</span>

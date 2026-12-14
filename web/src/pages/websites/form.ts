@@ -187,7 +187,13 @@ const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/
 
 function domainError(d: string): string {
   if (d.length > 253) return 'Tên miền quá dài.'
-  if (d.startsWith('*.')) return "Không hỗ trợ tên miền wildcard (*.): Let's Encrypt chỉ cấp loại này qua DNS."
+  if (d.startsWith('*.')) {
+    const rest = d.slice(2)
+    if (rest.startsWith('*.') || rest.split('.').length < 2) {
+      return 'Wildcard có dạng *.example.com: một dấu * ở đầu, sau đó là tên miền.'
+    }
+    return domainError(rest)
+  }
   if (IPV4.test(d) || d.includes(':')) return 'Đây là địa chỉ IP hoặc có port; cần một tên miền.'
   const labels = d.split('.')
   if (labels.length < 2) return 'Thiếu phần đuôi của tên miền (ví dụ .com, .vn).'
@@ -225,9 +231,10 @@ export function parseDomains(text: string): DomainItem[] {
     if (!d) continue
     let converted = false
     if (NON_ASCII.test(d)) {
-      const ascii = toAscii(d)
+      const wild = d.startsWith('*.') ? '*.' : ''
+      const ascii = toAscii(d.slice(wild.length))
       if (ascii) {
-        d = ascii
+        d = wild + ascii
         converted = true
       }
     }
@@ -239,9 +246,12 @@ export function parseDomains(text: string): DomainItem[] {
   return out
 }
 
+/** "*.example.com" -> "wildcard.example.com", as the server names a wildcard site's folder. */
+export const wildcardBase = (domain: string): string => domain.replace(/^\*\./, 'wildcard.')
+
 /** The name the server makes from the first domain: "www.example.com" -> "www-example-com". */
 export function derivedName(domain: string): string {
-  return domain
+  return wildcardBase(domain)
     .replace(/\./g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 63)

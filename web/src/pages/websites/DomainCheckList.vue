@@ -34,8 +34,11 @@ const states = shallowRef<Record<string, State>>({})
 let timer: number | undefined
 let alive = true
 
+/** what is looked up for a name: a wildcard is checked through one name under it */
+const probe = (d: string): string => (d.startsWith('*.') ? `www.${d.slice(2)}` : d)
+
 /** the names worth asking about */
-const checkable = computed(() => props.items.filter((i) => !i.error && i.domain).map((i) => i.domain))
+const checkable = computed(() => props.items.filter((i) => !i.error && i.domain).map((i) => probe(i.domain)))
 
 function set(domain: string, st: State): void {
   if (!alive || !checkable.value.includes(domain)) return
@@ -93,7 +96,7 @@ interface View {
 
 function view(item: DomainItem): View {
   if (item.error) return { tone: 'danger', icon: 'x-circle', text: item.error }
-  const st = states.value[item.domain]
+  const st = states.value[probe(item.domain)]
   if (!st || st.kind === 'pending' || st.kind === 'loading')
     return { tone: 'muted', icon: null, text: 'đang kiểm tra DNS…' }
   if (st.kind === 'failed') return { tone: 'muted', icon: 'info', text: `không kiểm tra được: ${st.message}` }

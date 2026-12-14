@@ -157,7 +157,7 @@ func (c *Core) normalizeSite(ctx context.Context, s rpc.SiteSettings, existing s
 		if strings.TrimSpace(d) == "" {
 			continue
 		}
-		n, err := nginx.NormalizeDomain(d)
+		n, err := nginx.NormalizeSiteDomain(d)
 		if err != nil {
 			return s, rpc.Invalid(err.Error())
 		}
@@ -170,10 +170,13 @@ func (c *Core) normalizeSite(ctx context.Context, s rpc.SiteSettings, existing s
 		return s, rpc.Invalid("Cần từ 1 đến 30 tên miền")
 	}
 	s.Domains = doms
+	// "*.example.com" names the site wildcard-example-com, its folder
+	// wildcard.example.com.
+	base := strings.Replace(doms[0], "*", "wildcard", 1)
 	if existing != "" {
 		s.Name = existing
 	} else if s.Name == "" {
-		s.Name = strings.Trim(strings.ReplaceAll(doms[0], ".", "-"), "-")
+		s.Name = strings.Trim(strings.ReplaceAll(base, ".", "-"), "-")
 		if len(s.Name) > 63 {
 			s.Name = strings.Trim(s.Name[:63], "-")
 		}
@@ -190,12 +193,12 @@ func (c *Core) normalizeSite(ctx context.Context, s rpc.SiteSettings, existing s
 	switch s.Kind {
 	case nginx.KindStatic:
 		if strings.TrimSpace(s.Root) == "" {
-			s.Root = nginx.WebRoot + "/" + doms[0]
+			s.Root = nginx.WebRoot + "/" + base
 		}
 		s.Upstream, s.Project = "", ""
 	case nginx.KindPHP:
 		if strings.TrimSpace(s.Root) == "" {
-			s.Root = nginx.WebRoot + "/" + doms[0]
+			s.Root = nginx.WebRoot + "/" + base
 		}
 		s.Upstream, s.Project, s.Streaming = "", "", false
 		if !phprt.ValidMinor(s.PHP) {
@@ -638,6 +641,9 @@ func (c *Core) sitesSSL(ctx context.Context, call *rpc.Call, req *rpc.SiteSSLReq
 		if email != "" && !reEmail.MatchString(email) {
 			return nil, rpc.Invalid("Email không hợp lệ")
 		}
+		if w := wildcardOf(r.s.Domains); w != "" {
+			return nil, rpc.Invalid(errWildcardLE(w))
+		}
 		name := r.s.Name
 		j, err := c.jobs.Start("ssl", certJobKeyBase+name, "Chứng chỉ SSL cho "+r.s.Domains[0],
 			func(ctx context.Context, log jobs.Log) error { return c.issueCert(ctx, log, name, email, "") },
@@ -696,10 +702,32 @@ func (c *Core) sitesSSL(ctx context.Context, call *rpc.Call, req *rpc.SiteSSLReq
 	return nil, rpc.Invalid("Chế độ SSL phải là letsencrypt, custom hoặc none")
 }
 
+// wildcardOf returns the first "*." name of domains, "" when there is none.
+func wildcardOf(domains []string) string {
+	for _, d := range domains {
+		if nginx.IsWildcard(d) {
+			return d
+		}
+	}
+	return ""
+}
+
+// errWildcardLE says why Let's Encrypt is not offered for a wildcard name.
+func errWildcardLE(w string) string {
+	return "Website có tên miền wildcard " + w + ": Let's Encrypt chỉ cấp loại này qua DNS, panel chưa hỗ trợ. " +
+		"Hãy tải lên chứng chỉ phủ " + w + " (ví dụ Cloudflare Origin CA)"
+}
+
 // issueCert obtains (or renews) a site's certificate and installs it.
 func (c *Core) issueCert(ctx context.Context, log jobs.Log, name, email, replaces string) error {
 	r, err := c.loadSite(ctx, name)
 	if err != nil {
+		return err
+	}
+	if w := wildcardOf(r.s.Domains); w != "" {
+		err := errors.New(errWildcardLE(w))
+		r.cert.LastError, r.cert.LastTry = err.Error(), c.now().Unix()
+		_ = c.saveCert(ctx, name, r.cert)
 		return err
 	}
 	log.Printf("Xin chứng chỉ cho %s từ %s", strings.Join(r.s.Domains, ", "), c.acme.DirURL)
