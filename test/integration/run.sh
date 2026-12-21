@@ -532,6 +532,13 @@ RS="$(papi GET /api/redis)"
 expect "Redis is running"                          '"running":true' "$RS"
 expect "it is the official build"                  "redis.io" "$(vsh 'apt-cache policy redis-server | grep -m1 -A1 "\*\*\*"')"
 expect "patch updates come automatically"          "site=packages.redis.io" "$(vps cat /etc/apt/apt.conf.d/52vpanel-redis)"
+# Redis revoked its key in 2026-12: a server that still trusts another key
+# than the current one gets it replaced when the panel starts.
+rkey() { vsh 'gpg --show-keys --with-colons /etc/apt/keyrings/redis.gpg 2>/dev/null | grep -m1 ^fpr'; }
+vsh 'cp /etc/apt/keyrings/mariadb.gpg /etc/apt/keyrings/redis.gpg && systemctl restart vpanel-core'
+for _ in $(seq 1 30); do [[ "$(rkey)" == *7D18B3118601AE8E7164060C1DAFBC586C45B649* ]] && break; sleep 1; done
+expect "a revoked repository key is replaced"      "7D18B3118601AE8E7164060C1DAFBC586C45B649" "$(rkey)"
+for _ in $(seq 1 30); do [[ "$(papi GET /api/redis)" == *'"running":true'* ]] && break; sleep 1; done
 RPW="$(grep -oE '"password":"[^"]+"' <<<"$RS" | cut -d'"' -f4)"
 CLI="$(vsh 'command -v redis-cli || command -v valkey-cli')"
 expect "it listens on loopback only"               "127.0.0.1:6379" "$(vsh 'ss -ltnH sport = :6379')"
@@ -944,7 +951,7 @@ expect "with its package, in production mode"      "1m production" "$(vsh "curl 
 expect "the app cannot change its own code"        "refused" "$(vsh "curl -s -m 5 'http://127.0.0.1:8096/write?path=/www/wwwroot/nodeapp/server.js'")"
 expect "nor its packages"                          "refused" "$(vsh "curl -s -m 5 'http://127.0.0.1:8096/write?path=/www/wwwroot/nodeapp/node_modules/x'")"
 expect "but writes its data folder"                "written" "$(vsh "curl -s -m 5 'http://127.0.0.1:8096/write?path=/www/wwwroot/nodeapp/data/x'")"
-check  "its processes are not taken for intruders" health_has '"key":"sec:app:nodeapp","group":"security","where":"Project nodeapp","title":"Không có dấu hiệu bất thường","level":"ok"'
+check  "its processes are not taken for intruders ($(papi GET /api/health | grep -oE '"key":"sec:app:nodeapp".{0,300}'))" health_has '"key":"sec:app:nodeapp","group":"security","where":"Project nodeapp","title":"Không có dấu hiệu bất thường","level":"ok"'
 vsh 'kill -9 "$(systemctl show -p MainPID --value vpanel-app-nodeapp)"'
 sleep 2
 for _ in $(seq 1 20); do vsh "curl -s -m 2 http://127.0.0.1:8096/" | grep -q 'node ok' && break; sleep 1; done
@@ -971,6 +978,7 @@ expect "the build line works, as the project's user" "app-cmdapp" "$(vps stat -c
 papi POST /api/projects/cmdapp/action '{"action":"start"}' >/dev/null
 for _ in $(seq 1 20); do vsh "curl -s -m 2 http://127.0.0.1:8097/" | grep -q 'cmd ok' && break; sleep 1; done
 expect "the command runs, with \$PORT filled in"   "cmd ok 8097" "$(vsh "curl -s -m 5 http://127.0.0.1:8097/; journalctl -u vpanel-app-cmdapp -n 20 --no-pager -o cat | tail -c 600")"
+check  "nor is it taken for an intruder"           health_has '"key":"sec:app:cmdapp","group":"security","where":"Project cmdapp","title":"Không có dấu hiệu bất thường","level":"ok"'
 expect "a Node.js version in use cannot be removed" 'nodeapp' "$(papi POST /api/node/uninstall '{"version":"24"}')"
 expect "Node.js changes are audited"               'node.install' "$(api '/api/audit?q=node')"
 

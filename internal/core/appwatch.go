@@ -14,7 +14,6 @@ import (
 
 	"vpanel/internal/goapp"
 	"vpanel/internal/health"
-	"vpanel/internal/nodert"
 	"vpanel/internal/procwatch"
 	"vpanel/internal/pyrt"
 	"vpanel/internal/rpc"
@@ -99,11 +98,9 @@ func (c *Core) ownProgram(s rpc.ProjectSettings) func(exe string) bool {
 	case goapp.RuntimePython:
 		return func(exe string) bool { return strings.HasPrefix(exe, pyrt.PythonDir+"/") }
 	case goapp.RuntimeNode:
-		if s.Start != goapp.StartShell {
-			return func(exe string) bool { return strings.HasPrefix(exe, nodert.Dir+"/") }
-		}
-		// A typed command may run anything installed on the server or built
-		// in the project's folder. None of that can be written while the app
+		// A typed command, like a script of package.json (sh, then node),
+		// may run anything installed on the server or built in the
+		// project's folder. None of that can be written while the app
 		// runs; a program in a folder it may write, or in /tmp, was put
 		// there by the app.
 		dir := c.apps.ExecPath(s.Dir)

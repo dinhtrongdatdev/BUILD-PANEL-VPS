@@ -122,6 +122,36 @@ func (m *Manager) fetch(ctx context.Context, url string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(res.Body, 1<<20))
 }
 
+// keyPath is where AddRepo keeps a repository's key.
+func keyPath(name string) string { return filepath.Join("/etc/apt/keyrings", name+".gpg") }
+
+// RenewKey makes a repository AddRepo added before trust r's key and nothing
+// else, for one whose owner changed its key: the old one may have been
+// stolen. It reports whether it had to. When the new key cannot be fetched
+// the old one is removed all the same: apt then takes nothing from the
+// repository until this succeeds.
+func (m *Manager) RenewKey(ctx context.Context, log Log, r Repo) (bool, error) {
+	if _, err := os.Stat(filepath.Join("/etc/apt/sources.list.d", r.Name+".sources")); err != nil {
+		return false, nil // never added
+	}
+	file := keyPath(r.Name)
+	if _, err := os.Stat(file); err == nil && m.run.Has("gpg") {
+		home, err := os.MkdirTemp("", "vpanel-key-")
+		if err != nil {
+			return false, err
+		}
+		defer os.RemoveAll(home)
+		fps, err := m.fingerprints(ctx, home, file)
+		if err == nil && len(fps) == 1 && fps[0] == normFP(r.Fingerprint) {
+			return false, nil
+		}
+		if err := os.Remove(file); err != nil {
+			return false, err
+		}
+	}
+	return true, m.AddRepo(ctx, log, r)
+}
+
 // AddRepo installs the repository's key (after checking its fingerprint)
 // and its sources file. The key is bound to this repository only
 // (Signed-By), never trusted for others.
@@ -189,7 +219,7 @@ func (m *Manager) AddRepo(ctx context.Context, log Log, r Repo) error {
 		return lastErr
 	}
 	// apt wants a binary keyring for a .gpg file.
-	keyPath := filepath.Join(keyDir, r.Name+".gpg")
+	keyPath := keyPath(r.Name)
 	if bytes.HasPrefix(bytes.TrimSpace(key), []byte("-----BEGIN")) {
 		armored := filepath.Join(tmp, "key.asc")
 		if err := os.WriteFile(armored, key, 0o600); err != nil {

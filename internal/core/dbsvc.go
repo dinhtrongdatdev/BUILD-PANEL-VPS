@@ -637,3 +637,33 @@ func (c *Core) redisSettingsSet(ctx context.Context, call *rpc.Call, req *rpc.Re
 	}
 	return c.redis.Status(ctx, s), nil
 }
+
+// slogLines passes the progress of work nobody watches on to the panel's log.
+type slogLines struct{ c *Core }
+
+func (l slogLines) Printf(format string, a ...any) { l.c.log.Info(fmt.Sprintf(format, a...)) }
+func (l slogLines) Write(p []byte) (int, error)    { return len(p), nil }
+
+// renewRedisKey replaces the key of Redis's package repository on servers
+// where an earlier version of the panel installed the one Redis has since
+// revoked. Until that works it is tried again every hour.
+func (c *Core) renewRedisKey(ctx context.Context) {
+	if c.dev {
+		return
+	}
+	for {
+		done, err := c.redis.RenewKey(ctx, slogLines{c})
+		if err == nil {
+			if done {
+				c.record(ctx, nil, "redis.repo_key", "packages.redis.io", "thay khóa ký đã bị Redis thu hồi", true)
+			}
+			return
+		}
+		c.log.Warn("renew the Redis repository key", "err", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Hour):
+		}
+	}
+}

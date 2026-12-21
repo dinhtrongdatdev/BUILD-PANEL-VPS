@@ -322,6 +322,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	go c.watchUpdates(ctx)
 	go c.watchCerts(ctx)
 	go c.watchTerms(ctx)
+	go c.renewRedisKey(ctx)
 	// Projects from 0.2 move to the aaPanel-style layout.
 	c.migrateProjects(ctx)
 	// A firewall change that was never confirmed must not outlive its timer

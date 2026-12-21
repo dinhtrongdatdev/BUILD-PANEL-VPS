@@ -101,11 +101,34 @@ func (m *Manager) Installed(ctx context.Context) (string, bool) {
 	return v, ok
 }
 
-// Fingerprint of the Redis package signing key (packages.redis.io/gpg; the
-// same key is published on keyserver.ubuntu.com and keys.openpgp.org).
-const Fingerprint = "54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C"
+// Fingerprint of the Redis package signing key (packages.redis.io/keys/deb;
+// also in the README of github.com/redis/redis-debian and on
+// keyserver.ubuntu.com). In use since 2026-12-16: the key before it,
+// 54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C, was compromised and revoked.
+const Fingerprint = "7D18B3118601AE8E7164060C1DAFBC586C45B649"
 
 const repoURI = "https://packages.redis.io/deb"
+
+func repo(suite string) pkgs.Repo {
+	return pkgs.Repo{
+		Name:        "redis",
+		KeyURLs:     []string{"https://packages.redis.io/keys/deb"},
+		Fingerprint: Fingerprint,
+		URI:         repoURI,
+		Suite:       suite,
+		Components:  "main",
+	}
+}
+
+// RenewKey replaces the repository key an earlier version of the panel
+// installed, now that Redis has revoked it.
+func (m *Manager) RenewKey(ctx context.Context, log pkgs.Log) (bool, error) {
+	code := pkgs.Codename()
+	if !reCodename.MatchString(code) {
+		return false, nil
+	}
+	return m.pk.RenewKey(ctx, log, repo(code))
+}
 
 // Install installs the newest stable Redis from the official repository
 // and applies settings. Patch releases then come in automatically.
@@ -114,14 +137,7 @@ func (m *Manager) Install(ctx context.Context, log pkgs.Log, s Settings) error {
 	if !reCodename.MatchString(code) || !m.pk.Available(ctx, repoURI, code) {
 		return fmt.Errorf("kho chính thức của Redis chưa có bản cho Ubuntu %q", code)
 	}
-	if err := m.pk.AddRepo(ctx, log, pkgs.Repo{
-		Name:        "redis",
-		KeyURLs:     []string{"https://packages.redis.io/gpg"},
-		Fingerprint: Fingerprint,
-		URI:         repoURI,
-		Suite:       code,
-		Components:  "main",
-	}); err != nil {
+	if err := m.pk.AddRepo(ctx, log, repo(code)); err != nil {
 		return err
 	}
 	if err := pkgs.AutoUpdate("redis", "packages.redis.io"); err != nil {
