@@ -457,3 +457,96 @@ func TestRenderPythonUnit(t *testing.T) {
 		t.Fatal("chosen workers")
 	}
 }
+
+func nodeSettings() rpc.ProjectSettings {
+	return rpc.ProjectSettings{Name: "shop", Runtime: "node", Node: "24", Dir: "/www/wwwroot/shop", Port: 8200}
+}
+
+func TestValidateNode(t *testing.T) {
+	s := nodeSettings()
+	s.Python, s.Workers, s.Exec = "3.13", 4, "/www/wwwroot/x"
+	if err := Validate(&s, 2); err != nil {
+		t.Fatal(err)
+	}
+	if s.Start != StartScript || s.App != "start" || !s.AllowJIT || s.Python != "" || s.Workers != 0 || s.Exec != "" ||
+		len(s.Writable) != 1 || s.Writable[0] != "data" {
+		t.Fatalf("defaults: %+v", s)
+	}
+	for i, f := range []func(*rpc.ProjectSettings){
+		func(s *rpc.ProjectSettings) { s.App = "start:prod" },
+		func(s *rpc.ProjectSettings) { s.Start, s.Args = "command", []string{"dist/main.js"} },
+		func(s *rpc.ProjectSettings) { s.Writable = []string{".next/cache", "uploads"} },
+	} {
+		s := nodeSettings()
+		f(&s)
+		if err := Validate(&s, 2); err != nil {
+			t.Errorf("ok %d: %v", i, err)
+		}
+	}
+	for name, f := range map[string]func(*rpc.ProjectSettings){
+		"no version":       func(s *rpc.ProjectSettings) { s.Node = "" },
+		"old version":      func(s *rpc.ProjectSettings) { s.Node = "20" },
+		"version path":     func(s *rpc.ProjectSettings) { s.Node = "24/../.." },
+		"no folder":        func(s *rpc.ProjectSettings) { s.Dir = "" },
+		"folder outside":   func(s *rpc.ProjectSettings) { s.Dir = "/opt/vpanel" },
+		"script option":    func(s *rpc.ProjectSettings) { s.App = "--eval" },
+		"script shell":     func(s *rpc.ProjectSettings) { s.App = "start; rm" },
+		"command, no file": func(s *rpc.ProjectSettings) { s.Start = "command" },
+		"unknown start":    func(s *rpc.ProjectSettings) { s.Start = "gunicorn" },
+		"writable modules": func(s *rpc.ProjectSettings) { s.Writable = []string{"node_modules/x"} },
+	} {
+		s := nodeSettings()
+		f(&s)
+		if err := Validate(&s, 2); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestRenderNodeUnit(t *testing.T) {
+	same := func(p string) string { return p }
+	s := nodeSettings()
+	s.MemoryMaxMB, s.Args = 512, []string{"--port", "8200"}
+	s.Writable = []string{"data", ".next/cache"}
+	if err := Validate(&s, 2); err != nil {
+		t.Fatal(err)
+	}
+	unit := RenderUnit(s, same, "/etc/vpanel/apps/shop.env")
+	for _, want := range []string{
+		"Description=VPanel Node.js project shop\n",
+		"ConditionPathExists=/opt/vpanel/node/24/bin/node\n",
+		"ConditionPathExists=/www/wwwroot/shop/package.json\n",
+		`ExecStart=/opt/vpanel/node/24/bin/node --run "start" -- "--port" "8200"` + "\n",
+		"Environment=NODE_ENV=production\n",
+		"Environment=NODE_OPTIONS=--max-old-space-size=326\n",
+		"Environment=PATH=/opt/vpanel/node/24/bin:/usr/local/bin:/usr/bin:/bin\n",
+		"Environment=HOME=/www/wwwroot/shop/data\n",
+		"KillMode=control-group\n",
+		"ReadOnlyPaths=/www/wwwroot/shop\n",
+		"ReadWritePaths=-/www/wwwroot/shop/.next/cache\n",
+		"ProtectSystem=strict\n",
+		"User=app-shop\n",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit lacks %q:\n%s", want, unit)
+		}
+	}
+	for _, not := range []string{"MemoryDenyWriteExecute", "ReadWritePaths=/www", "PYTHON", "KillMode=mixed"} {
+		if strings.Contains(unit, not) {
+			t.Errorf("unit has %s", not)
+		}
+	}
+	// The project's own variables come after the panel's and win.
+	if strings.Index(unit, "EnvironmentFile=") < strings.Index(unit, "Environment=NODE_OPTIONS") {
+		t.Error("the panel's variables override the project's")
+	}
+	if strings.Contains(RenderEnv(s), "GOMEMLIMIT") {
+		t.Error("GOMEMLIMIT for a Node.js project")
+	}
+	s.Start, s.App, s.Args, s.MemoryMaxMB = StartCommand, "", []string{"server.js"}, 0
+	unit = RenderUnit(s, same, "/e")
+	if !strings.Contains(unit, `ExecStart=/opt/vpanel/node/24/bin/node "server.js"`+"\n") ||
+		strings.Contains(unit, "package.json") || strings.Contains(unit, "NODE_OPTIONS") {
+		t.Fatalf("command:\n%s", unit)
+	}
+}

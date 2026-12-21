@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"vpanel/internal/nodert"
 	"vpanel/internal/pyrt"
 	"vpanel/internal/rpc"
 	"vpanel/internal/validate"
@@ -34,10 +35,12 @@ const (
 
 	RuntimeGo     = ""
 	RuntimePython = "python"
+	RuntimeNode   = "node"
 
 	StartGunicorn = "gunicorn"
 	StartUvicorn  = "uvicorn"
 	StartCommand  = "command"
+	StartScript   = "script" // Node.js: a script of package.json
 )
 
 // Root is where every project lives.
@@ -144,8 +147,12 @@ func Validate(s *rpc.ProjectSettings, cores int) error {
 		if err := validatePython(s); err != nil {
 			return err
 		}
+	case RuntimeNode:
+		if err := validateNode(s); err != nil {
+			return err
+		}
 	default:
-		return errors.New("loại project phải là Go hoặc python")
+		return errors.New("loại project phải là Go, python hoặc node")
 	}
 	if s.MemoryMaxMB != 0 && (s.MemoryMaxMB < 16 || s.MemoryMaxMB > 1<<20) {
 		return errors.New("giới hạn RAM phải từ 16 MB trở lên (0 = không giới hạn)")
@@ -160,7 +167,7 @@ func Validate(s *rpc.ProjectSettings, cores int) error {
 }
 
 func validateGo(s *rpc.ProjectSettings) error {
-	s.Python, s.Start, s.App, s.Workers, s.Writable, s.NoBuild = "", "", "", 0, nil, false
+	s.Python, s.Node, s.Start, s.App, s.Workers, s.Writable, s.NoBuild = "", "", "", "", 0, nil, false
 	if s.Exec == "" {
 		return errors.New("hãy chọn file chạy của project")
 	}
@@ -185,7 +192,7 @@ func validatePython(s *rpc.ProjectSettings) error {
 	if !pyrt.ValidMinor(s.Python) {
 		return errors.New("hãy chọn phiên bản Python (3.11 trở lên)")
 	}
-	s.Exec = ""
+	s.Exec, s.Node = "", ""
 	if s.Dir == "" {
 		return errors.New("hãy chọn thư mục code của project")
 	}
@@ -212,6 +219,59 @@ func validatePython(s *rpc.ProjectSettings) error {
 	if s.Workers < 0 || s.Workers > 64 {
 		return errors.New("số worker từ 1 đến 64 (0 = tự tính)")
 	}
+	return validateWritable(s, func(first string) error {
+		if first == pyrt.Venv || first == ".cache" {
+			return errors.New("môi trường Python (.venv) luôn chỉ đọc khi app chạy")
+		}
+		return nil
+	})
+}
+
+// reScript is the name of a package.json script ("start", "start:prod").
+var reScript = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9:._-]{0,63}$`)
+
+func validateNode(s *rpc.ProjectSettings) error {
+	s.Exec, s.Python, s.Workers = "", "", 0
+	// V8 compiles JavaScript to machine code while it runs.
+	s.AllowJIT = true
+	if !nodert.ValidMajor(s.Node) {
+		return errors.New("hãy chọn phiên bản Node.js (22 trở lên)")
+	}
+	if s.Dir == "" {
+		return errors.New("hãy chọn thư mục code của project")
+	}
+	var err error
+	if s.Dir, err = validPath(s.Dir, "Thư mục code"); err != nil {
+		return errors.New("thư mục code phải là một thư mục con của " + Root + " (không được là chính " + Root + ")")
+	}
+	switch s.Start {
+	case "", StartScript:
+		s.Start = StartScript
+		if s.App == "" {
+			s.App = "start"
+		}
+		if !reScript.MatchString(s.App) {
+			return errors.New("tên script chỉ gồm chữ, số và : . _ - (một tên trong \"scripts\" của package.json, ví dụ start)")
+		}
+	case StartCommand:
+		s.App = ""
+		if len(s.Args) == 0 {
+			return errors.New("hãy nhập file chạy, ví dụ server.js (chạy bằng node)")
+		}
+	default:
+		return errors.New("cách chạy phải là script hoặc command")
+	}
+	return validateWritable(s, func(first string) error {
+		if first == nodert.Modules {
+			return errors.New("thư viện (node_modules) luôn chỉ đọc khi app chạy")
+		}
+		return nil
+	})
+}
+
+// validateWritable checks the folders inside Dir the app may write; refuse
+// says no to some of them by their first component.
+func validateWritable(s *rpc.ProjectSettings, refuse func(first string) error) error {
 	if s.Writable == nil {
 		s.Writable = []string{"data"}
 	}
@@ -230,8 +290,8 @@ func validatePython(s *rpc.ProjectSettings) error {
 				return fmt.Errorf("thư mục được ghi %q không hợp lệ (đường dẫn bên trong thư mục code, ví dụ data hoặc media/uploads)", validate.Clip(w, 60))
 			}
 		}
-		if first := strings.SplitN(w, "/", 2)[0]; first == pyrt.Venv || first == ".cache" {
-			return errors.New("môi trường Python (.venv) luôn chỉ đọc khi app chạy")
+		if err := refuse(strings.SplitN(w, "/", 2)[0]); err != nil {
+			return err
 		}
 		seen[w] = true
 		out = append(out, w)
@@ -311,12 +371,36 @@ func pythonCommand(s rpc.ProjectSettings, venv string) []string {
 	return []string{path.Join(bin, "python")}
 }
 
+// nodeCommand is the start of a Node.js project's ExecStart; Args follow.
+// "node --run" is Node's own script runner: no npm process stays behind the
+// app.
+func nodeCommand(s rpc.ProjectSettings) []string {
+	node := path.Join(nodert.Bin(s.Node), "node")
+	if s.Start != StartScript {
+		return []string{node}
+	}
+	cmd := []string{node, "--run", quoteExec(s.App)}
+	if len(s.Args) > 0 {
+		cmd = append(cmd, "--")
+	}
+	return cmd
+}
+
+// nodeHeapMB is V8's heap limit: under MemoryHigh, with room for what Node.js
+// keeps outside the heap (buffers, code, native modules).
+func nodeHeapMB(memoryMaxMB int) int {
+	if memoryMaxMB <= 0 {
+		return 0
+	}
+	return max(32, memoryHighMB(memoryMaxMB)*3/4)
+}
+
 // RenderEnv produces the project's EnvironmentFile.
 func RenderEnv(s rpc.ProjectSettings) string {
 	var b strings.Builder
 	b.WriteString("# Managed by VPanel. Edit the project in the panel instead.\n")
 	fmt.Fprintf(&b, "PORT=%d\n", s.Port)
-	if n := goMemLimitMB(s.MemoryMaxMB); n > 0 {
+	if n := goMemLimitMB(s.MemoryMaxMB); n > 0 && s.Runtime != RuntimeNode {
 		fmt.Fprintf(&b, "GOMEMLIMIT=%dMiB\n", n)
 	}
 	for _, e := range s.Env {
@@ -333,14 +417,18 @@ func RenderUnit(s rpc.ProjectSettings, physical func(string) string, envFile str
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
 	user := UserName(s.Name)
 	dir := physical(s.Dir)
-	python := s.Runtime == RuntimePython
+	python, node := s.Runtime == RuntimePython, s.Runtime == RuntimeNode
 	venv := path.Join(dir, pyrt.Venv)
 	var cmd []string
 	var ready, kind string
-	if python {
+	switch {
+	case python:
 		kind, ready = "Python", path.Join(venv, "bin", "python")
 		cmd = pythonCommand(s, venv)
-	} else {
+	case node:
+		kind, ready = "Node.js", path.Join(nodert.Bin(s.Node), "node")
+		cmd = nodeCommand(s)
+	default:
 		exec := physical(s.Exec)
 		kind, ready = "Go", exec
 		cmd = []string{exec}
@@ -359,6 +447,9 @@ func RenderUnit(s rpc.ProjectSettings, physical func(string) string, envFile str
 	// Nothing to run until the program (or the Python environment) is in
 	// place: skip quietly instead of failing in a loop.
 	w("ConditionPathExists=%s", ready)
+	if node && s.Start == StartScript {
+		w("ConditionPathExists=%s", path.Join(dir, "package.json"))
+	}
 	// Never give up restarting.
 	w("StartLimitIntervalSec=0")
 	w("")
@@ -378,6 +469,18 @@ func RenderUnit(s rpc.ProjectSettings, physical func(string) string, envFile str
 		w("Environment=PYTHONDONTWRITEBYTECODE=1")
 		w("Environment=VIRTUAL_ENV=%s", venv)
 		w("Environment=PATH=%s/bin:/usr/local/bin:/usr/bin:/bin", venv)
+	}
+	if node {
+		w("Environment=NODE_ENV=production")
+		// Where most frameworks listen when told nothing else; nginx is the
+		// way in. The project's own variables come after and win.
+		w("Environment=HOST=127.0.0.1 HOSTNAME=127.0.0.1")
+		w("Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin", nodert.Bin(s.Node))
+		if n := nodeHeapMB(s.MemoryMaxMB); n > 0 {
+			w("Environment=NODE_OPTIONS=--max-old-space-size=%d", n)
+		}
+	}
+	if python || node {
 		home := "/tmp"
 		if len(s.Writable) > 0 {
 			home = path.Join(dir, s.Writable[0])
@@ -392,7 +495,12 @@ func RenderUnit(s rpc.ProjectSettings, physical func(string) string, envFile str
 	w("RestartSteps=6")
 	w("RestartMaxDelaySec=30")
 	w("TimeoutStopSec=20")
-	w("KillMode=mixed")
+	if node {
+		// A script's app is a child of "node --run": it must hear the stop too.
+		w("KillMode=control-group")
+	} else {
+		w("KillMode=mixed")
+	}
 	w("SyslogIdentifier=%s", user)
 	// A chatty app must not push SSH and panel entries out of the journal.
 	w("LogRateLimitIntervalSec=10s")
@@ -417,12 +525,12 @@ func RenderUnit(s rpc.ProjectSettings, physical func(string) string, envFile str
 		w("AmbientCapabilities=")
 		w("ProtectHome=yes")
 		w("RestrictSUIDSGID=yes")
-		if !python {
+		if !python && !node {
 			// The project's folder is the only place it may write.
 			w("ReadWritePaths=%s", dir)
 		}
 	}
-	if python {
+	if python || node {
 		// Code and environment are read-only while the app runs, whoever
 		// owns the files: a break-in cannot plant code that survives a
 		// restart. Only the folders listed may be written ("-": they may be

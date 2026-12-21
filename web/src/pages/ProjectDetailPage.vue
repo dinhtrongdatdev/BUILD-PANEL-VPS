@@ -63,6 +63,13 @@ const poll = usePolling(async (signal) => {
   try {
     const p = await api.project(wanted, { signal })
     if (wanted !== name.value || mine !== epoch) return
+    // Links that only know a project's name (a website's, Giám sát's) lead
+    // here whatever it is: Python and Node.js projects have their own page.
+    if (p.runtime === 'python' || p.runtime === 'node') {
+      gone = true
+      void router.replace({ name: `${p.runtime}-project-detail`, params: { name: p.name }, query: route.query })
+      return
+    }
     project.value = p
     error.value = ''
     stale.value = false

@@ -1052,6 +1052,7 @@
 }
 .ftag.is-go,
 .ftag.is-python,
+.ftag.is-node,
 .ftag.is-website {
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   background: var(--accent-soft);

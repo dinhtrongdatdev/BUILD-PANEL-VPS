@@ -134,7 +134,7 @@ const projectMissing = computed(
 const chosenProject = computed(() => projects.value?.find((p) => p.name === props.form.project) ?? null)
 
 function projectLabel(p: Project): string {
-  const kind = p.runtime === 'python' ? `Python ${p.python}` : 'Go'
+  const kind = p.runtime === 'python' ? `Python ${p.python}` : p.runtime === 'node' ? `Node.js ${p.node}` : 'Go'
   return `${p.name} (${kind}) · port ${p.port} · ${stateInfo(p.status.state).label}`
 }
 
@@ -300,7 +300,7 @@ watch(
       <FormField
         v-if="!projects || projects.length > 0 || form.project"
         v-slot="f"
-        label="Project (Go hoặc Python)"
+        label="Project (Go, Python hoặc Node.js)"
         :error="errors.project || (projectMissing ? `Không còn project nào tên “${form.project}”.` : '')"
         :hint="
           chosenProject
@@ -328,8 +328,9 @@ watch(
       <div v-else class="noproj">
         <p>
           Chưa có project nào. Tạo project
-          <RouterLink :to="{ name: 'projects' }">Go</RouterLink> hoặc
-          <RouterLink :to="{ name: 'projects', query: { tab: 'python' } }">Python</RouterLink> ở trang Project trước, rồi
+          <RouterLink :to="{ name: 'projects' }">Go</RouterLink>,
+          <RouterLink :to="{ name: 'projects', query: { tab: 'python' } }">Python</RouterLink> hoặc
+          <RouterLink :to="{ name: 'projects', query: { tab: 'node' } }">Node.js</RouterLink> ở trang Project trước, rồi
           quay lại đây.
         </p>
       </div>

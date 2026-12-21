@@ -16,6 +16,7 @@ import (
 
 	"vpanel/internal/execx"
 	"vpanel/internal/files"
+	"vpanel/internal/nodert"
 	"vpanel/internal/pyrt"
 	"vpanel/internal/rpc"
 	"vpanel/internal/validate"
@@ -116,7 +117,7 @@ func (m *Manager) prepare(s rpc.ProjectSettings) error {
 	if err := m.Files.MkdirAll(s.Dir); err != nil {
 		return err
 	}
-	if s.Runtime == RuntimePython {
+	if s.Runtime != RuntimeGo {
 		for _, w := range s.Writable {
 			if err := m.Files.MkdirAll(s.Dir + "/" + w); err != nil {
 				return err
@@ -165,7 +166,9 @@ func (m *Manager) Create(ctx context.Context, s rpc.ProjectSettings) error {
 	if err := m.systemctl(ctx, "enable", UnitName(s.Name)); err != nil {
 		return err
 	}
-	if m.CheckRun(s) == "" {
+	// A Node.js project whose packages are missing waits for "Cài thư viện"
+	// (which starts it) or for the administrator.
+	if m.CheckRun(s) == "" && !(s.Runtime == RuntimeNode && nodert.Inspect(m.physical(s.Dir), nil).NeedsInstall()) {
 		return m.systemctl(ctx, "start", UnitName(s.Name))
 	}
 	return nil
@@ -226,8 +229,11 @@ var machines = map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AA
 
 // CheckRun explains why a project cannot be started, or returns "".
 func (m *Manager) CheckRun(s rpc.ProjectSettings) string {
-	if s.Runtime != RuntimePython {
+	switch s.Runtime {
+	case RuntimeGo:
 		return m.checkExec(s.Exec)
+	case RuntimeNode:
+		return m.checkNode(s)
 	}
 	dir := m.physical(s.Dir)
 	if _, err := os.Stat(pyrt.VenvPython(dir)); err != nil {
@@ -237,6 +243,31 @@ func (m *Manager) CheckRun(s rpc.ProjectSettings) string {
 		if _, err := os.Stat(filepath.Join(dir, pyrt.Venv, "bin", s.Start)); err != nil {
 			return "Môi trường Python chưa có " + s.Start + ": bấm “Cài thư viện”."
 		}
+	}
+	return ""
+}
+
+// checkNode explains why a Node.js project cannot be started, or returns
+// "". Missing packages are not a reason: a bundled app needs none, although
+// its package.json may still list them.
+func (m *Manager) checkNode(s rpc.ProjectSettings) string {
+	var args []string
+	if s.Start == StartCommand {
+		args = s.Args
+	}
+	c := nodert.Inspect(m.physical(s.Dir), args)
+	switch {
+	case c.Files == 0:
+		return "Thư mục " + s.Dir + " chưa có code: tải code đã build lên trước."
+	case s.Start == StartScript && !c.Manifest:
+		return "Không thấy package.json hợp lệ trong " + s.Dir + "."
+	case s.Start == StartScript && !c.HasScript(s.App):
+		return "package.json không có script “" + s.App + "”: thêm nó vào \"scripts\", hoặc chọn cách chạy khác ở Cài đặt."
+	case c.Entry != "" && !c.EntryFound:
+		return "Không thấy file chạy " + s.Dir + "/" + c.Entry + "."
+	}
+	if _, err := os.Stat(filepath.Join(nodert.Bin(s.Node), "node")); err != nil && !m.Dry {
+		return "Chưa cài Node.js " + s.Node + ": cài trong Ứng dụng → Node.js."
 	}
 	return ""
 }

@@ -499,6 +499,11 @@ func (s *Server) routes() http.Handler {
 	// Go projects. {name} travels in the URL and is copied into the request.
 	mux.Handle("GET /api/projects", query(s, rpc.MProjectsList, func(q url.Values, r *rpc.ProjectListReq) { r.Runtime = q.Get("runtime") }))
 	mux.Handle("POST /api/projects/{name}/python-install", named[rpc.ProjectNameReq](s, rpc.MProjectsPyInstall, false))
+	mux.Handle("POST /api/projects/{name}/node-install", named[rpc.ProjectNameReq](s, rpc.MProjectsNodeInstall, false))
+	mux.Handle("GET /api/node", get(s, rpc.MNode))
+	mux.Handle("POST /api/node/install", post[rpc.NodeVersionReq](s, rpc.MNodeInstall))
+	mux.Handle("POST /api/node/upgrade", post[rpc.NodeVersionReq](s, rpc.MNodeUpgrade))
+	mux.Handle("POST /api/node/uninstall", post[rpc.NodeVersionReq](s, rpc.MNodeUninstall))
 	mux.Handle("GET /api/python", get(s, rpc.MPython))
 	mux.Handle("POST /api/python/install", post[rpc.PythonVersionReq](s, rpc.MPythonInstall))
 	mux.Handle("POST /api/python/upgrade", post[rpc.PythonVersionReq](s, rpc.MPythonUpgrade))

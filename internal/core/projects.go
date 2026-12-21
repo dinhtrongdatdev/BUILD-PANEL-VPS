@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"vpanel/internal/goapp"
+	"vpanel/internal/nodert"
 	"vpanel/internal/pyrt"
 	"vpanel/internal/rpc"
 	"vpanel/internal/store"
@@ -135,6 +136,19 @@ func (c *Core) view(ctx context.Context, s rpc.ProjectSettings, created int64, f
 			p.Writable = []string{}
 		}
 	}
+	if s.Runtime == goapp.RuntimeNode {
+		var args []string
+		if s.Start == goapp.StartCommand {
+			args = s.Args
+		}
+		code := nodeCode(nodert.Inspect(c.apps.ExecPath(s.Dir), args))
+		p.NodeCode = &code
+		p.NodeVersion = c.node.Full(s.Node)
+		p.Job = c.jobs.Latest(nodeInstallKey + s.Name)
+		if p.Writable == nil {
+			p.Writable = []string{}
+		}
+	}
 	if !full || p.Env == nil {
 		p.Env = []rpc.EnvVar{}
 	}
@@ -164,11 +178,11 @@ func (c *Core) checkConflicts(ctx context.Context, s rpc.ProjectSettings) error 
 	return nil
 }
 
-// projectsList lists the Go projects, the Python ones (Runtime "python")
-// or all of them ("all").
+// projectsList lists the Go projects, the Python ones (Runtime "python"),
+// the Node.js ones ("node") or all of them ("all").
 func (c *Core) projectsList(ctx context.Context, _ *rpc.Call, req *rpc.ProjectListReq) (*rpc.ProjectListResp, error) {
 	switch req.Runtime {
-	case "", goapp.RuntimePython, "all":
+	case "", goapp.RuntimePython, goapp.RuntimeNode, "all":
 	default:
 		return nil, rpc.Invalid("Loại project không hợp lệ")
 	}
@@ -200,6 +214,10 @@ func (c *Core) projectsList(ctx context.Context, _ *rpc.Call, req *rpc.ProjectLi
 	for _, v := range c.py.Installed() {
 		out.Defaults.Pythons = append(out.Defaults.Pythons, v.Minor)
 	}
+	out.Defaults.Nodes = []string{}
+	for _, v := range c.node.Installed() {
+		out.Defaults.Nodes = append(out.Defaults.Nodes, v.Major)
+	}
 	return out, nil
 }
 
@@ -219,6 +237,13 @@ func describe(s rpc.ProjectSettings) string {
 			what = "python " + strings.Join(s.Args, " ")
 		}
 		return "Python " + s.Python + ", " + what + " trong " + s.Dir + ", port " + strconv.Itoa(s.Port) + ", sandbox " + s.Sandbox
+	}
+	if s.Runtime == goapp.RuntimeNode {
+		what := "script " + s.App
+		if s.Start == goapp.StartCommand {
+			what = "node " + strings.Join(s.Args, " ")
+		}
+		return "Node.js " + s.Node + ", " + what + " trong " + s.Dir + ", port " + strconv.Itoa(s.Port) + ", sandbox " + s.Sandbox
 	}
 	return "chạy " + s.Exec + " trong " + s.Dir + ", port " + strconv.Itoa(s.Port) + ", sandbox " + s.Sandbox
 }

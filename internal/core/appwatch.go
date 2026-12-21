@@ -14,6 +14,7 @@ import (
 
 	"vpanel/internal/goapp"
 	"vpanel/internal/health"
+	"vpanel/internal/nodert"
 	"vpanel/internal/procwatch"
 	"vpanel/internal/pyrt"
 	"vpanel/internal/rpc"
@@ -51,7 +52,7 @@ func hashFile(p string) (binRecord, error) {
 // recordBinary remembers a project's program file as the administrator
 // started it from the panel.
 func (c *Core) recordBinary(ctx context.Context, s rpc.ProjectSettings) {
-	if c.dev || s.Runtime == goapp.RuntimePython {
+	if c.dev || s.Runtime != goapp.RuntimeGo {
 		return
 	}
 	if rec, err := hashFile(c.apps.ExecPath(s.Exec)); err == nil {
@@ -63,7 +64,7 @@ func (c *Core) recordBinary(ctx context.Context, s rpc.ProjectSettings) {
 // with the same size and time is not hashed again). The first look records
 // it.
 func (c *Core) binaryChanged(ctx context.Context, s rpc.ProjectSettings) bool {
-	if s.Runtime == goapp.RuntimePython {
+	if s.Runtime != goapp.RuntimeGo {
 		return false // its code is read-only while it runs
 	}
 	var rec binRecord
@@ -92,10 +93,13 @@ func (c *Core) binaryChanged(ctx context.Context, s rpc.ProjectSettings) bool {
 }
 
 // ownProgram tells whether a program file is the project's own: its Go
-// program, or the Python it runs on (gunicorn and uvicorn workers too).
+// program, or the Python or Node.js it runs on (their workers too).
 func (c *Core) ownProgram(s rpc.ProjectSettings) func(exe string) bool {
-	if s.Runtime == goapp.RuntimePython {
+	switch s.Runtime {
+	case goapp.RuntimePython:
 		return func(exe string) bool { return strings.HasPrefix(exe, pyrt.PythonDir+"/") }
+	case goapp.RuntimeNode:
+		return func(exe string) bool { return strings.HasPrefix(exe, nodert.Dir+"/") }
 	}
 	prog := c.apps.ExecPath(s.Exec)
 	return func(exe string) bool { return exe == prog }

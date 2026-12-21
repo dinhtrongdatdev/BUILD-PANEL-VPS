@@ -85,7 +85,7 @@ async function remove(u: RedisUser): Promise<void> {
 
       <p v-else-if="sorted.length === 0" class="ru-empty">
         Chưa project nào có user Redis riêng. Tạo ở thẻ “Redis” trong trang của từng
-        <RouterLink :to="{ name: 'projects' }">Go project</RouterLink>.
+        <RouterLink :to="{ name: 'projects' }">project</RouterLink>.
       </p>
 
       <ul v-else class="ru-list">

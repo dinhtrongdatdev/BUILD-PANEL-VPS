@@ -17,7 +17,7 @@ import { dateTime } from '../../utils/format'
 import { isServiceUp } from '../apps/catalog'
 import CopyValue from '../database/CopyValue.vue'
 
-// "Redis" of a Go project: its own Redis (ACL) user, which reads and writes
+// "Redis" of a project: its own Redis (ACL) user, which reads and writes
 // only the keys starting with its prefix, so a project that is broken into
 // cannot read or wipe the other projects' data. Creating it, rotating its
 // password, writing the connection into the project's environment, deleting it.

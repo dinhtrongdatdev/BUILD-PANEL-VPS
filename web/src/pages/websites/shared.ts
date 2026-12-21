@@ -43,7 +43,7 @@ export const KINDS: KindInfo[] = [
   {
     value: 'project',
     label: 'Project',
-    desc: 'Tới một Go project hoặc Python project của panel; website tự theo port của project.',
+    desc: 'Tới một project Go, Python hoặc Node.js của panel; website tự theo port của project.',
     icon: 'box',
   },
 ]

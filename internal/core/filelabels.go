@@ -111,8 +111,8 @@ func (c *Core) folderUses(ctx context.Context) []rpc.FileUse {
 	if all, err := c.allProjects(ctx); err == nil {
 		for _, r := range all {
 			kind, dir := "go", r.s.Dir
-			if r.s.Runtime == goapp.RuntimePython {
-				kind = "python"
+			if r.s.Runtime != goapp.RuntimeGo {
+				kind = r.s.Runtime // "python", "node"
 			}
 			if dir == "" && r.s.Exec != "" {
 				dir = path.Dir(r.s.Exec)

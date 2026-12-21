@@ -318,7 +318,7 @@ async function submit(): Promise<void> {
               {{ form.target }} (không còn)
             </option>
             <option v-for="p in projects ?? []" :key="p.name" :value="p.name">
-              {{ p.name }} ({{ p.runtime === 'python' ? 'Python' : 'Go' }})
+              {{ p.name }} ({{ p.runtime === 'python' ? 'Python' : p.runtime === 'node' ? 'Node.js' : 'Go' }})
             </option>
           </select>
         </FormField>

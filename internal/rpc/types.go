@@ -262,9 +262,12 @@ const (
 	// MProjectsPyInstall prepares a Python project's environment and
 	// installs its packages (a job).
 	MProjectsPyInstall = "Projects.PythonInstall" // POST /api/projects/{name}/python-install
+	// MProjectsNodeInstall installs a Node.js project's packages (a job).
+	MProjectsNodeInstall = "Projects.NodeInstall" // POST /api/projects/{name}/node-install
 )
 
-// ProjectListReq. Runtime "" lists Go projects, "python" Python projects.
+// ProjectListReq. Runtime "" lists Go projects, "python" Python projects,
+// "node" Node.js projects.
 type ProjectListReq struct {
 	Runtime string `json:"runtime"`
 }
@@ -316,6 +319,13 @@ type ProjectSettings struct {
 	Workers  int      `json:"workers"`
 	Writable []string `json:"writable"`
 	NoBuild  bool     `json:"no_build"`
+
+	// Runtime "node": a Node.js project runs from Dir on Node (the major
+	// version, "24"). Start: "script" runs the script App of package.json
+	// ("start"), "command" runs Args with node ("server.js"). Writable is as
+	// for Python; NoBuild installs packages without running their install
+	// scripts.
+	Node string `json:"node"`
 }
 
 // SetName lets the web tier fill the name from the URL path.
@@ -356,6 +366,29 @@ type Project struct {
 	Job        *Job   `json:"job,omitempty"`
 	// Code: what the project's folder holds (Python projects).
 	Code *PythonCode `json:"code,omitempty"`
+	// Node.js projects: NodeVersion is the installed release of the chosen
+	// version ("" = not installed), NodeCode what the folder holds. Job is
+	// used too.
+	NodeVersion string    `json:"node_version,omitempty"`
+	NodeCode    *NodeCode `json:"node_code,omitempty"`
+}
+
+// NodeCode tells the steps of a Node.js project's page what is done: Files
+// counts the folder's entries besides node_modules (up to 1000); Manifest:
+// package.json is there, with these Scripts and Deps packages; Lock is the
+// lock file packages are installed from ("" = none); Modules: the packages
+// are there; Engines the Node.js versions the project asks for; Entry the
+// file the app starts from ("" when it runs a script or cannot be told).
+type NodeCode struct {
+	Files      int      `json:"files"`
+	Manifest   bool     `json:"manifest"`
+	Scripts    []string `json:"scripts"`
+	Deps       int      `json:"deps"`
+	Lock       string   `json:"lock"`
+	Modules    bool     `json:"modules"`
+	Engines    string   `json:"engines"`
+	Entry      string   `json:"entry"`
+	EntryFound bool     `json:"entry_found"`
 }
 
 // PythonCode tells the steps of a Python project's page what is done:
@@ -379,6 +412,8 @@ type ProjectDefaults struct {
 	Root        string `json:"root"`
 	// Pythons: the Python versions installed (minor, newest first).
 	Pythons []string `json:"pythons"`
+	// Nodes: the Node.js versions installed (major, newest first).
+	Nodes []string `json:"nodes"`
 }
 
 type ProjectListResp struct {
@@ -417,6 +452,39 @@ type PythonVersion struct {
 	Minor    string   `json:"minor"`
 	Upgrade  string   `json:"upgrade"`
 	Projects []string `json:"projects"`
+}
+
+// ---- Node.js ----
+
+const (
+	MNode          = "Node.Info"      // GET  /api/node
+	MNodeInstall   = "Node.Install"   // POST /api/node/install
+	MNodeUpgrade   = "Node.Upgrade"   // POST /api/node/upgrade
+	MNodeUninstall = "Node.Uninstall" // POST /api/node/uninstall (2FA re-check)
+)
+
+// NodeInfo. Installed: newest first. Available: the newest release of each
+// LTS version (just major versions while nodejs.org cannot be reached).
+// Job: the latest install, upgrade or removal.
+type NodeInfo struct {
+	Dir       string        `json:"dir"`
+	Installed []NodeVersion `json:"installed"`
+	Available []string      `json:"available"`
+	Job       *Job          `json:"job"`
+}
+
+// NodeVersion is an installed Node.js: Version "24.24.0", Major "24";
+// Upgrade is a newer release of it ("" = up to date); Projects use it.
+type NodeVersion struct {
+	Version  string   `json:"version"`
+	Major    string   `json:"major"`
+	Upgrade  string   `json:"upgrade"`
+	Projects []string `json:"projects"`
+}
+
+// NodeVersionReq.Version is a major version ("24").
+type NodeVersionReq struct {
+	Version string `json:"version"`
 }
 
 // ---- PHP ----

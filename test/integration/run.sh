@@ -909,6 +909,57 @@ expect "a Python version in use cannot be removed" 'flaskapp' "$(papi POST /api/
 expect "Python changes are audited"                'python.install' "$(api '/api/audit?q=python')"
 
 # ---------------------------------------------------------------------------
+step "Node.js projects"
+papi elevate >/dev/null
+expect "Node.js versions are offered"              '"available":["' "$(papi GET /api/node)"
+J="$(papi POST /api/node/install '{"version":"24"}' | job_id)"
+job_ok "Node.js 24 is installed by the panel" "$J"
+expect "and listed"                                '"major":"24"' "$(papi GET /api/node)"
+check  "in the panel's own folder"                 vsh '/opt/vpanel/node/24/bin/node --version | grep -q ^v24.'
+refute "without putting node on the PATH"          vsh 'ls /usr/bin/node /usr/local/bin/node'
+# A built app with one package; "start" as an npm script, listening where
+# HOST and PORT say.
+vsh 'mkdir -p /www/wwwroot/nodeapp && cd /www/wwwroot/nodeapp && cat > server.js <<EOF
+const http = require("http"), fs = require("fs"), ms = require("ms")
+http.createServer((q, r) => {
+  const u = new URL(q.url, "http://x")
+  if (u.pathname === "/write") {
+    try { fs.writeFileSync(u.searchParams.get("path"), "x"); return r.end("written") }
+    catch (e) { return r.end("refused " + e.code) }
+  }
+  r.end("node ok " + process.version + " " + ms(60000) + " " + process.env.NODE_ENV)
+}).listen(process.env.PORT, process.env.HOST)
+EOF
+echo "{\"name\":\"nodeapp\",\"scripts\":{\"start\":\"node server.js\"},\"dependencies\":{\"ms\":\"2.1.3\"}}" > package.json'
+P="$(papi POST /api/projects '{"name":"nodeapp","runtime":"node","node":"24","dir":"/www/wwwroot/nodeapp","port":8096,"app":"start","memory_max_mb":256}')"
+expect "a Node.js project is created"              '"runtime":"node"' "$P"
+expect "it is not started without its packages"    '"state":"stopped"' "$P"
+expect "the Node.js list shows it"                 '"name":"nodeapp"' "$(papi GET '/api/projects?runtime=node')"
+J="$(papi POST /api/projects/nodeapp/node-install | job_id)"
+job_ok "its packages are installed" "$J"
+expect "as the project's user"                     "app-nodeapp" "$(vps stat -c %U /www/wwwroot/nodeapp/node_modules/ms)"
+for _ in $(seq 1 20); do vsh "curl -s -m 2 http://127.0.0.1:8096/" | grep -q 'node ok' && break; sleep 1; done
+expect "the script serves the app"                 "node ok v24" "$(vsh "curl -s -m 5 http://127.0.0.1:8096/; journalctl -u vpanel-app-nodeapp -n 20 --no-pager -o cat | tail -c 600")"
+expect "with its package, in production mode"      "1m production" "$(vsh "curl -s -m 5 http://127.0.0.1:8096/")"
+expect "the app cannot change its own code"        "refused" "$(vsh "curl -s -m 5 'http://127.0.0.1:8096/write?path=/www/wwwroot/nodeapp/server.js'")"
+expect "nor its packages"                          "refused" "$(vsh "curl -s -m 5 'http://127.0.0.1:8096/write?path=/www/wwwroot/nodeapp/node_modules/x'")"
+expect "but writes its data folder"                "written" "$(vsh "curl -s -m 5 'http://127.0.0.1:8096/write?path=/www/wwwroot/nodeapp/data/x'")"
+check  "its processes are not taken for intruders" health_has '"key":"sec:app:nodeapp","group":"security","where":"Project nodeapp","title":"Không có dấu hiệu bất thường","level":"ok"'
+vsh 'kill -9 "$(systemctl show -p MainPID --value vpanel-app-nodeapp)"'
+sleep 2
+for _ in $(seq 1 20); do vsh "curl -s -m 2 http://127.0.0.1:8096/" | grep -q 'node ok' && break; sleep 1; done
+expect "a killed app comes back"                   "node ok" "$(vsh "curl -s -m 5 http://127.0.0.1:8096/")"
+# Packages that cannot be installed: the working ones stay.
+vsh 'cd /www/wwwroot/nodeapp && cp package.json /root/nodeapp.json && sed -i "s/2.1.3/99.0.0/" package.json'
+[[ "$(job_wait "$(papi POST /api/projects/nodeapp/node-install | job_id)")" == "failed" ]] && ok "a failed install is reported" || bad "a failed install is reported"
+check  "and the previous packages are kept"        vps test -f /www/wwwroot/nodeapp/node_modules/ms/package.json
+vsh 'cat /root/nodeapp.json > /www/wwwroot/nodeapp/package.json'
+expect "a Node.js project gets a domain"           '"target":"http://127.0.0.1:8096"' "$(papi POST /api/sites '{"name":"nodesite","domains":["node.vpanel.test"],"kind":"project","project":"nodeapp"}')"
+expect "nginx sends requests to it"                "node ok" "$(vsh "curl -s -m 5 -H 'Host: node.vpanel.test' http://127.0.0.1/")"
+expect "a Node.js version in use cannot be removed" 'nodeapp' "$(papi POST /api/node/uninstall '{"version":"24"}')"
+expect "Node.js changes are audited"               'node.install' "$(api '/api/audit?q=node')"
+
+# ---------------------------------------------------------------------------
 step "Attack from another machine"
 # 1. Scanning for the panel without knowing the entrance.
 att "for i in \$(seq 1 45); do curl -sk -m 3 -o /dev/null https://$IP:$PORT/admin\$i; done; true"
@@ -1034,6 +1085,8 @@ check  "the Go project is running again after the reboot" vps systemctl is-activ
 expect "and answers"                                "testapp v2" "$(vsh "curl -s -m 5 http://127.0.0.1:8090/")"
 check  "the Python project too"                     vps systemctl is-active --quiet vpanel-app-flaskapp.service
 expect "and answers"                                "flask ok 3.13" "$(vsh "curl -s -m 5 http://127.0.0.1:8095/")"
+check  "the Node.js project too"                    vps systemctl is-active --quiet vpanel-app-nodeapp.service
+expect "and answers"                                "node ok v24" "$(vsh "curl -s -m 5 http://127.0.0.1:8096/")"
 papi() { vps bash /root/vpanel/papi.sh "$PORT" "$@"; }
 check  "nginx is running again after the reboot"    vps systemctl is-active --quiet nginx
 expect "HTTPS still works after the reboot"         "hello-from-vpanel" "$(vsh "curl -sk -m 5 --resolve site.vpanel.test:443:127.0.0.1 https://site.vpanel.test/")"

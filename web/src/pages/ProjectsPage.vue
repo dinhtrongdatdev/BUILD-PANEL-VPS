@@ -2,16 +2,18 @@
 import { computed, nextTick, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/ui/PageHeader.vue'
+import NodeProjectList from './node/NodeProjectList.vue'
 import GoProjectList from './projects/GoProjectList.vue'
 import PythonProjectList from './python/PythonProjectList.vue'
 
-// "Project": the Go and the Python projects, one tab each (?tab=python), as
+// "Project": the Go, Python and Node.js projects, one tab each (?tab=python), as
 // on the Cơ sở dữ liệu page. A project's own page is /projects/<name> (Go)
-// or /projects/python/<name>; the old /python addresses redirect here.
-type TabId = 'go' | 'python'
+// or /projects/python/<name>, /projects/node/<name>; the old /python addresses redirect here.
+type TabId = 'go' | 'python' | 'node'
 const TABS: { id: TabId; label: string }[] = [
   { id: 'go', label: 'Go' },
   { id: 'python', label: 'Python' },
+  { id: 'node', label: 'Node.js' },
 ]
 
 const route = useRoute()
@@ -46,7 +48,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   <div class="page">
     <PageHeader
       title="Project"
-      description="Chạy ứng dụng Go hoặc Python như một dịch vụ trên VPS."
+      description="Chạy ứng dụng Go, Python hoặc Node.js như một dịch vụ trên VPS."
     />
 
     <div ref="tablist" class="tabs" role="tablist" aria-label="Loại project" @keydown="onKeydown">
@@ -68,6 +70,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
 
     <div :id="`tabpanel-${tab}`" class="tabpanel" role="tabpanel" :aria-labelledby="`tab-${tab}`">
       <PythonProjectList v-if="tab === 'python'" />
+      <NodeProjectList v-else-if="tab === 'node'" />
       <GoProjectList v-else />
     </div>
   </div>

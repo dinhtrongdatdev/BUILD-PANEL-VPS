@@ -3,7 +3,7 @@
 
 import type { FileUse } from '../../api/types'
 
-const KIND: Record<string, string> = { go: 'Go', python: 'Python', website: 'Web' }
+const KIND: Record<string, string> = { go: 'Go', python: 'Python', node: 'Node.js', website: 'Web' }
 
 /** "Python · hello" */
 export function useLabel(u: FileUse): string {

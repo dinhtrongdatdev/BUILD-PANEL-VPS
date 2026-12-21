@@ -30,6 +30,7 @@ import (
 	"vpanel/internal/jobs"
 	"vpanel/internal/mariadb"
 	"vpanel/internal/nginx"
+	"vpanel/internal/nodert"
 	"vpanel/internal/phprt"
 	"vpanel/internal/pma"
 	"vpanel/internal/pyrt"
@@ -77,6 +78,7 @@ type Core struct {
 	banCap      *rateCap
 	apps        *goapp.Manager
 	py          *pyrt.Manager
+	node        *nodert.Manager
 	php         *phprt.Manager
 	pmaFiles    *pma.Manager
 	jobs        *jobs.Manager
@@ -150,6 +152,7 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 	// units; only files under the development directory.
 	c.apps = goapp.NewManager(run, fsm, paths.AppEnvDir(), runtime.GOARCH, dev)
 	c.py = pyrt.New(run, runtime.GOARCH, dev)
+	c.node = nodert.New(run, runtime.GOARCH, dev)
 	c.php = phprt.New(run, dev)
 	c.pmaFiles = pma.New()
 	c.jobs = jobs.New(ctx, log)
@@ -415,6 +418,11 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MPythonInstall, rpc.LevelSession, c.pythonInstall)
 	rpc.Register(s, rpc.MPythonUpgrade, rpc.LevelSession, c.pythonUpgrade)
 	rpc.Register(s, rpc.MPythonUninstall, rpc.LevelElevated, c.pythonUninstall)
+	rpc.Register(s, rpc.MProjectsNodeInstall, rpc.LevelSession, c.projectsNodeInstall)
+	rpc.Register(s, rpc.MNode, rpc.LevelSession, c.nodeInfo)
+	rpc.Register(s, rpc.MNodeInstall, rpc.LevelSession, c.nodeInstall)
+	rpc.Register(s, rpc.MNodeUpgrade, rpc.LevelSession, c.nodeUpgrade)
+	rpc.Register(s, rpc.MNodeUninstall, rpc.LevelElevated, c.nodeUninstall)
 	// PHP: installing extensions and versions is like Python's; removing a
 	// version and changing php.ini need the 2FA re-check.
 	rpc.Register(s, rpc.MPHP, rpc.LevelSession, c.phpInfo)

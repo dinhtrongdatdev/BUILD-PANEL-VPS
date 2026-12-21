@@ -67,6 +67,7 @@ import type {
   ProjectStatus,
   PhpExtension,
   PhpInfo,
+  NodeInfo,
   PythonInfo,
   RecoveryCodesResp,
   RedisSettingsReq,
@@ -150,6 +151,12 @@ function project(p: Project): Project {
     p.writable = list(p.writable)
     p.venv_python = p.venv_python || ''
     p.job = p.job ?? null
+  }
+  if (p.runtime === 'node') {
+    p.writable = list(p.writable)
+    p.node_version = p.node_version || ''
+    p.job = p.job ?? null
+    if (p.node_code) p.node_code.scripts = list(p.node_code.scripts)
   }
   return p
 }
@@ -689,11 +696,12 @@ export const api = {
   firewallRollback: async () => firewallRules(await post<FirewallRules>('/api/firewall/rollback', {})),
 
   // ---- Go projects ----
-  /** In the list, `env` is not filled (it arrives as []). Go projects by default; `runtime` "python" or "all". */
-  projects: async (opts?: RequestOptions, runtime?: 'python' | 'all'): Promise<ProjectListResp> => {
+  /** In the list, `env` is not filled (it arrives as []). Go projects by default; `runtime` "python", "node" or "all". */
+  projects: async (opts?: RequestOptions, runtime?: 'python' | 'node' | 'all'): Promise<ProjectListResp> => {
     const r = await get<ProjectListResp>('/api/projects', runtime ? { runtime } : undefined, opts)
     r.projects = list(r.projects).map(project)
     r.defaults.pythons = list(r.defaults.pythons)
+    r.defaults.nodes = list(r.defaults.nodes)
     return r
   },
   /** Python projects: makes the environment and installs the packages (a job), then restarts it. */
@@ -713,6 +721,21 @@ export const api = {
   installPython: (version: string) => post<JobStartResp>('/api/python/install', { version }),
   upgradePython: (version: string) => post<JobStartResp>('/api/python/upgrade', { version }),
   uninstallPython: (version: string) => post<JobStartResp>('/api/python/uninstall', { version }),
+  /** Node.js projects: installs the packages (a job), then restarts it. */
+  projectNodeInstall: (name: string) => post<JobStartResp>(projectUrl(name, '/node-install')),
+  node: async (opts?: RequestOptions): Promise<NodeInfo> => {
+    const r = await get<NodeInfo>('/api/node', undefined, opts)
+    return {
+      dir: r.dir || '',
+      installed: list(r.installed).map((v) => ({ ...v, upgrade: v.upgrade || '', projects: list(v.projects) })),
+      available: list(r.available),
+      job: r.job ?? null,
+    }
+  },
+  /** `version` is a major version ("24"); each answers with a job. Uninstalling needs 2FA. */
+  installNode: (version: string) => post<JobStartResp>('/api/node/install', { version }),
+  upgradeNode: (version: string) => post<JobStartResp>('/api/node/upgrade', { version }),
+  uninstallNode: (version: string) => post<JobStartResp>('/api/node/uninstall', { version }),
   php: async (opts?: RequestOptions): Promise<PhpInfo> => {
     const r = await get<PhpInfo>('/api/php', undefined, opts)
     return {

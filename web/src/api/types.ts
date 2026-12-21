@@ -705,19 +705,22 @@ export interface ProjectSettings {
   /** minor version, "3.13" */
   python?: string
   /** gunicorn (WSGI: Flask, Django), uvicorn (ASGI: FastAPI), or command: python runs `args` */
-  start?: PythonStart | (string & {})
+  start?: PythonStart | NodeStart | (string & {})
   /** "module:object" or "module:factory()", for gunicorn/uvicorn */
   app?: string
   /** 0 = from the CPU and memory */
   workers?: number
   /** folders inside `dir` the running app may write (the rest is read-only); default ["data"] */
   writable?: string[]
-  /** install ready-made wheels only */
+  /** Python: install ready-made wheels only; Node.js: do not run packages' install scripts */
   no_build?: boolean
+  /** runtime "node": major version, "24"; `start` is then "script" (`app` = the script) or "command" (node runs `args`) */
+  node?: string
 }
 
-export type ProjectRuntime = '' | 'python'
+export type ProjectRuntime = '' | 'python' | 'node'
 export type PythonStart = 'gunicorn' | 'uvicorn' | 'command'
+export type NodeStart = 'script' | 'command'
 
 /** no_binary: the file `exec` names does not exist, or is not a Linux program for this machine. */
 export type ProjectState = 'running' | 'starting' | 'stopped' | 'failed' | 'no_binary'
@@ -746,10 +749,34 @@ export interface Project extends ProjectSettings {
   status: ProjectStatus
   /** Python projects: the version in its environment ("" before the first install) */
   venv_python?: string
-  /** Python projects: the latest package install */
+  /** Python and Node.js projects: the latest package install */
   job?: Job | null
   /** Python projects: what the project's folder holds */
   code?: PythonCode
+  /** Node.js projects: the installed release of its version ("" = not installed) */
+  node_version?: string
+  /** Node.js projects: what the project's folder holds */
+  node_code?: NodeCode
+}
+
+/** What a Node.js project's folder holds, for the steps on its page. */
+export interface NodeCode {
+  /** entries besides node_modules and empty folders (up to 1000) */
+  files: number
+  /** a readable package.json is there */
+  manifest: boolean
+  scripts: string[]
+  /** number of packages in `dependencies` */
+  deps: number
+  /** the lock file packages are installed from; "" = none */
+  lock: string
+  /** node_modules is there */
+  modules: boolean
+  /** the Node.js versions it asks for */
+  engines: string
+  /** the file the app starts from; "" when it runs a script or cannot be told */
+  entry: string
+  entry_found: boolean
 }
 
 /** What a Python project's folder holds, for the steps on its page. */
@@ -771,6 +798,8 @@ export interface ProjectDefaults {
   root: string
   /** installed Python versions (minor, newest first) */
   pythons?: string[]
+  /** installed Node.js versions (major, newest first) */
+  nodes?: string[]
 }
 
 /** An installed Python: `upgrade` is a newer release of it ("" = up to date); `projects` use it. */
@@ -791,6 +820,22 @@ export interface PythonInfo {
   uv_wanted: string
   dir: string
   installed: PythonVersion[]
+  available: string[]
+  job: Job | null
+}
+
+/** An installed Node.js: `upgrade` is a newer release of it ("" = up to date); `projects` use it. */
+export interface NodeVersion {
+  version: string
+  major: string
+  upgrade: string
+  projects: string[]
+}
+
+/** Node.js for Node.js projects. `available`: the newest release of each LTS version. */
+export interface NodeInfo {
+  dir: string
+  installed: NodeVersion[]
   available: string[]
   job: Job | null
 }
@@ -878,7 +923,7 @@ export interface FileEntry {
 
 /** A project or website living in (or below) a folder; path is its own folder. */
 export interface FileUse {
-  kind: 'go' | 'python' | 'website' | (string & {})
+  kind: 'go' | 'python' | 'node' | 'website' | (string & {})
   name: string
   path: string
 }
