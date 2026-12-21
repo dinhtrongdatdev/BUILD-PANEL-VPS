@@ -163,6 +163,10 @@ func (m *Manager) Create(ctx context.Context, s rpc.ProjectSettings) error {
 	if err := m.systemctl(ctx, "daemon-reload"); err != nil {
 		return err
 	}
+	if s.Start == StartShell {
+		// Only the administrator knows when it is built: "Khởi động" enables it.
+		return nil
+	}
 	if err := m.systemctl(ctx, "enable", UnitName(s.Name)); err != nil {
 		return err
 	}
@@ -258,15 +262,15 @@ func (m *Manager) checkNode(s rpc.ProjectSettings) string {
 	c := nodert.Inspect(m.physical(s.Dir), args)
 	switch {
 	case c.Files == 0:
-		return "Thư mục " + s.Dir + " chưa có code: tải code đã build lên trước."
+		return "Thư mục " + s.Dir + " chưa có code: tải code lên trước."
 	case s.Start == StartScript && !c.Manifest:
 		return "Không thấy package.json hợp lệ trong " + s.Dir + "."
 	case s.Start == StartScript && !c.HasScript(s.App):
 		return "package.json không có script “" + s.App + "”: thêm nó vào \"scripts\", hoặc chọn cách chạy khác ở Cài đặt."
 	case c.Entry != "" && !c.EntryFound:
-		return "Không thấy file chạy " + s.Dir + "/" + c.Entry + "."
+		return "Không thấy file chạy " + s.Dir + "/" + c.Entry + ". Nếu file này do build tạo ra, hãy build trước."
 	}
-	if _, err := os.Stat(filepath.Join(nodert.Bin(s.Node), "node")); err != nil && !m.Dry {
+	if _, err := os.Stat(filepath.Join(nodert.Bin(s.Node), "node")); err != nil && s.Node != "" && !m.Dry {
 		return "Chưa cài Node.js " + s.Node + ": cài trong Ứng dụng → Node.js."
 	}
 	return ""

@@ -41,6 +41,7 @@ const (
 	StartUvicorn  = "uvicorn"
 	StartCommand  = "command"
 	StartScript   = "script" // Node.js: a script of package.json
+	StartShell    = "shell"  // Node.js and others: the command the administrator typed
 )
 
 // Root is where every project lives.
@@ -167,6 +168,7 @@ func Validate(s *rpc.ProjectSettings, cores int) error {
 }
 
 func validateGo(s *rpc.ProjectSettings) error {
+	s.Command, s.BuildCmd = "", ""
 	s.Python, s.Node, s.Start, s.App, s.Workers, s.Writable, s.NoBuild = "", "", "", "", 0, nil, false
 	if s.Exec == "" {
 		return errors.New("hãy chọn file chạy của project")
@@ -192,7 +194,7 @@ func validatePython(s *rpc.ProjectSettings) error {
 	if !pyrt.ValidMinor(s.Python) {
 		return errors.New("hãy chọn phiên bản Python (3.11 trở lên)")
 	}
-	s.Exec, s.Node = "", ""
+	s.Exec, s.Node, s.Command, s.BuildCmd = "", "", "", ""
 	if s.Dir == "" {
 		return errors.New("hãy chọn thư mục code của project")
 	}
@@ -234,7 +236,7 @@ func validateNode(s *rpc.ProjectSettings) error {
 	s.Exec, s.Python, s.Workers = "", "", 0
 	// V8 compiles JavaScript to machine code while it runs.
 	s.AllowJIT = true
-	if !nodert.ValidMajor(s.Node) {
+	if !nodert.ValidMajor(s.Node) && (s.Node != "" || s.Start != StartShell) {
 		return errors.New("hãy chọn phiên bản Node.js (22 trở lên)")
 	}
 	if s.Dir == "" {
@@ -244,7 +246,21 @@ func validateNode(s *rpc.ProjectSettings) error {
 	if s.Dir, err = validPath(s.Dir, "Thư mục code"); err != nil {
 		return errors.New("thư mục code phải là một thư mục con của " + Root + " (không được là chính " + Root + ")")
 	}
+	s.Command, s.BuildCmd = strings.TrimSpace(s.Command), strings.TrimSpace(s.BuildCmd)
+	for _, c := range []string{s.Command, s.BuildCmd} {
+		if len(c) > maxArgLen || hasControl(c) {
+			return errors.New("lệnh chạy và lệnh build phải nằm trên một dòng và không quá dài")
+		}
+	}
+	if s.Start != StartShell {
+		s.Command = ""
+	}
 	switch s.Start {
+	case StartShell:
+		s.App, s.Args = "", []string{}
+		if s.Command == "" {
+			return errors.New("hãy nhập lệnh chạy, ví dụ npm start")
+		}
 	case "", StartScript:
 		s.Start = StartScript
 		if s.App == "" {
@@ -259,7 +275,7 @@ func validateNode(s *rpc.ProjectSettings) error {
 			return errors.New("hãy nhập file chạy, ví dụ server.js (chạy bằng node)")
 		}
 	default:
-		return errors.New("cách chạy phải là script hoặc command")
+		return errors.New("cách chạy phải là script, command hoặc shell")
 	}
 	return validateWritable(s, func(first string) error {
 		if first == nodert.Modules {
@@ -375,6 +391,10 @@ func pythonCommand(s rpc.ProjectSettings, venv string) []string {
 // "node --run" is Node's own script runner: no npm process stays behind the
 // app.
 func nodeCommand(s rpc.ProjectSettings) []string {
+	if s.Start == StartShell {
+		// quoteExec keeps systemd from expanding anything: $PORT is bash's.
+		return []string{"/bin/bash", "-c", quoteExec(s.Command)}
+	}
 	node := path.Join(nodert.Bin(s.Node), "node")
 	if s.Start != StartScript {
 		return []string{node}
@@ -428,6 +448,9 @@ func RenderUnit(s rpc.ProjectSettings, physical func(string) string, envFile str
 	case node:
 		kind, ready = "Node.js", path.Join(nodert.Bin(s.Node), "node")
 		cmd = nodeCommand(s)
+		if s.Node == "" {
+			kind, ready = "command", dir
+		}
 	default:
 		exec := physical(s.Exec)
 		kind, ready = "Go", exec
@@ -475,7 +498,13 @@ func RenderUnit(s rpc.ProjectSettings, physical func(string) string, envFile str
 		// Where most frameworks listen when told nothing else; nginx is the
 		// way in. The project's own variables come after and win.
 		w("Environment=HOST=127.0.0.1 HOSTNAME=127.0.0.1")
-		w("Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin", nodert.Bin(s.Node))
+		if s.Node != "" {
+			w("Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin", nodert.Bin(s.Node))
+		} else {
+			w("Environment=PATH=/usr/local/bin:/usr/bin:/bin")
+		}
+		// npm, when the command is "npm start": its own folder is read-only.
+		w("Environment=npm_config_cache=/tmp/.npm npm_config_update_notifier=false")
 		if n := nodeHeapMB(s.MemoryMaxMB); n > 0 {
 			w("Environment=NODE_OPTIONS=--max-old-space-size=%d", n)
 		}

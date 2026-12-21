@@ -243,7 +243,14 @@ func describe(s rpc.ProjectSettings) string {
 		if s.Start == goapp.StartCommand {
 			what = "node " + strings.Join(s.Args, " ")
 		}
-		return "Node.js " + s.Node + ", " + what + " trong " + s.Dir + ", port " + strconv.Itoa(s.Port) + ", sandbox " + s.Sandbox
+		if s.Start == goapp.StartShell {
+			what = "lệnh “" + validate.Clip(s.Command, 200) + "”"
+		}
+		with := "Node.js " + s.Node
+		if s.Node == "" {
+			with = "không dùng Node.js"
+		}
+		return with + ", " + what + " trong " + s.Dir + ", port " + strconv.Itoa(s.Port) + ", sandbox " + s.Sandbox
 	}
 	return "chạy " + s.Exec + " trong " + s.Dir + ", port " + strconv.Itoa(s.Port) + ", sandbox " + s.Sandbox
 }

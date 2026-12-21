@@ -13,7 +13,7 @@ type TabId = 'go' | 'python' | 'node'
 const TABS: { id: TabId; label: string }[] = [
   { id: 'go', label: 'Go' },
   { id: 'python', label: 'Python' },
-  { id: 'node', label: 'Node.js' },
+  { id: 'node', label: 'Node.js & khác' },
 ]
 
 const route = useRoute()

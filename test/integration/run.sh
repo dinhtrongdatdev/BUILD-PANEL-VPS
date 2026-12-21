@@ -956,6 +956,21 @@ check  "and the previous packages are kept"        vps test -f /www/wwwroot/node
 vsh 'cat /root/nodeapp.json > /www/wwwroot/nodeapp/package.json'
 expect "a Node.js project gets a domain"           '"target":"http://127.0.0.1:8096"' "$(papi POST /api/sites '{"name":"nodesite","domains":["node.vpanel.test"],"kind":"project","project":"nodeapp"}')"
 expect "nginx sends requests to it"                "node ok" "$(vsh "curl -s -m 5 -H 'Host: node.vpanel.test' http://127.0.0.1/")"
+# Any command: a project built and started with what the administrator typed.
+papi elevate >/dev/null
+vsh 'mkdir -p /www/wwwroot/cmdapp/src && cd /www/wwwroot/cmdapp && cat > src/main.js <<EOF
+require("http").createServer((q, r) => r.end("cmd ok " + process.argv[2])).listen(process.argv[2], "127.0.0.1")
+EOF
+echo "{\"scripts\":{\"build\":\"mkdir -p dist && cp src/main.js dist/main.js\"}}" > package.json'
+P="$(papi POST /api/projects '{"name":"cmdapp","runtime":"node","node":"24","start":"shell","command":"node dist/main.js $PORT","build_cmd":"npm install && npm run build","dir":"/www/wwwroot/cmdapp","port":8097}')"
+expect "a project with its own command is created" '"start":"shell"' "$P"
+expect "it waits for the administrator"            '"state":"stopped"' "$P"
+# The line the project's page gives for the Terminal.
+B="$(vsh "chown -R app-cmdapp:app-cmdapp /www/wwwroot/cmdapp && cd /www/wwwroot/cmdapp && runuser -u app-cmdapp -- env HOME=/www/wwwroot/cmdapp/.cache PATH=/opt/vpanel/node/24/bin:/usr/local/bin:/usr/bin:/bin bash -c 'npm install && npm run build' 2>&1")"
+expect "the build line works, as the project's user" "app-cmdapp" "$(vps stat -c %U /www/wwwroot/cmdapp/dist/main.js; echo "$B" | tail -c 500)"
+papi POST /api/projects/cmdapp/action '{"action":"start"}' >/dev/null
+for _ in $(seq 1 20); do vsh "curl -s -m 2 http://127.0.0.1:8097/" | grep -q 'cmd ok' && break; sleep 1; done
+expect "the command runs, with \$PORT filled in"   "cmd ok 8097" "$(vsh "curl -s -m 5 http://127.0.0.1:8097/; journalctl -u vpanel-app-cmdapp -n 20 --no-pager -o cat | tail -c 600")"
 expect "a Node.js version in use cannot be removed" 'nodeapp' "$(papi POST /api/node/uninstall '{"version":"24"}')"
 expect "Node.js changes are audited"               'node.install' "$(api '/api/audit?q=node')"
 

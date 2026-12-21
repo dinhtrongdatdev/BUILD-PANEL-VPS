@@ -325,7 +325,14 @@ type ProjectSettings struct {
 	// ("start"), "command" runs Args with node ("server.js"). Writable is as
 	// for Python; NoBuild installs packages without running their install
 	// scripts.
-	Node string `json:"node"`
+	//
+	// Start "shell" runs Command, whatever the administrator typed
+	// ("npm start", "./target/release/app"), with bash; Node may then be ""
+	// (a program that needs no Node.js). BuildCmd is what builds the project:
+	// the panel only shows it, the administrator runs it in the Terminal.
+	Node     string `json:"node"`
+	Command  string `json:"command"`
+	BuildCmd string `json:"build_cmd"`
 }
 
 // SetName lets the web tier fill the name from the URL path.

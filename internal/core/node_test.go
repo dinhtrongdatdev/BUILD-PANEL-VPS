@@ -62,3 +62,30 @@ func TestNodeProjects(t *testing.T) {
 		t.Fatal("uninstalling a version that is not there")
 	}
 }
+
+func TestShellProjects(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	c := h.core
+	call := &rpc.Call{Meta: rpc.Meta{ClientIP: "203.0.113.1"}}
+	p, err := c.projectsCreate(ctx, call, &rpc.ProjectSettings{Name: "rusty", Runtime: "node", Start: "shell",
+		Command: "./target/release/rusty", BuildCmd: "cargo build --release", Dir: "/www/wwwroot/rusty", Port: 8084})
+	if err != nil || p.Command != "./target/release/rusty" || p.BuildCmd != "cargo build --release" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if _, err := c.projectsNodeInstall(ctx, call, &rpc.ProjectNameReq{Name: "rusty"}); err == nil {
+		t.Fatal("Node.js packages for a project without Node.js")
+	}
+	// What the command may run, and what the app could have planted.
+	s := rpc.ProjectSettings{Runtime: "node", Start: "shell", Dir: "/www/wwwroot/rusty", Writable: []string{"data"}}
+	dir := c.apps.ExecPath(s.Dir)
+	own := c.ownProgram(s)
+	for exe, want := range map[string]bool{
+		dir + "/target/release/rusty": true, "/usr/bin/bash": true, "/opt/vpanel/node/v24.24.0/bin/node": true,
+		dir + "/data/miner": false, "/tmp/miner": false, "/dev/shm/x": false, dir + "x/app": false,
+	} {
+		if own(exe) != want {
+			t.Errorf("own(%s) = %v", exe, !want)
+		}
+	}
+}

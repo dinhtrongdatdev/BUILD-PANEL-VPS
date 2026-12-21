@@ -493,6 +493,10 @@ func TestValidateNode(t *testing.T) {
 		"script shell":     func(s *rpc.ProjectSettings) { s.App = "start; rm" },
 		"command, no file": func(s *rpc.ProjectSettings) { s.Start = "command" },
 		"unknown start":    func(s *rpc.ProjectSettings) { s.Start = "gunicorn" },
+		"shell, nothing":   func(s *rpc.ProjectSettings) { s.Start = "shell" },
+		"shell, two lines": func(s *rpc.ProjectSettings) { s.Start, s.Command = "shell", "a\nExecStartPre=/bin/x" },
+		"build, two lines": func(s *rpc.ProjectSettings) { s.BuildCmd = "a\nb" },
+		"no node, script":  func(s *rpc.ProjectSettings) { s.Node, s.Start = "", "script" },
 		"writable modules": func(s *rpc.ProjectSettings) { s.Writable = []string{"node_modules/x"} },
 	} {
 		s := nodeSettings()
@@ -548,5 +552,35 @@ func TestRenderNodeUnit(t *testing.T) {
 	if !strings.Contains(unit, `ExecStart=/opt/vpanel/node/24/bin/node "server.js"`+"\n") ||
 		strings.Contains(unit, "package.json") || strings.Contains(unit, "NODE_OPTIONS") {
 		t.Fatalf("command:\n%s", unit)
+	}
+}
+
+func TestRenderShellUnit(t *testing.T) {
+	same := func(p string) string { return p }
+	s := nodeSettings()
+	s.Start, s.Command, s.BuildCmd, s.App, s.Args = "shell", ` npx next start -p $PORT --title "100%" `, "npm run build", "x", []string{"y"}
+	if err := Validate(&s, 2); err != nil || s.App != "" || len(s.Args) != 0 || s.BuildCmd != "npm run build" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	unit := RenderUnit(s, same, "/e")
+	for _, want := range []string{
+		`ExecStart=/bin/bash -c "npx next start -p $$PORT --title \"100%%\""` + "\n",
+		"Environment=PATH=/opt/vpanel/node/24/bin:/usr/local/bin:/usr/bin:/bin\n",
+		"ConditionPathExists=/opt/vpanel/node/24/bin/node\n",
+		"ReadOnlyPaths=/www/wwwroot/shop\n",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit lacks %q:\n%s", want, unit)
+		}
+	}
+	// A program that needs no Node.js.
+	s.Node, s.Command = "", "./target/release/shop"
+	if err := Validate(&s, 2); err != nil {
+		t.Fatal(err)
+	}
+	unit = RenderUnit(s, same, "/e")
+	if strings.Contains(unit, "/opt/vpanel/node") || !strings.Contains(unit, "ConditionPathExists=/www/wwwroot/shop\n") ||
+		!strings.Contains(unit, `ExecStart=/bin/bash -c "./target/release/shop"`) {
+		t.Fatalf("no Node.js:\n%s", unit)
 	}
 }

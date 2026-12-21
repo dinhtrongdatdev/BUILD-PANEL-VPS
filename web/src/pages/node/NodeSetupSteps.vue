@@ -5,7 +5,8 @@ import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import BaseCard from '../../components/ui/BaseCard.vue'
 import type { IconName } from '../../components/ui/icons'
-import { runLine, setupSteps, type StepState } from './shared'
+import NodeBuildCommand from './NodeBuildCommand.vue'
+import { nodeMissing, runLine, setupSteps, type StepState } from './shared'
 
 // The way from a new project to a running app, each step checked on the
 // server: the folder (made with the project), the built code uploaded into
@@ -22,7 +23,7 @@ const code = computed(() => props.project.node_code)
 const lockHint = computed(() =>
   code.value?.lock
     ? `${code.value.lock}: cài đúng phiên bản đã khóa.`
-    : 'Không có file lock (package-lock.json…): bản cài có thể khác bản ở máy bạn, nên tải kèm file lock.',
+    : 'Không có file lock (package-lock.json…): nên tải kèm để cài đúng phiên bản.',
 )
 
 const ICON: Record<StepState, IconName | ''> = { done: 'check-circle', failed: 'x-circle', running: 'refresh', current: '', todo: '' }
@@ -36,7 +37,7 @@ const STATE_TEXT: Record<StepState, string> = {
 </script>
 
 <template>
-  <BaseCard title="Các bước để chạy project" subtitle="Panel tự kiểm tra thư mục code; làm lần lượt từng bước.">
+  <BaseCard title="Các bước để chạy project" subtitle="Làm lần lượt từng bước; bước build do bạn tự chạy.">
     <ol class="steps">
       <!-- 1. folder -->
       <li class="step" data-state="done">
@@ -58,33 +59,21 @@ const STATE_TEXT: Record<StepState, string> = {
           <template v-else>2</template>
         </span>
         <div class="body">
-          <p class="title">Đưa code đã build vào thư mục <span class="sr-only">({{ STATE_TEXT[steps.code] }})</span></p>
+          <p class="title">Đưa code vào thư mục <span class="sr-only">({{ STATE_TEXT[steps.code] }})</span></p>
           <p v-if="!code?.files" class="text">
-            Chạy <code>npm run build</code> ở máy bạn, nén thư mục project (kết quả build như <code>.next</code> hay
-            <code>dist</code>, <code>package.json</code>, file lock) rồi tải .zip lên và giải nén ở đây. Không cần
-            <code>node_modules</code>: bản cài trên Windows/macOS thường không chạy được trên Linux, panel cài lại ở bước 3.
+            Mở thư mục rồi tải code lên (kéo thả, hoặc tải .zip lên và giải nén): source để build trên VPS, hoặc bản đã build
+            ở máy khác. Các file phải nằm ngay trong thư mục này. Project Node.js: tải kèm file lock, không tải
+            <code>node_modules</code>: bản cài trên Windows/macOS thường không chạy được trên Linux.
           </p>
           <ul v-else class="checks">
             <li>Có {{ code.files }}{{ code.files >= 1000 ? '+' : '' }} file/thư mục.</li>
-            <li v-if="project.start === 'command'" :class="{ warn: !!code.entry && !code.entry_found }">
-              <template v-if="!code.entry">Chạy <code>{{ runLine(project) }}</code>.</template>
-              <template v-else-if="code.entry_found">File chạy <code>{{ code.entry }}</code> đã có.</template>
-              <template v-else>
-                Chưa thấy <code>{{ code.entry }}</code>. Đưa nó vào, hoặc sửa “File chạy” ở
-                <button type="button" class="link" @click="emit('settings')">Cài đặt</button>.
-              </template>
-            </li>
-            <li v-else-if="!code.manifest" class="warn">
-              Chưa thấy <code>package.json</code> hợp lệ ngay trong thư mục này. Nếu giải nén ra một thư mục con, hãy chuyển
-              các file ra ngoài hoặc đổi “Thư mục code” ở
+            <li v-if="project.node && !code.manifest" class="warn">
+              Không thấy <code>package.json</code> ngay trong thư mục này. Nếu giải nén ra một thư mục con, hãy chuyển các file
+              ra ngoài hoặc đổi “Thư mục code” ở
               <button type="button" class="link" @click="emit('settings')">Cài đặt</button>.
             </li>
-            <li v-else-if="!code.scripts.includes(project.app ?? '')" class="warn">
-              package.json không có script <code>{{ project.app }}</code>{{ code.scripts.length ? ` (có: ${code.scripts.slice(0, 8).join(', ')})` : '' }}.
-              Chọn script khác ở <button type="button" class="link" @click="emit('settings')">Cài đặt</button>.
-            </li>
-            <li v-else>Có package.json với script <code>{{ project.app }}</code>.</li>
-            <li v-if="code.engines">
+            <li v-if="code.scripts.length">Script có trong package.json: <code>{{ code.scripts.slice(0, 12).join(', ') }}</code>.</li>
+            <li v-if="project.node && code.engines">
               Project yêu cầu Node.js <code>{{ code.engines }}</code>; đang chọn {{ project.node_version || project.node }}.
             </li>
           </ul>
@@ -98,30 +87,35 @@ const STATE_TEXT: Record<StepState, string> = {
         </div>
       </li>
 
-      <!-- 3. packages -->
+      <!-- 3. packages and build -->
       <li class="step" :data-state="steps.deps">
         <span class="mark" aria-hidden="true">
           <AppIcon v-if="ICON[steps.deps]" :name="ICON[steps.deps] as IconName" :size="18" :class="{ spin: steps.deps === 'running' }" />
           <template v-else>3</template>
         </span>
         <div class="body">
-          <p class="title">Cài thư viện <span class="sr-only">({{ STATE_TEXT[steps.deps] }})</span></p>
-          <p class="text">
-            <template v-if="steps.deps === 'done'">
-              {{ code?.modules ? 'Đã có node_modules. Đổi package.json thì bấm cài lại.' : 'package.json không cần thư viện nào khi chạy.' }}
+          <p class="title">Cài thư viện và build <span class="sr-only">({{ STATE_TEXT[steps.deps] }})</span></p>
+          <p v-if="steps.deps === 'todo'" class="text">Làm được sau khi đã có code (bước 2).</p>
+          <p v-else-if="steps.deps === 'running'" class="text">Đang cài thư viện…</p>
+          <template v-else>
+            <p v-if="steps.deps === 'failed'" class="text">Lần cài gần nhất lỗi: {{ project.job?.error }}</p>
+            <p v-else-if="code?.modules" class="text">Đã có node_modules. Nếu chưa build thì build trước khi khởi động.</p>
+            <template v-if="project.node && code?.manifest">
+              <p class="way">Cách 1: build ngay trên VPS</p>
+              <NodeBuildCommand :project="project" />
+              <p class="way">Cách 2: code đã build ở máy khác</p>
+              <p class="text">
+                Chỉ cài thư viện cần khi chạy (không cài devDependencies). {{ lockHint }} Đừng bấm nút này trước khi build ở
+                Cách 1: thiếu devDependencies thì thường không build được.
+              </p>
             </template>
-            <template v-else-if="steps.deps === 'running'">Đang cài thư viện…</template>
-            <template v-else-if="steps.deps === 'failed'">Lần cài gần nhất lỗi: {{ project.job?.error }}</template>
-            <template v-else-if="steps.deps === 'todo'">Làm được sau khi đã có code (bước 2).</template>
             <template v-else>
-              Cài {{ code?.deps }} gói trong <code>dependencies</code> (không cài devDependencies). {{ lockHint }}
-              Code đã đóng gói sẵn, không cần node_modules thì
-              <button type="button" class="link" :disabled="starting || !project.node_version" @click="emit('start')">khởi động luôn</button>.
+              <p class="text">Code đã build ở máy khác thì bỏ qua bước này.</p>
+              <NodeBuildCommand v-if="project.build_cmd" :project="project" />
             </template>
-          </p>
-          <div v-if="code?.manifest" class="acts">
-            <BaseButton size="sm" :variant="steps.deps === 'current' || steps.deps === 'failed' ? 'primary' : 'secondary'"
-              :loading="installing" :disabled="steps.deps === 'todo' || steps.deps === 'running' || !project.node_version"
+          </template>
+          <div v-if="project.node && code?.manifest && steps.deps !== 'todo'" class="acts">
+            <BaseButton size="sm" :loading="installing" :disabled="steps.deps === 'running' || !project.node_version"
               @click="emit('install')">
               <template #icon><AppIcon name="download" :size="14" /></template>
               {{ steps.deps === 'failed' ? 'Thử lại' : code.modules ? 'Cài lại thư viện' : 'Cài thư viện' }}
@@ -142,11 +136,13 @@ const STATE_TEXT: Record<StepState, string> = {
         <div class="body">
           <p class="title">Khởi động <span class="sr-only">({{ STATE_TEXT[steps.start] }})</span></p>
           <p class="text">
-            App chạy ở 127.0.0.1:{{ project.port }}, tự chạy lại khi lỗi hoặc khi VPS khởi động lại. Sau đó gắn tên miền ở
+            Bấm sau khi đã build xong. Panel chạy <code>{{ runLine(project) }}</code>; sai lệnh thì sửa ở
+            <button type="button" class="link" @click="emit('settings')">Cài đặt</button>. App chạy ở 127.0.0.1:{{ project.port }}, tự chạy lại khi lỗi hoặc khi VPS khởi động lại. Sau đó gắn tên miền ở
             thẻ “Tên miền” bên dưới.
           </p>
-          <div v-if="steps.start === 'current'" class="acts">
-            <BaseButton size="sm" variant="primary" :loading="starting" @click="emit('start')">
+          <div v-if="steps.start !== 'done' && steps.code === 'done'" class="acts">
+            <BaseButton size="sm" :variant="steps.start === 'current' ? 'primary' : 'secondary'"
+              :disabled="nodeMissing(project) || steps.deps === 'running'" :loading="starting" @click="emit('start')">
               <template #icon><AppIcon name="play" :size="14" /></template>
               Khởi động
             </BaseButton>
@@ -237,6 +233,11 @@ const STATE_TEXT: Record<StepState, string> = {
 }
 .checks .warn {
   color: var(--warn);
+}
+.way {
+  margin: 10px 0 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
 }
 .acts {
   display: flex;

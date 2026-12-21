@@ -134,7 +134,7 @@ const projectMissing = computed(
 const chosenProject = computed(() => projects.value?.find((p) => p.name === props.form.project) ?? null)
 
 function projectLabel(p: Project): string {
-  const kind = p.runtime === 'python' ? `Python ${p.python}` : p.runtime === 'node' ? `Node.js ${p.node}` : 'Go'
+  const kind = p.runtime === 'python' ? `Python ${p.python}` : p.runtime === 'node' ? p.node ? `Node.js ${p.node}` : 'Lệnh riêng' : 'Go'
   return `${p.name} (${kind}) · port ${p.port} · ${stateInfo(p.status.state).label}`
 }
 

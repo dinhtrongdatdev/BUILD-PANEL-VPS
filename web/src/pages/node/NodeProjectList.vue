@@ -15,10 +15,9 @@ import { usePolling } from '../../composables/usePolling'
 import { toast } from '../../state/toast'
 import { fromMB } from '../../utils/format'
 import NodeProjectForm from './NodeProjectForm.vue'
-import { needsInstall, projectBadge, runLine } from './shared'
+import { projectBadge, runLine } from './shared'
 
-// The Node.js tab of "Project": Next.js, NestJS, Express… apps, built
-// elsewhere and uploaded, run by the panel like Go projects (own user,
+// The Node.js tab of "Project": Next.js, NestJS, Express… apps, run by the panel like Go projects (own user,
 // sandbox, start at boot, restart on crash). Node.js versions are installed
 // in Ứng dụng → Node.js.
 const router = useRouter()
@@ -59,8 +58,9 @@ const blank = computed<ProjectSettings>(() => ({
   allow_jit: true,
   runtime: 'node',
   node: nodes.value[0] ?? '',
-  start: 'script',
-  app: 'start',
+  start: 'shell',
+  command: 'npm start',
+  build_cmd: '',
   writable: ['data'],
   no_build: false,
 }))
@@ -72,16 +72,7 @@ async function create(s: ProjectSettings): Promise<void> {
     const p = await api.createProject(s)
     createOpen.value = false
     if (p.node_code?.files === 0) {
-      // An empty folder: the project page leads on (upload the code, then its packages).
-      toast.success(`Đã tạo project ${p.name} và thư mục ${p.dir}: giờ tải code đã build vào thư mục đó`)
-    } else if (p.node_version && needsInstall(p)) {
-      // The code is already there: install its packages now.
-      toast.success(`Đã tạo project ${p.name}: đang cài thư viện`)
-      try {
-        await api.projectNodeInstall(p.name)
-      } catch (e) {
-        if (!isHandled(e)) toast.error(errorMessage(e))
-      }
+      toast.success(`Đã tạo project ${p.name} và thư mục ${p.dir}: giờ tải code vào thư mục đó`)
     } else {
       toast.success(`Đã tạo project ${p.name}`)
     }
@@ -102,7 +93,7 @@ function open(p: Project): void {
   <div>
     <div class="tab-head">
       <p class="tab-desc">
-        Chạy app Next.js, NestJS, Express… đã build sẵn ở máy bạn: mỗi project một user riêng, sandbox, tự chạy khi khởi
+        Chạy app Next.js, NestJS, Express… hoặc bất kỳ mã nguồn nào khởi động bằng một lệnh (Rust…): mỗi project một user riêng, sandbox, tự chạy khi khởi
         động và tự hồi sinh khi lỗi.
       </p>
       <div class="tab-actions">
@@ -137,18 +128,18 @@ function open(p: Project): void {
       <ol class="steps">
         <li>
           <span class="step-num" aria-hidden="true">1</span>
-          <span><strong>Tạo project</strong> — đặt tên, chọn Node.js và cách chạy. Panel tạo luôn thư mục
+          <span><strong>Tạo project</strong> — đặt tên, chọn Node.js, nhập lệnh chạy (có mẫu cho Next.js, NestJS, Rust…). Panel tạo luôn thư mục
             <code>{{ defaults?.root ?? '/www/wwwroot' }}/&lt;tên&gt;</code>.</span>
         </li>
         <li>
           <span class="step-num" aria-hidden="true">2</span>
-          <span><strong>Build ở máy bạn rồi tải lên</strong> — chạy <code>npm run build</code>, nén code đã build kèm
-            package.json và file lock (bỏ node_modules), tải .zip lên bằng trình quản lý File rồi giải nén.</span>
+          <span><strong>Đưa code vào thư mục</strong> — tải source hoặc bản đã build lên bằng trình quản lý File, có
+            package.json và file lock, không kèm node_modules.</span>
         </li>
         <li>
           <span class="step-num" aria-hidden="true">3</span>
-          <span><strong>Cài thư viện</strong> — một nút bấm: panel cài các gói cần khi chạy (npm, pnpm hoặc yarn theo file
-            lock) cho đúng Linux của VPS.</span>
+          <span><strong>Cài thư viện và build</strong> — trang project có sẵn lệnh để bạn dán vào Terminal; code đã build ở
+            máy khác thì chỉ cần bấm “Cài thư viện”.</span>
         </li>
         <li>
           <span class="step-num" aria-hidden="true">4</span>
@@ -189,7 +180,7 @@ function open(p: Project): void {
                 <td>
                   <BaseBadge :tone="projectBadge(p).tone">{{ projectBadge(p).label }}</BaseBadge>
                 </td>
-                <td>{{ p.node_version || `${p.node} (chưa cài)` }}</td>
+                <td>{{ p.node ? p.node_version || `${p.node} (chưa cài)` : 'Không dùng' }}</td>
                 <td class="mono">{{ runLine(p) }}</td>
                 <td class="is-num">{{ p.port }}</td>
                 <td class="is-num">{{ p.status.memory_mb ? fromMB(p.status.memory_mb) : '–' }}</td>

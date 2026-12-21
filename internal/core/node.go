@@ -150,6 +150,9 @@ func (c *Core) projectsNodeInstall(ctx context.Context, call *rpc.Call, req *rpc
 	if s.Runtime != goapp.RuntimeNode {
 		return nil, rpc.Invalid("Project này không phải project Node.js")
 	}
+	if s.Node == "" {
+		return nil, rpc.Invalid("Project này không dùng Node.js nên không có thư viện để cài")
+	}
 	if c.node.Full(s.Node) == "" && !c.dev {
 		return nil, rpc.Invalid("Chưa cài Node.js " + s.Node + ": cài trong Ứng dụng → Node.js trước")
 	}

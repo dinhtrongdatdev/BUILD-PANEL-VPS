@@ -716,11 +716,15 @@ export interface ProjectSettings {
   no_build?: boolean
   /** runtime "node": major version, "24"; `start` is then "script" (`app` = the script) or "command" (node runs `args`) */
   node?: string
+  /** `start` "shell": the command line that starts the app; `node` may then be "" */
+  command?: string
+  /** what builds the project: only shown, the administrator runs it in the Terminal */
+  build_cmd?: string
 }
 
 export type ProjectRuntime = '' | 'python' | 'node'
 export type PythonStart = 'gunicorn' | 'uvicorn' | 'command'
-export type NodeStart = 'script' | 'command'
+export type NodeStart = 'shell' | 'script' | 'command'
 
 /** no_binary: the file `exec` names does not exist, or is not a Linux program for this machine. */
 export type ProjectState = 'running' | 'starting' | 'stopped' | 'failed' | 'no_binary'

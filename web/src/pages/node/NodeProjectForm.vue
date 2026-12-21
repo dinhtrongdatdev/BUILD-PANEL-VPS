@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, ref, useId, watch } from 'vue'
-import type { EnvVar, NodeStart, ProjectSettings } from '../../api/types'
+import type { EnvVar, ProjectSettings } from '../../api/types'
 import AlertBox from '../../components/ui/AlertBox.vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import FormField from '../../components/ui/FormField.vue'
 import FilePicker from '../files/FilePicker.vue'
 import { PROJECT_NAME_MAX, projectNameError, slugify } from '../../utils/names'
-import { START_OPTIONS, WRITABLE_SUGGESTIONS } from './shared'
+import { PRESETS, runLine, WRITABLE_SUGGESTIONS, type Preset } from './shared'
 
 // The settings of a Node.js project, for creating one (`create`) or editing
 // it. The parent sends them and shows what the server says; the server
@@ -17,8 +17,6 @@ const props = defineProps<{
   create?: boolean
   /** installed Node.js versions, newest first */
   nodes: string[]
-  /** the scripts of its package.json, offered for "Script" */
-  scripts?: string[]
   root: string
   cores: number
   busy?: boolean
@@ -28,13 +26,12 @@ const emit = defineEmits<{ submit: [settings: ProjectSettings]; cancel: [] }>()
 
 const f = reactive({
   name: props.initial.name,
-  node: props.initial.node || props.nodes[0] || '',
+  // "" = the project needs no Node.js
+  node: props.create ? props.nodes[0] || '' : props.initial.node || '',
   // the folder below the root ("blog"): the root itself is shown before the box
   dir: relDir(props.initial.dir),
-  start: (props.initial.start || 'script') as NodeStart,
-  app: props.initial.app || 'start',
-  command: props.initial.start === 'command' ? props.initial.args.join(' ') : 'server.js',
-  extra: props.initial.start !== 'command' ? props.initial.args.join(' ') : '',
+  command: runLine(props.initial),
+  build: props.initial.build_cmd ?? '',
   port: props.initial.port,
   writable: (props.initial.writable ?? ['data']).join(', '),
   env: props.initial.env.map((e) => ({ ...e })) as EnvVar[],
@@ -45,7 +42,7 @@ const f = reactive({
 })
 const errors = reactive<Record<string, string>>({})
 const dirTouched = ref(!props.create || !!props.initial.dir)
-const ids = { start: useId(), adv: useId(), scripts: useId() }
+const ids = { presets: useId(), adv: useId() }
 
 // The name becomes the Linux user app-<name>: accents, spaces and other
 // characters are turned into a-z, 0-9 and "-" as it is typed.
@@ -89,7 +86,16 @@ function relDir(d: string): string {
   return r.replace(/^\/+|\/+$/g, '').replace(/\/{2,}/g, '/')
 }
 
-const startHint = computed(() => START_OPTIONS.find((o) => o.value === f.start)?.hint ?? '')
+/** A preset only fills in the form. */
+function usePreset(p: Preset): void {
+  f.command = p.command.replace('TEN_APP', f.name || 'TEN_APP')
+  f.build = p.build
+  // what another preset filled in goes; what was typed stays
+  if (p.writable || PRESETS.some((x) => x.writable === f.writable)) f.writable = p.writable ?? 'data'
+  f.node = p.bare ? '' : f.node || props.nodes[0] || ''
+  delete errors.command
+}
+
 const writableList = computed(() =>
   f.writable
     .split(/[\s,]+/)
@@ -102,8 +108,6 @@ function toggleWritable(w: string): void {
   f.writable = (l.includes(w) ? l.filter((x) => x !== w) : [...l, w]).join(', ')
 }
 
-const words = (s: string): string[] => s.split(/\s+/).filter(Boolean)
-
 function validate(): boolean {
   for (const k of Object.keys(errors)) delete errors[k]
   if (props.create) {
@@ -111,15 +115,12 @@ function validate(): boolean {
     const e = projectNameError(f.name)
     if (e) errors.name = e
   }
-  if (!f.node) errors.node = 'Hãy cài một bản Node.js trước.'
   f.dir = relDir(f.dir)
   const segs = f.dir.split('/')
   if (!f.dir) errors.dir = 'Nhập tên thư mục, ví dụ shop.'
   else if (segs.some((x) => x === '.' || x === '..' || !/^[A-Za-z0-9._-]+$/.test(x)))
     errors.dir = 'Tên thư mục chỉ gồm chữ không dấu, số, dấu chấm, gạch ngang, gạch dưới (thư mục con ngăn bằng /).'
-  if (f.start !== 'command' && !/^\w[\w:.-]*$/.test(f.app.trim()))
-    errors.app = 'Tên một script trong "scripts" của package.json, ví dụ start.'
-  if (f.start === 'command' && !words(f.command).length) errors.command = 'Nhập file chạy, ví dụ server.js.'
+  if (!f.command.trim()) errors.command = 'Nhập lệnh khởi động app, ví dụ npm start.'
   if (!Number.isInteger(Number(f.port)) || Number(f.port) < 1024 || Number(f.port) > 65535) errors.port = 'Port từ 1024 đến 65535.'
   for (const e of f.env) {
     if (e.key && !/^[A-Z_][A-Z0-9_]*$/.test(e.key)) errors.env = `Tên biến ${e.key} chỉ gồm chữ in hoa, số, gạch dưới.`
@@ -137,9 +138,11 @@ function submit(): void {
     node: f.node,
     exec: '',
     dir: `${props.root}/${f.dir}`,
-    start: f.start,
-    app: f.start === 'command' ? '' : f.app.trim(),
-    args: f.start === 'command' ? words(f.command) : words(f.extra),
+    start: 'shell',
+    app: '',
+    args: [],
+    command: f.command.trim(),
+    build_cmd: f.build.trim(),
     port: Number(f.port),
     writable: writableList.value,
     env: f.env.filter((e) => e.key.trim()).map((e) => ({ key: e.key.trim(), value: e.value })),
@@ -159,7 +162,7 @@ defineExpose({ submit })
     <AlertBox v-if="!nodes.length" tone="warn">
       Chưa cài Node.js nào cho project.
       <RouterLink :to="{ name: 'app-node' }">Cài Node.js trong Ứng dụng → Node.js</RouterLink>
-      rồi quay lại đây.
+      rồi quay lại đây. Project không dùng Node.js (Rust, file chạy sẵn…) thì không cần.
     </AlertBox>
 
     <div class="grid2">
@@ -170,9 +173,10 @@ defineExpose({ submit })
           @blur="f.name = slugify(f.name, { max: PROJECT_NAME_MAX, final: true })" />
       </FormField>
       <FormField v-slot="{ id, describedby, invalid }" label="Phiên bản Node.js" :error="errors.node"
-        hint="Cùng phiên bản lớn với máy dùng để build.">
+        hint="Build ở máy khác thì chọn cùng phiên bản lớn với máy đó.">
         <select :id="id" v-model="f.node" class="input" :aria-describedby="describedby" :aria-invalid="invalid">
           <option v-for="v in nodes" :key="v" :value="v">Node.js {{ v }}</option>
+          <option value="">Không dùng Node.js</option>
           <option v-if="f.node && !nodes.includes(f.node)" :value="f.node">Node.js {{ f.node }} (chưa cài)</option>
         </select>
       </FormField>
@@ -180,8 +184,8 @@ defineExpose({ submit })
 
     <FormField v-slot="{ id, describedby, invalid }" label="Thư mục code" :error="errors.dir"
       :hint="create
-        ? 'Gõ tên thư mục (mặc định theo tên project), hoặc bấm Chọn… để lấy thư mục có sẵn hay tạo thư mục mới. Chưa có thì panel tự tạo. Sau khi tạo, trang project dẫn từng bước: tải code đã build vào thư mục → cài thư viện → khởi động. Đã có code sẵn trong thư mục thì panel cài thư viện ngay.'
-        : 'Code đã build của project, có package.json ở ngay trong thư mục này.'">
+        ? 'Gõ tên thư mục (mặc định theo tên project), hoặc bấm Chọn… để lấy thư mục có sẵn hay tạo thư mục mới. Chưa có thì panel tự tạo. Sau khi tạo, trang project dẫn từng bước: tải code vào thư mục → cài thư viện và build → khởi động.'
+        : 'Lệnh chạy và lệnh build đều chạy ở thư mục này.'">
       <div class="path-input" :class="{ invalid }">
         <span class="path-root" aria-hidden="true">{{ root }}/</span>
         <input :id="id" v-model.trim="f.dir" class="input mono" spellcheck="false" autocomplete="off"
@@ -194,38 +198,31 @@ defineExpose({ submit })
       @pick="onPick" />
 
     <fieldset class="field">
-      <legend :id="ids.start" class="field-label">Cách chạy</legend>
-      <div class="seg" role="radiogroup" :aria-labelledby="ids.start">
-        <button v-for="o in START_OPTIONS" :key="o.value" type="button" class="seg-btn" role="radio"
-          :aria-checked="f.start === o.value" :aria-pressed="f.start === o.value" @click="f.start = o.value">
-          {{ o.label }}
-        </button>
+      <legend :id="ids.presets" class="field-label">Điền theo mẫu</legend>
+      <div class="chips is-top" role="group" :aria-labelledby="ids.presets">
+        <button v-for="p in PRESETS" :key="p.label" type="button" class="chip" @click="usePreset(p)">{{ p.label }}</button>
       </div>
-      <p class="field-hint">{{ startHint }}</p>
+      <p class="field-hint">Mẫu chỉ điền sẵn hai lệnh dưới đây; bạn sửa lại theo hướng dẫn (README) của mã nguồn.</p>
     </fieldset>
 
+    <FormField v-slot="{ id, describedby, invalid }" label="Lệnh chạy" :error="errors.command"
+      hint="Lệnh khởi động app, chạy trong thư mục code; dùng được $PORT và các biến môi trường bên dưới. Lệnh phải chạy liên tục, không tự lui xuống nền.">
+      <input :id="id" v-model="f.command" class="input mono" spellcheck="false" autocomplete="off"
+        :aria-describedby="describedby" :aria-invalid="invalid" placeholder="npm start" />
+    </FormField>
+    <FormField v-slot="{ id, describedby }" label="Lệnh build (tùy chọn)"
+      hint="Panel không tự chạy: trang project đưa lệnh này để bạn dán vào Terminal. Để trống = cài thư viện và build bằng npm, pnpm hoặc yarn.">
+      <input :id="id" v-model="f.build" class="input mono" spellcheck="false" autocomplete="off"
+        :aria-describedby="describedby" placeholder="npm install && npm run build" />
+    </FormField>
+
     <div class="grid2">
-      <FormField v-if="f.start !== 'command'" v-slot="{ id, describedby, invalid }" label="Tên script"
-        :error="errors.app">
-        <input :id="id" v-model.trim="f.app" class="input mono" spellcheck="false" :aria-describedby="describedby"
-          :aria-invalid="invalid" placeholder="start" :list="ids.scripts" />
-        <datalist :id="ids.scripts"><option v-for="x in scripts ?? []" :key="x" :value="x" /></datalist>
-      </FormField>
-      <FormField v-else v-slot="{ id, describedby, invalid }" label="File chạy và tham số (sau node)" :error="errors.command">
-        <input :id="id" v-model="f.command" class="input mono" spellcheck="false" :aria-describedby="describedby"
-          :aria-invalid="invalid" placeholder="server.js" />
-      </FormField>
       <FormField v-slot="{ id, describedby, invalid }" label="Port" :error="errors.port"
-        hint="App phải đọc port từ biến môi trường PORT (Next.js, NestJS… thường có sẵn).">
+        hint="App phải nghe đúng port này: đọc biến PORT, hoặc truyền $PORT trong lệnh chạy.">
         <input :id="id" v-model.number="f.port" class="input" type="number" min="1024" max="65535"
           :aria-describedby="describedby" :aria-invalid="invalid" />
       </FormField>
     </div>
-
-    <FormField v-if="f.start !== 'command'" v-slot="{ id, describedby }" label="Tham số thêm (tùy chọn)"
-      hint="Thêm vào sau script, ví dụ --port 3000.">
-      <input :id="id" v-model="f.extra" class="input mono" spellcheck="false" :aria-describedby="describedby" />
-    </FormField>
 
     <FormField v-slot="{ id, describedby }" label="Thư mục app được ghi"
       hint="Khi chạy, code và node_modules chỉ đọc: app bị hack cũng không sửa được code. Chỉ các thư mục này (bên trong thư mục code) được ghi; cách nhau bằng dấu phẩy.">
@@ -289,7 +286,7 @@ defineExpose({ submit })
 
     <div class="foot">
       <BaseButton v-if="create" :disabled="busy" @click="emit('cancel')">Hủy</BaseButton>
-      <BaseButton type="submit" variant="primary" :loading="busy" :disabled="!nodes.length && create">
+      <BaseButton type="submit" variant="primary" :loading="busy">
         {{ submitLabel }}
       </BaseButton>
     </div>
@@ -352,6 +349,9 @@ fieldset.field {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: -6px;
+}
+.chips.is-top {
+  margin-top: 0;
 }
 .chip {
   padding: 2px 10px;

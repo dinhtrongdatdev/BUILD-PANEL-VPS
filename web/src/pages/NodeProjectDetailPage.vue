@@ -18,9 +18,10 @@ import { confirmDialog } from '../state/confirm'
 import { toast, toastError } from '../state/toast'
 import { dateTime, fromMB } from '../utils/format'
 import JobDialog from './database/JobDialog.vue'
+import NodeBuildCommand from './node/NodeBuildCommand.vue'
 import NodeProjectForm from './node/NodeProjectForm.vue'
 import NodeSetupSteps from './node/NodeSetupSteps.vue'
-import { installRunning, needsInstall, projectBadge, runLine, setupSteps, startLabel } from './node/shared'
+import { installRunning, needsInstall, nodeMissing, projectBadge, runLine, setupSteps } from './node/shared'
 import ProjectDomains from './projects/ProjectDomains.vue'
 import ProjectRedis from './projects/ProjectRedis.vue'
 import { cpuTime, isUp, uptime } from './projects/shared'
@@ -208,7 +209,7 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
     </div>
 
     <template v-else-if="project && status">
-      <AlertBox v-if="!project.node_version" tone="warn" class="block">
+      <AlertBox v-if="nodeMissing(project)" tone="warn" class="block">
         Chưa cài Node.js {{ project.node }}.
         <RouterLink :to="{ name: 'app-node' }">Cài trong Ứng dụng → Node.js</RouterLink>, rồi quay lại đây.
       </AlertBox>
@@ -237,7 +238,8 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
       <AlertBox v-else-if="status.state === 'running' && !status.listening" tone="warn" class="block">
         App đang chạy nhưng chưa nghe ở port {{ project.port }}
         <template v-if="status.listen_ports?.length"> (đang nghe {{ status.listen_ports.join(', ') }})</template>.
-        App phải đọc port từ biến môi trường <code>PORT</code> (<code>process.env.PORT</code>).
+        App phải đọc biến môi trường <code>PORT</code>, hoặc bạn truyền <code>$PORT</code> trong lệnh chạy, ví dụ
+        <code>npx next start -p $PORT</code>.
       </AlertBox>
 
       <div class="tabs" role="tablist" :aria-label="`Quản lý project ${name}`">
@@ -254,7 +256,7 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
         <BaseCard title="Trạng thái">
           <template v-if="!settingUp" #actions>
             <div class="actions">
-              <BaseButton v-if="project.node_code?.manifest" size="sm" :loading="busy === 'install'"
+              <BaseButton v-if="project.node && project.node_code?.manifest" size="sm" :loading="busy === 'install'"
                 :disabled="!!busy || installRunning(project) || !project.node_version" @click="install">
                 <template #icon><AppIcon name="download" :size="14" /></template>
                 {{ project.node_code?.modules ? 'Cài lại thư viện' : 'Cài thư viện' }}
@@ -276,9 +278,8 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
             </div>
           </template>
           <dl class="kv">
-            <div><dt>Node.js</dt><dd>{{ project.node_version || `${project.node} (chưa cài)` }}</dd></div>
-            <div><dt>Chạy</dt><dd class="mono">{{ runLine(project) }}</dd></div>
-            <div><dt>Cách chạy</dt><dd>{{ startLabel(project.start) }}</dd></div>
+            <div><dt>Node.js</dt><dd>{{ project.node ? project.node_version || `${project.node} (chưa cài)` : 'Không dùng' }}</dd></div>
+            <div><dt>Lệnh chạy</dt><dd class="mono">{{ runLine(project) }}</dd></div>
             <div><dt>Port</dt><dd>127.0.0.1:{{ project.port }} {{ status.listening ? '· đang nghe' : '' }}</dd></div>
             <div><dt>Đã chạy</dt><dd>{{ uptime(status, now) }}</dd></div>
             <div><dt>RAM</dt><dd>{{ up ? fromMB(status.memory_mb) : '–' }}</dd></div>
@@ -287,7 +288,7 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
             <div><dt>Thư mục code</dt><dd class="mono">
               <RouterLink :to="{ name: 'files', query: { path: project.dir } }">{{ project.dir }}</RouterLink>
             </dd></div>
-            <div><dt>Thư viện</dt><dd>{{ !project.node_code?.manifest ? '–' : project.node_code.modules ? 'Đã có node_modules (chỉ đọc khi chạy)' : project.node_code.deps ? 'Chưa cài' : 'Không cần' }}</dd></div>
+            <div v-if="project.node"><dt>Thư viện</dt><dd>{{ !project.node_code?.manifest ? '–' : project.node_code.modules ? 'Đã có node_modules (chỉ đọc khi chạy)' : project.node_code.deps ? 'Chưa cài' : 'Không cần' }}</dd></div>
             <div><dt>Được ghi</dt><dd class="mono">{{ project.writable?.length ? project.writable.join(', ') : 'không thư mục nào' }}</dd></div>
             <div><dt>User</dt><dd class="mono">{{ project.user }}</dd></div>
             <div v-if="project.job"><dt>Cài thư viện lần cuối</dt><dd>
@@ -295,6 +296,11 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
               <button type="button" class="link" @click="job = project.job ?? null">xem log</button>
             </dd></div>
           </dl>
+        </BaseCard>
+
+        <BaseCard v-if="!settingUp && (project.node || project.build_cmd)" title="Cập nhật code"
+          subtitle="Tải code mới lên, chạy lệnh dưới đây nếu cần build trên VPS, rồi bấm Khởi động lại. App có thể lỗi trong lúc đang build.">
+          <NodeBuildCommand :project="project" />
         </BaseCard>
 
         <ProjectDomains :project="project.name" :port="project.port" />
@@ -315,7 +321,6 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
             :key="`${project.name}-${project.created_at}`"
             :initial="project"
             :nodes="defaults?.nodes ?? (project.node ? [project.node] : [])"
-            :scripts="project.node_code?.scripts"
             :root="defaults?.root ?? '/www/wwwroot'"
             :cores="defaults?.cpu_cores ?? 1"
             :busy="saving"
