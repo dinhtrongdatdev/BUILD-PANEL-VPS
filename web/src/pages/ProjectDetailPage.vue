@@ -247,7 +247,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   <div class="page">
     <header class="page-head">
       <div class="page-heading">
-        <RouterLink class="crumb" :to="{ name: 'projects' }">
+        <RouterLink class="crumb" :to="{ name: 'projects', query: { tab: 'go' } }">
           <AppIcon name="arrow-left" :size="14" />
           Project · Go
         </RouterLink>

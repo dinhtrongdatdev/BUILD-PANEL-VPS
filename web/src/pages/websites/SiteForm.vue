@@ -328,7 +328,7 @@ watch(
       <div v-else class="noproj">
         <p>
           Chưa có project nào. Tạo project
-          <RouterLink :to="{ name: 'projects' }">Go</RouterLink>,
+          <RouterLink :to="{ name: 'projects', query: { tab: 'go' } }">Go</RouterLink>,
           <RouterLink :to="{ name: 'projects', query: { tab: 'python' } }">Python</RouterLink> hoặc
           <RouterLink :to="{ name: 'projects', query: { tab: 'node' } }">Node.js</RouterLink> ở trang Project trước, rồi
           quay lại đây.

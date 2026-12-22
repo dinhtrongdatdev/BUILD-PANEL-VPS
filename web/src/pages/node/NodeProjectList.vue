@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api'
 import { errorMessage, isHandled } from '../../api/http'
 import type { Project, ProjectDefaults, ProjectSettings } from '../../api/types'
@@ -87,6 +87,20 @@ async function create(s: ProjectSettings): Promise<void> {
 function open(p: Project): void {
   void router.push({ name: 'node-project-detail', params: { name: p.name } })
 }
+// "Tạo project" on the "Tất cả" tab lands here with ?create=1.
+const route = useRoute()
+watch(
+  () => [route.query.create, !!defaults.value] as const,
+  ([want, ok]) => {
+    if (want !== '1' || !ok) return
+    createOpen.value = true
+    const q = { ...route.query }
+    delete q.create
+    void router.replace({ query: q })
+  },
+  { immediate: true },
+)
+
 </script>
 
 <template>

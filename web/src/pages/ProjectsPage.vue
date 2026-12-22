@@ -3,14 +3,17 @@ import { computed, nextTick, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/ui/PageHeader.vue'
 import NodeProjectList from './node/NodeProjectList.vue'
+import AllProjectList from './projects/AllProjectList.vue'
 import GoProjectList from './projects/GoProjectList.vue'
 import PythonProjectList from './python/PythonProjectList.vue'
 
-// "Project": the Go, Python and Node.js projects, one tab each (?tab=python), as
-// on the Cơ sở dữ liệu page. A project's own page is /projects/<name> (Go)
+// "Project": every project together ("Tất cả", the default), then the Go,
+// Python and Node.js ones, one tab each (?tab=go|python|node), as on the Cơ
+// sở dữ liệu page. A project's own page is /projects/<name> (Go)
 // or /projects/python/<name>, /projects/node/<name>; the old /python addresses redirect here.
-type TabId = 'go' | 'python' | 'node'
+type TabId = 'all' | 'go' | 'python' | 'node'
 const TABS: { id: TabId; label: string }[] = [
+  { id: 'all', label: 'Tất cả' },
   { id: 'go', label: 'Go' },
   { id: 'python', label: 'Python' },
   { id: 'node', label: 'Node.js & khác' },
@@ -19,11 +22,12 @@ const TABS: { id: TabId; label: string }[] = [
 const route = useRoute()
 const router = useRouter()
 
-const tab = computed<TabId>(() => TABS.find((t) => t.id === route.query.tab)?.id ?? 'go')
+const tab = computed<TabId>(() => TABS.find((t) => t.id === route.query.tab)?.id ?? 'all')
 
 async function select(id: TabId): Promise<void> {
   if (id === tab.value) return
-  await router.replace({ query: { ...route.query, tab: id === 'go' ? undefined : id } })
+  // the filters of one tab mean nothing in another
+  await router.replace({ query: { tab: id === 'all' ? undefined : id } })
 }
 
 const tablist = ref<HTMLElement | null>(null)
@@ -71,7 +75,8 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
     <div :id="`tabpanel-${tab}`" class="tabpanel" role="tabpanel" :aria-labelledby="`tab-${tab}`">
       <PythonProjectList v-if="tab === 'python'" />
       <NodeProjectList v-else-if="tab === 'node'" />
-      <GoProjectList v-else />
+      <GoProjectList v-else-if="tab === 'go'" />
+      <AllProjectList v-else />
     </div>
   </div>
 </template>
