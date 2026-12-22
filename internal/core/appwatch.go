@@ -202,8 +202,28 @@ func (c *Core) watchApps(ctx context.Context, now time.Time, states map[string]m
 				}
 			}
 		}
+		res := appRes{cpuPct: -1}
+		if h := m.cpu[unit]; len(h) > 1 {
+			a, b := h[len(h)-2], h[len(h)-1]
+			if d := b.t.Sub(a.t); d > 0 && b.n >= a.n {
+				res.cpuPct = 100 * float64(b.n-a.n) / float64(d.Nanoseconds())
+			}
+		}
+		if n, err := strconv.ParseUint(states[unit]["MemoryCurrent"], 10, 64); err == nil && n < 1<<60 {
+			res.memMB = float64(n) / (1 << 20)
+		}
+		m.mu.Lock() // read by the traffic page
+		m.appRes[s.Name] = res
+		m.mu.Unlock()
 		out = append(out, a)
 	}
+	m.mu.Lock()
+	for k := range m.appRes {
+		if !alive[goapp.UnitName(k)] {
+			delete(m.appRes, k)
+		}
+	}
+	m.mu.Unlock()
 	for k := range m.cpu {
 		if !alive[k] {
 			delete(m.cpu, k)

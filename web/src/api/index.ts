@@ -68,6 +68,10 @@ import type {
   PhpExtension,
   PhpInfo,
   NodeInfo,
+  SiteRateLimit,
+  TrafficDetail,
+  TrafficResp,
+  TrafficSite,
   PythonInfo,
   RecoveryCodesResp,
   RedisSettingsReq,
@@ -159,6 +163,15 @@ function project(p: Project): Project {
     if (p.node_code) p.node_code.scripts = list(p.node_code.scripts)
   }
   return p
+}
+
+function trafficSite<T extends TrafficSite>(s: T): T {
+  s.series = list(s.series)
+  s.err5 = list(s.err5)
+  s.domain = s.domain || ''
+  s.project = s.project || ''
+  s.top_ip = s.top_ip || ''
+  return s
 }
 
 function redisUser(u: RedisUser): RedisUser {
@@ -359,6 +372,12 @@ function site(s: Site): Site {
     created_at: s.created_at || 0,
     cert: siteCert(s.cert),
     job: s.job ?? null,
+    rate_limit: {
+      rate: s.rate_limit?.rate || 0,
+      burst: s.rate_limit?.burst || 0,
+      ban_after: s.rate_limit?.ban_after || 0,
+      ban_hours: s.rate_limit?.ban_hours || 0,
+    },
   }
 }
 
@@ -721,6 +740,16 @@ export const api = {
   installPython: (version: string) => post<JobStartResp>('/api/python/install', { version }),
   upgradePython: (version: string) => post<JobStartResp>('/api/python/upgrade', { version }),
   uninstallPython: (version: string) => post<JobStartResp>('/api/python/uninstall', { version }),
+  /** What each website received over the last `window` minutes (1, 5, 15 or 60). */
+  traffic: async (window: number, opts?: RequestOptions): Promise<TrafficResp> => {
+    const r = await get<TrafficResp>('/api/traffic', { window }, opts)
+    r.sites = list(r.sites).map(trafficSite)
+    return r
+  },
+  trafficSite: async (name: string, window: number, opts?: RequestOptions): Promise<TrafficDetail> => {
+    const r = await get<TrafficDetail>('/api/traffic/site', { name, window }, opts)
+    return { ...r, ...trafficSite(r), ip_list: list(r.ip_list), paths: list(r.paths), uas: list(r.uas) }
+  },
   /** Node.js projects: installs the packages (a job), then restarts it. */
   projectNodeInstall: (name: string) => post<JobStartResp>(projectUrl(name, '/node-install')),
   node: async (opts?: RequestOptions): Promise<NodeInfo> => {
@@ -808,6 +837,9 @@ export const api = {
   site: async (name: string, opts?: RequestOptions) => site(await get<Site>(siteUrl(name), undefined, opts)),
   /** An empty `name` is made from the first domain. */
   createSite: async (settings: SiteSettings) => site(await post<Site>('/api/sites', settings)),
+  /** One rate limit on several websites (needs 2FA); `rate` 0 switches it off. */
+  sitesRateLimit: (names: string[], rule: SiteRateLimit) =>
+    post<{ done: number; skipped: number }>('/api/sites/rate-limit', { names, ...rule }),
   updateSite: async (name: string, settings: SiteSettings) => site(await post<Site>(siteUrl(name), settings)),
   /** Needs 2FA. `deleteFiles` moves a static site's folder to the recycle bin; the certificate always goes. */
   deleteSite: (name: string, deleteFiles: boolean) =>

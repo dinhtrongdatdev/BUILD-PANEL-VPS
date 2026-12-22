@@ -66,7 +66,7 @@ func TestRenderSites(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"server_name blog.example.com www.blog.example.com;", "listen [::]:80;",
-		"root /www/wwwroot/blog.example.com;", "/var/log/nginx/blog.access.log", "location ^~ /.well-known/acme-challenge/",
+		"root /www/wwwroot/blog.example.com;", "/var/log/nginx/blog.access.log vpanel;", "location ^~ /.well-known/acme-challenge/",
 		"deny all;"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("static: missing %q\n%s", want, out)
@@ -238,5 +238,48 @@ func TestRenderCustomDomains(t *testing.T) {
 	base.Custom = []CustomDomain{{Name: "bad domain"}}
 	if _, err := RenderSite(base, Options{}); err == nil {
 		t.Error("a bad customer's domain was rendered")
+	}
+}
+
+func TestRenderTraffic(t *testing.T) {
+	c := RenderTraffic()
+	for _, want := range []string{"log_format vpanel '$remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\" $request_time $realip_remote_addr';",
+		"set_real_ip_from 173.245.48.0/20;", "set_real_ip_from 2606:4700::/32;", "real_ip_header CF-Connecting-IP;"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("traffic conf lacks %q:\n%s", want, c)
+		}
+	}
+	if strings.Contains(c, "0.0.0.0/0") || strings.Contains(c, "set_real_ip_from ::/0") {
+		t.Error("everyone may set the visitor's address")
+	}
+}
+
+func TestRenderRateLimit(t *testing.T) {
+	s := Site{Name: "shop-vn", Domains: []string{"shop.vn"}, Kind: KindStatic, Root: "/www/wwwroot/shop.vn", HTTPS: true,
+		RateLimit: 20, RateBurst: 100}
+	conf, err := RenderSite(s, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(strings.SplitN(conf, "\n", 3)[1], "limit_req_zone $binary_remote_addr zone=vpanel_rl_shop_vn:10m rate=20r/s;") {
+		t.Errorf("zone is not at the top:\n%s", conf)
+	}
+	// Every server block (plain HTTP and HTTPS) is limited.
+	if n := strings.Count(conf, "limit_req zone=vpanel_rl_shop_vn burst=100 nodelay;"); n != strings.Count(conf, "server {") || n < 2 {
+		t.Errorf("%d limited of %d servers:\n%s", n, strings.Count(conf, "server {"), conf)
+	}
+	if !strings.Contains(conf, "limit_req_status 429;") {
+		t.Error("no 429")
+	}
+	s.RateLimit = 0
+	if conf, _ := RenderSite(s, Options{}); strings.Contains(conf, "limit_req") {
+		t.Error("a site without a limit is limited")
+	}
+	for _, bad := range []Site{{RateLimit: -1}, {RateLimit: MaxRate + 1}, {RateLimit: 5, RateBurst: MaxBurst + 1}} {
+		b := s
+		b.RateLimit, b.RateBurst = bad.RateLimit, bad.RateBurst
+		if _, err := RenderSite(b, Options{}); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
 	}
 }

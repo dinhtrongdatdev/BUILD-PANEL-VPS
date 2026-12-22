@@ -461,6 +461,88 @@ type PythonVersion struct {
 	Projects []string `json:"projects"`
 }
 
+// ---- Traffic ----
+
+const (
+	MTraffic     = "Traffic.Summary" // GET /api/traffic?window=
+	MTrafficSite = "Traffic.Site"    // GET /api/traffic/site?name=&window=
+)
+
+// TrafficReq. Window: minutes, 1, 5 (default), 15 or 60. Name: a website
+// (Traffic.Site).
+type TrafficReq struct {
+	Window int    `json:"window"`
+	Name   string `json:"name"`
+}
+
+// TrafficSite is what one website received over the window, from its
+// access log. AvgMs: average response time (-1 = not in its log); IPs:
+// distinct addresses (at least); TopIP the address that sent the most and
+// whether it came through Cloudflare; Proxied: requests through Cloudflare.
+// Series and Err5: requests and 5xx answers per minute, oldest first, the
+// last the current minute. ProjectMemMB and ProjectCPU (% of one core, -1 =
+// unknown) are the project the website sends its traffic to.
+type TrafficSite struct {
+	Name         string  `json:"name"`
+	Domain       string  `json:"domain"`
+	Kind         string  `json:"kind"`
+	Project      string  `json:"project"`
+	Req          int     `json:"req"`
+	S2           int     `json:"s2"`
+	S3           int     `json:"s3"`
+	S4           int     `json:"s4"`
+	S5           int     `json:"s5"`
+	Bytes        int64   `json:"bytes"`
+	AvgMs        int     `json:"avg_ms"`
+	IPs          int     `json:"ips"`
+	TopIP        string  `json:"top_ip"`
+	TopIPReq     int     `json:"top_ip_req"`
+	TopProxied   bool    `json:"top_proxied"`
+	Proxied      int     `json:"proxied"`
+	Series       []int   `json:"series"`
+	Err5         []int   `json:"err5"`
+	ProjectMemMB float64 `json:"project_mem_mb"`
+	ProjectCPU   float64 `json:"project_cpu"`
+	// S429: requests refused by the rate limit (or answered 429 by the app);
+	// Rate: the website's limit, requests per second (0 = none).
+	S429 int `json:"s429"`
+	Rate int `json:"rate"`
+}
+
+// TrafficResp. Since: when counting started (the panel's start; it reads
+// the end of each log again then). Logging: nginx is installed. Skipped:
+// bytes of log not read because they came faster than they could be.
+type TrafficResp struct {
+	Window  int           `json:"window"`
+	Since   int64         `json:"since"`
+	Logging bool          `json:"logging"`
+	Skipped int64         `json:"skipped"`
+	Sites   []TrafficSite `json:"sites"`
+}
+
+// TrafficCount is an address, path or browser and how many requests it
+// sent; Banned: an address banned now.
+type TrafficCount struct {
+	Value   string `json:"value"`
+	N       int    `json:"n"`
+	Proxied bool   `json:"proxied"`
+	Banned  bool   `json:"banned"`
+}
+
+// TrafficDetail is one website over the window, with the addresses (50),
+// paths (30) and browsers (20) that sent the most; the *Other fields count
+// the requests from the rest.
+type TrafficDetail struct {
+	TrafficSite
+	Window     int            `json:"window"`
+	IPList     []TrafficCount `json:"ip_list"`
+	Paths      []TrafficCount `json:"paths"`
+	UAs        []TrafficCount `json:"uas"`
+	IPsOther   int            `json:"ips_other"`
+	PathsOther int            `json:"paths_other"`
+	UAsOther   int            `json:"uas_other"`
+}
+
 // ---- Node.js ----
 
 const (
@@ -1736,6 +1818,34 @@ type Site struct {
 	Job       *Job     `json:"job"`
 	// PHPState: PHP websites only.
 	PHPState *SitePHP `json:"php_state,omitempty"`
+	// RateLimit is set with Sites.RateLimit, apart from the settings.
+	RateLimit SiteRateLimit `json:"rate_limit"`
+}
+
+// SiteRateLimit: nginx answers 429 to an address that makes more than Rate
+// requests per second (0 = no limit), letting Burst through above that at
+// once. An address refused BanAfter times within a minute (0 = never) is
+// banned on every port for BanHours, longer each time it comes back.
+type SiteRateLimit struct {
+	Rate     int `json:"rate"`
+	Burst    int `json:"burst"`
+	BanAfter int `json:"ban_after"`
+	BanHours int `json:"ban_hours"`
+}
+
+const MSitesRateLimit = "Sites.RateLimit" // POST /api/sites/rate-limit (2FA re-check)
+
+// SiteRateReq sets one rule on several websites (Names).
+type SiteRateReq struct {
+	Names []string `json:"names"`
+	SiteRateLimit
+}
+
+// SiteRateResp. Skipped: websites with their own nginx file, whose rule is
+// kept but not written into it.
+type SiteRateResp struct {
+	Done    int `json:"done"`
+	Skipped int `json:"skipped"`
 }
 
 // SitePHP is a PHP website's php-fpm: the PHP release, its account and

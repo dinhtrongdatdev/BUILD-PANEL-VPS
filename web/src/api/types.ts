@@ -828,6 +828,68 @@ export interface PythonInfo {
   job: Job | null
 }
 
+/** What a website received over a window (minutes), from its nginx access log. */
+export interface TrafficSite {
+  name: string
+  domain: string
+  kind: string
+  project: string
+  req: number
+  s2: number
+  s3: number
+  s4: number
+  s5: number
+  bytes: number
+  /** average response time; -1 = not in its log */
+  avg_ms: number
+  /** distinct addresses (at least) */
+  ips: number
+  top_ip: string
+  top_ip_req: number
+  /** the busiest address came through Cloudflare */
+  top_proxied: boolean
+  /** requests that came through Cloudflare */
+  proxied: number
+  /** requests per minute, oldest first; the last is the current minute */
+  series: number[]
+  err5: number[]
+  project_mem_mb: number
+  /** % of one core; -1 = unknown */
+  project_cpu: number
+  /** refused by the rate limit (or answered 429 by the app) */
+  s429: number
+  /** the website's rate limit, requests per second (0 = none) */
+  rate: number
+}
+
+export interface TrafficResp {
+  window: number
+  /** Unix seconds counting started (the panel's start) */
+  since: number
+  /** nginx is installed */
+  logging: boolean
+  /** bytes of log not read because they came too fast */
+  skipped: number
+  sites: TrafficSite[]
+}
+
+export interface TrafficCount {
+  value: string
+  n: number
+  proxied: boolean
+  banned: boolean
+}
+
+export interface TrafficDetail extends TrafficSite {
+  window: number
+  ip_list: TrafficCount[]
+  paths: TrafficCount[]
+  uas: TrafficCount[]
+  ips_other: number
+  paths_other: number
+  uas_other: number
+}
+
 /** An installed Node.js: `upgrade` is a newer release of it ("" = up to date); `projects` use it. */
 export interface NodeVersion {
   version: string
@@ -1445,6 +1507,17 @@ export interface Site extends SiteSettings {
   job: Job | null
   /** PHP websites only */
   php_state?: SitePhp | null
+  /** set apart from the settings (POST /api/sites/rate-limit) */
+  rate_limit: SiteRateLimit
+}
+
+/** 429 for an address over `rate` requests per second (0 = no limit), `burst` let through at once;
+ * an address refused `ban_after` times in a minute (0 = never) is banned on every port for `ban_hours`. */
+export interface SiteRateLimit {
+  rate: number
+  burst: number
+  ban_after: number
+  ban_hours: number
 }
 
 /** nginx as the Websites page sees it; `server_ips` are this VPS's public addresses (for DNS). */

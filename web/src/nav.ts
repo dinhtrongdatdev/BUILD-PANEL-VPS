@@ -48,6 +48,7 @@ export const navItems: NavItem[] = [
     component: () => import('./pages/HealthPage.vue'),
     subPages: [
       { name: 'health-attacks', path: 'health/attacks', component: () => import('./pages/HealthAttacksPage.vue') },
+      { name: 'health-traffic', path: 'health/traffic', component: () => import('./pages/HealthTrafficPage.vue') },
       { name: 'health-incidents', path: 'health/incidents', component: () => import('./pages/HealthIncidentsPage.vue') },
     ],
     badge: () => {

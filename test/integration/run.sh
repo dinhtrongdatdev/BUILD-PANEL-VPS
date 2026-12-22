@@ -618,6 +618,35 @@ expect "a static website is created"               '"name":"site-vpanel-test"' "
 expect "it serves its placeholder page"            "site.vpanel.test" "$(vsh "curl -s -m 5 -H 'Host: site.vpanel.test' http://127.0.0.1/")"
 vsh 'echo hello-from-vpanel > /www/wwwroot/site.vpanel.test/index.html; echo SECRET=1 > /www/wwwroot/site.vpanel.test/.env'
 expect "and what is put in its folder"             "hello-from-vpanel" "$(vsh "curl -s -m 5 -H 'Host: www.site.vpanel.test' http://127.0.0.1/")"
+# Traffic: the website logs in the panel's format, and its requests are
+# counted. A visitor's own Cloudflare header is ignored: only Cloudflare's
+# addresses may name the visitor.
+check  "websites log in the panel's format"        vsh 'grep -q "access.log vpanel;" /etc/nginx/vpanel/site-vpanel-test.conf && grep -q "real_ip_header CF-Connecting-IP" /etc/nginx/conf.d/vpanel-traffic.conf'
+vsh "for i in \$(seq 1 30); do curl -s -o /dev/null -H 'Host: site.vpanel.test' -H 'CF-Connecting-IP: 6.6.6.6' http://127.0.0.1/nope; done"
+for _ in $(seq 1 40); do [[ "$(papi GET '/api/traffic/site?name=site-vpanel-test&window=5')" == *'"value":"127.0.0.1","n":3'* ]] && break; sleep 2; done
+T="$(papi GET '/api/traffic/site?name=site-vpanel-test&window=5')"
+expect "its requests are counted"                  '"value":"127.0.0.1","n":3' "$T"
+expect "with what they asked for"                  '"value":"/nope"' "$T"
+absent "a forged Cloudflare header is not believed" "6.6.6.6" "$T"
+expect "and listed beside the other websites"      '"name":"site-vpanel-test"' "$(papi GET '/api/traffic?window=5')"
+# Rate limit: another machine that floods the website gets 429, then is
+# banned on every port; the panel's own address never is.
+papi elevate >/dev/null
+expect "a rate limit is set on the website"       '"done":1' "$(papi POST /api/sites/rate-limit '{"names":["site-vpanel-test"],"rate":2,"burst":5,"ban_after":20,"ban_hours":1}')"
+check  "nginx has it"                              vsh 'grep -q "limit_req zone=vpanel_rl_site_vpanel_test burst=5 nodelay;" /etc/nginx/vpanel/site-vpanel-test.conf'
+expect "the rule shows on the website"             '"rate_limit":{"rate":2,"burst":5,"ban_after":20,"ban_hours":1}' "$(papi GET /api/sites/site-vpanel-test)"
+F="$(att "for i in \$(seq 1 60); do curl -s -o /dev/null -w '%{http_code} ' -m 2 -H 'Host: site.vpanel.test' http://$IP/; done")"
+expect "a flood is refused with 429"               "429" "$F"
+for _ in $(seq 1 30); do vps nft list set inet vpanel_ban ban4 | grep -q "$AIP" && break; sleep 2; done
+expect "and the flooding machine is banned"        "$AIP" "$(vps nft list set inet vpanel_ban ban4)"
+refute "it can no longer reach the website"        att "curl -s -o /dev/null -m 3 -H 'Host: site.vpanel.test' http://$IP/"
+expect "the ban says why"                          "giới hạn tốc độ" "$(papi GET /api/firewall/status)"
+vsh "for i in \$(seq 1 40); do curl -s -o /dev/null -H 'Host: site.vpanel.test' http://127.0.0.1/; done"
+refute "the server's own requests are never banned" vsh 'nft list set inet vpanel_ban ban4 | grep -q 127.0.0.1'
+vps vpanel unban "$AIP" >/dev/null
+check  "after 'vpanel unban' it reaches the website" att "curl -s -o /dev/null -m 3 -H 'Host: site.vpanel.test' http://$IP/"
+expect "the limit is switched off"                 '"done":1' "$(papi POST /api/sites/rate-limit '{"names":["site-vpanel-test"],"rate":0}')"
+refute "and gone from nginx"                       vsh 'grep -q limit_req /etc/nginx/vpanel/site-vpanel-test.conf'
 vsh 'echo probe-ok > /var/lib/vpanel-acme/.well-known/acme-challenge/probe-123'
 expect "ACME challenge files reach the CA"         "probe-ok" "$(vsh "curl -s -m 5 -H 'Host: site.vpanel.test' http://127.0.0.1/.well-known/acme-challenge/probe-123")"
 expect "hidden files are not served"               "403" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: site.vpanel.test' http://127.0.0.1/.env")"

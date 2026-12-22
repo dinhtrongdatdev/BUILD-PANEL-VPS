@@ -38,6 +38,7 @@ import (
 	"vpanel/internal/rpc"
 	"vpanel/internal/store"
 	"vpanel/internal/sysinfo"
+	"vpanel/internal/traffic"
 	"vpanel/internal/tuner"
 	"vpanel/internal/version"
 )
@@ -79,6 +80,9 @@ type Core struct {
 	apps        *goapp.Manager
 	py          *pyrt.Manager
 	node        *nodert.Manager
+	traffic     *traffic.Tracker
+	follow      *traffic.Follower // used by watchTraffic only
+	rate        rateHits
 	php         *phprt.Manager
 	pmaFiles    *pma.Manager
 	jobs        *jobs.Manager
@@ -153,6 +157,8 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 	c.apps = goapp.NewManager(run, fsm, paths.AppEnvDir(), runtime.GOARCH, dev)
 	c.py = pyrt.New(run, runtime.GOARCH, dev)
 	c.node = nodert.New(run, runtime.GOARCH, dev)
+	c.traffic, c.follow = traffic.NewTracker(), traffic.NewFollower()
+	c.rate.hits = map[string]*rateHit{}
 	c.php = phprt.New(run, dev)
 	c.pmaFiles = pma.New()
 	c.jobs = jobs.New(ctx, log)
@@ -323,6 +329,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	go c.watchCerts(ctx)
 	go c.watchTerms(ctx)
 	go c.renewRedisKey(ctx)
+	go c.watchTraffic(ctx)
 	// Projects from 0.2 move to the aaPanel-style layout.
 	c.migrateProjects(ctx)
 	// A firewall change that was never confirmed must not outlive its timer
@@ -421,6 +428,8 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MPythonUninstall, rpc.LevelElevated, c.pythonUninstall)
 	rpc.Register(s, rpc.MProjectsNodeInstall, rpc.LevelSession, c.projectsNodeInstall)
 	rpc.Register(s, rpc.MNode, rpc.LevelSession, c.nodeInfo)
+	rpc.Register(s, rpc.MTraffic, rpc.LevelSession, c.trafficSummary)
+	rpc.Register(s, rpc.MTrafficSite, rpc.LevelSession, c.trafficSite)
 	rpc.Register(s, rpc.MNodeInstall, rpc.LevelSession, c.nodeInstall)
 	rpc.Register(s, rpc.MNodeUpgrade, rpc.LevelSession, c.nodeUpgrade)
 	rpc.Register(s, rpc.MNodeUninstall, rpc.LevelElevated, c.nodeUninstall)
@@ -455,6 +464,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MSitesCreate, rpc.LevelSession, c.sitesCreate)
 	rpc.Register(s, rpc.MSitesUpdate, rpc.LevelSession, c.sitesUpdate)
 	rpc.Register(s, rpc.MSitesDelete, rpc.LevelElevated, c.sitesDelete)
+	rpc.Register(s, rpc.MSitesRateLimit, rpc.LevelElevated, c.sitesRateLimit)
 	rpc.Register(s, rpc.MSitesSSL, rpc.LevelSession, c.sitesSSL)
 	rpc.Register(s, rpc.MSitesLogs, rpc.LevelSession, c.sitesLogs)
 	rpc.Register(s, rpc.MSitesCheck, rpc.LevelSession, c.sitesCheck)

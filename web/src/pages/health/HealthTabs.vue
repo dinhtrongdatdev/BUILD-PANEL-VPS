@@ -1,9 +1,10 @@
 <script setup lang="ts">
-// The parts of "Giám sát", each a page of its own (/health, /health/attacks,
-// /health/incidents): drawn as the same tab bar as the other modules' tabs,
+// The parts of "Giám sát", each a page of its own (/health, /health/traffic,
+// /health/attacks, /health/incidents): drawn as the same tab bar as the other modules' tabs,
 // but every tab is a link, so a part can be opened, bookmarked or shared by URL.
 const TABS = [
   { name: 'health', label: 'Tình trạng' },
+  { name: 'health-traffic', label: 'Lưu lượng' },
   { name: 'health-attacks', label: 'Tấn công 24h' },
   { name: 'health-incidents', label: 'Nhật ký sự cố' },
 ] as const

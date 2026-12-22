@@ -231,3 +231,51 @@ func TestTextIsVietnamese(t *testing.T) {
 		t.Errorf("title %q", c.Title)
 	}
 }
+
+func TestTrafficChecks(t *testing.T) {
+	get := func(tw TrafficWatch) string {
+		for _, c := range trafficChecks([]TrafficWatch{tw}) {
+			if c.Key == "traffic:shop" && c.Level == Warn {
+				return c.Title
+			}
+		}
+		return ""
+	}
+	base := TrafficWatch{Site: "shop", Domain: "shop.vn", Req: 600, TopIP: "203.0.113.9", TopIPReq: 50, Baseline: 100}
+	if got := get(base); got != "" {
+		t.Errorf("normal traffic: %q", got)
+	}
+	one := base
+	one.Req, one.TopIPReq = 3000, 2000
+	if got := get(one); !strings.Contains(got, "Một địa chỉ IP") {
+		t.Errorf("one address: %q", got)
+	}
+	spike := base
+	spike.Req = 2600 // 520/min against 100
+	if got := get(spike); !strings.Contains(got, "đột biến") {
+		t.Errorf("spike: %q", got)
+	}
+	spike.Baseline = -1 // not known yet
+	if got := get(spike); got != "" {
+		t.Errorf("spike without a baseline: %q", got)
+	}
+	errs := base
+	errs.S5 = 200
+	if got := get(errs); !strings.Contains(got, "5xx") {
+		t.Errorf("errors: %q", got)
+	}
+	cs := trafficChecks(nil)
+	if len(cs) != 1 || cs[0].Key != "traffic" || cs[0].Level != OK {
+		t.Errorf("all normal: %+v", cs)
+	}
+	if cs := Evaluate(Snapshot{}); func() bool {
+		for _, c := range cs {
+			if c.Key == "traffic" {
+				return true
+			}
+		}
+		return false
+	}() {
+		t.Error("a traffic check without nginx")
+	}
+}

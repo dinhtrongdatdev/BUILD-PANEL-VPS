@@ -117,6 +117,9 @@ type Snapshot struct {
 	Security    Security
 	// Apps are what each Go project is doing, for signs of a takeover.
 	Apps []AppWatch
+	// Traffic: the websites that received requests in the last minutes;
+	// nil when nginx is not there.
+	Traffic []TrafficWatch
 	// SecurityUpdates: security updates waiting to be installed.
 	SecurityUpdates int
 	// Certs are the websites' certificates.
@@ -378,6 +381,11 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 	// ---- websites ----
 	for _, c := range s.Certs {
 		add(certCheck(c))
+	}
+	if s.Traffic != nil {
+		for _, c := range trafficChecks(s.Traffic) {
+			add(c)
+		}
 	}
 
 	// ---- scheduled tasks ----

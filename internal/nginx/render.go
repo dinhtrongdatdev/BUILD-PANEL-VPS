@@ -204,6 +204,11 @@ type Site struct {
 	FastCGICache bool
 	CacheMinutes int
 	NoExecDirs   []string
+	// RateLimit: requests per second one address may make (0 = no limit),
+	// RateBurst how many above that are let through at once before the rest
+	// get 429. A page with its images and scripts is many requests.
+	RateLimit int
+	RateBurst int
 	// Custom are the customers' own names added through the API (served
 	// like Domains, not counted in their limit). One with HasCert gets its
 	// own HTTPS server with the certificate in CustomCertDir(name).
@@ -329,6 +334,9 @@ func (s Site) Normalize() (Site, error) {
 	if err := ValidName(s.Name); err != nil {
 		return s, err
 	}
+	if s.RateLimit < 0 || s.RateLimit > MaxRate || s.RateBurst < 0 || s.RateBurst > MaxBurst {
+		return s, fmt.Errorf("giới hạn tốc độ phải từ 1 đến %d request/giây, cho vượt tối đa %d", MaxRate, MaxBurst)
+	}
 	if len(s.Domains) == 0 || len(s.Domains) > 30 {
 		return s, errors.New("cần từ 1 đến 30 tên miền")
 	}
@@ -436,6 +444,9 @@ func NormalizeNoExec(dirs []string) ([]string, error) {
 }
 
 // zoneName is the FastCGI cache zone of a site.
+// RateZone is the name of a site's rate limit (in its error log's refusals).
+func RateZone(site string) string { return "vpanel_rl_" + strings.ReplaceAll(site, "-", "_") }
+
 func zoneName(site string) string { return "vpanel_" + strings.ReplaceAll(site, "-", "_") }
 
 // regexDirs makes an alternation of folder names for a location regex.
@@ -447,6 +458,12 @@ func regexDirs(dirs []string) string {
 	return strings.Join(q, "|")
 }
 
+// The largest rate limit and burst a site may set.
+const (
+	MaxRate  = 10000
+	MaxBurst = 100000
+)
+
 // RenderSite produces the site's file.
 func RenderSite(s Site, o Options) (string, error) {
 	s, err := s.Normalize()
@@ -456,9 +473,16 @@ func RenderSite(s Site, o Options) (string, error) {
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
 	names := strings.Join(s.Domains, " ")
+	// logs: what every server block of the site has, its logs and its
+	// rate limit (whose refusals go to its error log, for the panel).
 	logs := func() {
-		w("\taccess_log %s/%s.access.log;", LogDir, s.Name)
+		w("\taccess_log %s/%s.access.log %s;", LogDir, s.Name, LogFormat)
 		w("\terror_log %s/%s.error.log;", LogDir, s.Name)
+		if s.RateLimit > 0 {
+			w("\tlimit_req zone=%s burst=%d nodelay;", RateZone(s.Name), s.RateBurst)
+			w("\tlimit_req_status 429;")
+			w("\tlimit_req_log_level warn;")
+		}
 	}
 	acme := func() {
 		// Before any redirect: Let's Encrypt fetches the challenge over
@@ -602,6 +626,10 @@ func RenderSite(s Site, o Options) (string, error) {
 	}
 
 	w("# Managed by VPanel: website %s. Change it in the panel; this file is rewritten.", s.Name)
+	if s.RateLimit > 0 {
+		// 10 MB holds about 160 000 addresses.
+		w("limit_req_zone $binary_remote_addr zone=%s:10m rate=%dr/s;", RateZone(s.Name), s.RateLimit)
+	}
 	if s.Kind == KindPHP && s.FastCGICache {
 		w("fastcgi_cache_path %s/%s levels=1:2 keys_zone=%s:16m max_size=1024m inactive=%dm use_temp_path=off;",
 			CacheDir, s.Name, zoneName(s.Name), max(60, s.CacheMinutes*2))

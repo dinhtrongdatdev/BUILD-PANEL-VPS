@@ -132,6 +132,8 @@ func (c *Core) renderPanelSite(ctx context.Context, r siteRow) (string, error) {
 	ns := nginx.Site{Name: r.s.Name, Domains: r.s.Domains, Kind: r.s.Kind, HTTPS: r.cert.Mode != "",
 		ForceHTTPS: r.s.ForceHTTPS, HSTS: r.s.HSTS, MaxBodyMB: r.s.MaxBodyMB, TimeoutSec: r.s.TimeoutSec, Streaming: r.s.Streaming,
 		CustomServer: r.ng.Server, CustomLocation: r.ng.Location}
+	rule := c.siteRate(ctx, r.s.Name)
+	ns.RateLimit, ns.RateBurst = rule.Rate, rule.Burst
 	if ns.Custom, err = c.customNginx(ctx, r.s.Name); err != nil {
 		return "", err
 	}
@@ -283,7 +285,7 @@ func firstNonEmpty(a, b string) string {
 }
 
 func (c *Core) siteView(ctx context.Context, r siteRow) rpc.Site {
-	v := rpc.Site{SiteSettings: r.s, CreatedAt: r.created, Cert: r.cert}
+	v := rpc.Site{SiteSettings: r.s, CreatedAt: r.created, Cert: r.cert, RateLimit: c.siteRate(ctx, r.s.Name)}
 	v.Target, _ = c.siteTarget(ctx, r.s)
 	if v.Domains == nil {
 		v.Domains = []string{}
@@ -518,6 +520,7 @@ func (c *Core) sitesDelete(ctx context.Context, call *rpc.Call, req *rpc.SiteDel
 		return nil, err
 	}
 	_, _ = c.db.ExecContext(ctx, "DELETE FROM site_nginx_history WHERE site = ?", r.s.Name)
+	_, _ = c.db.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", rateKey(r.s.Name))
 	detail := "giữ thư mục"
 	if req.DeleteFiles {
 		detail = "chuyển thư mục vào thùng rác"

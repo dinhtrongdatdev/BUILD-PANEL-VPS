@@ -19,6 +19,7 @@ import SiteCustomDomains from './websites/SiteCustomDomains.vue'
 import SiteDanger from './websites/SiteDanger.vue'
 import SiteNginx from './websites/SiteNginx.vue'
 import SitePhpCard from './websites/SitePhpCard.vue'
+import SiteRateLimit from './websites/SiteRateLimit.vue'
 import SiteSettingsCard from './websites/SiteSettingsCard.vue'
 import SiteSsl from './websites/SiteSsl.vue'
 import SiteSslBadge from './websites/SiteSslBadge.vue'
@@ -366,6 +367,7 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
           </BaseCard>
 
           <SitePhpCard v-if="site.kind === 'php'" :site="site" @changed="refresh" />
+          <SiteRateLimit :key="`rate-${site.name}`" :site="site" @changed="refresh" />
 
           <div class="grid">
             <SiteSettingsCard
