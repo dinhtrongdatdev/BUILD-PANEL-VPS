@@ -271,6 +271,11 @@ func TestRenderRateLimit(t *testing.T) {
 	if !strings.Contains(conf, "limit_req_status 429;") {
 		t.Error("no 429")
 	}
+	// Refusals must reach the site's error log, whose level is the default
+	// "error": the panel bans from them.
+	if !strings.Contains(conf, "limit_req_log_level error;") || !strings.Contains(conf, "error_log /var/log/nginx/shop-vn.error.log;") {
+		t.Errorf("refusals would not be logged:\n%s", conf)
+	}
 	s.RateLimit = 0
 	if conf, _ := RenderSite(s, Options{}); strings.Contains(conf, "limit_req") {
 		t.Error("a site without a limit is limited")

@@ -11,7 +11,7 @@ import (
 
 func TestParseRefusal(t *testing.T) {
 	loc := time.FixedZone("ICT", 7*3600)
-	at, ip, ok := parseRefusal(`2026/12/22 10:15:02 [warn] 1234#1234: *88 limiting requests, excess: 20.950 by zone "vpanel_rl_shop", client: 203.0.113.9, server: shop.vn, request: "GET / HTTP/1.1", host: "shop.vn"`, loc)
+	at, ip, ok := parseRefusal(`2026/12/22 10:15:02 [error] 1234#1234: *88 limiting requests, excess: 20.950 by zone "vpanel_rl_shop", client: 203.0.113.9, server: shop.vn, request: "GET / HTTP/1.1", host: "shop.vn"`, loc)
 	if !ok || ip != "203.0.113.9" || at.UTC().Hour() != 3 || at.Minute() != 15 {
 		t.Fatalf("%v %q %v", at, ip, ok)
 	}

@@ -481,7 +481,9 @@ func RenderSite(s Site, o Options) (string, error) {
 		if s.RateLimit > 0 {
 			w("\tlimit_req zone=%s burst=%d nodelay;", RateZone(s.Name), s.RateBurst)
 			w("\tlimit_req_status 429;")
-			w("\tlimit_req_log_level warn;")
+			// The site's error log keeps "error" and above: a refusal logged
+			// any lower never reaches the panel, which bans from it.
+			w("\tlimit_req_log_level error;")
 		}
 	}
 	acme := func() {
