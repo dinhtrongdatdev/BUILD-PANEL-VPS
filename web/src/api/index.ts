@@ -957,6 +957,8 @@ export const api = {
   },
   /** For a plain link: the browser downloads it with the session cookie (a directory comes as .zip). */
   fileDownloadUrl: (path: string): string => `/api/files/download?${new URLSearchParams({ path })}`,
+  /** For an <img>: images only. `v` (its time) makes a changed file a new address. */
+  fileViewUrl: (path: string, v: number): string => `/api/files/view?${new URLSearchParams({ path, v: String(v) })}`,
   trash: async (): Promise<TrashItem[]> => list((await get<{ items: TrashItem[] | null }>('/api/files/trash')).items),
   trashRestore: (id: string) => post<unknown>('/api/files/trash/restore', { id }),
   /** An empty id empties the bin. */

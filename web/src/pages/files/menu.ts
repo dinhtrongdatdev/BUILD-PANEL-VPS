@@ -4,10 +4,11 @@
 
 import type { FileEntry } from '../../api/types'
 import type { MenuItem } from '../../components/ui/ContextMenu.vue'
-import { isArchive } from './paths'
+import { isArchive, isImage } from './paths'
 
 export type FileAction =
   | 'open'
+  | 'edit'
   | 'download'
   | 'rename'
   | 'copy'
@@ -69,7 +70,10 @@ export function entryMenu(list: FileEntry[], o: { clip: number; pasteInto: strin
   const info: Item[] = []
 
   if (one?.type === 'dir') open.push({ id: 'open', label: 'Mở', icon: 'folder', ...KEYS.open })
-  else if (one && canEdit(one)) open.push({ id: 'open', label: 'Sửa', icon: 'file', ...KEYS.open })
+  else if (one?.type === 'file' && isImage(one.name)) {
+    open.push({ id: 'open', label: 'Xem ảnh', icon: 'eye', ...KEYS.open })
+    if (canEdit(one)) open.push({ id: 'edit', label: 'Sửa', icon: 'file' }) // SVG is text
+  } else if (one && canEdit(one)) open.push({ id: 'open', label: 'Sửa', icon: 'file', ...KEYS.open })
   open.push({ id: 'download', label: one?.type === 'dir' ? 'Tải xuống (.zip)' : 'Tải xuống', icon: 'download' })
 
   if (one) edit.push({ id: 'rename', label: 'Đổi tên', icon: 'edit', ...KEYS.rename })

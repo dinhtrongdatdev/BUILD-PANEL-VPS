@@ -9,7 +9,8 @@ import BaseButton from '../../components/ui/BaseButton.vue'
 import BaseModal from '../../components/ui/BaseModal.vue'
 import SkeletonBlock from '../../components/ui/SkeletonBlock.vue'
 import { bytes } from '../../utils/format'
-import { cleanPath, crumbs, entryIcon, FILE_ROOT, isInRoot, joinPath, nameError, shownPath } from './paths'
+import { cleanPath, crumbs, FILE_ROOT, isInRoot, joinPath, nameError, shownPath } from './paths'
+import FileIcon from './FileIcon.vue'
 
 // A small browser over /api/files for choosing one file or one directory
 // (the program of a project, a working directory, an extract target).
@@ -164,7 +165,7 @@ function confirm(): void {
             @click="activate(e)"
             @dblclick="choose(e)"
           >
-            <AppIcon :name="entryIcon(e)" :size="16" />
+            <FileIcon :name="e.name" :type="e.type" :executable="e.executable" />
             <span class="picker-name">{{ e.name }}</span>
             <span v-if="e.type === 'dir'" class="picker-meta"><AppIcon name="chevron-right" :size="14" /></span>
             <span v-else class="picker-meta">{{ bytes(e.size) }}</span>

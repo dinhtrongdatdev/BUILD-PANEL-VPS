@@ -4,6 +4,7 @@ import { api } from '../../api'
 import { errorMessage, isHandled } from '../../api/http'
 import type { TrashItem } from '../../api/types'
 import AppIcon from '../../components/ui/AppIcon.vue'
+import FileIcon from './FileIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import BaseModal from '../../components/ui/BaseModal.vue'
 import EmptyState from '../../components/ui/EmptyState.vue'
@@ -129,7 +130,7 @@ async function empty(): Promise<void> {
           <template v-if="items">
             <tr v-for="t in items" :key="t.id">
               <td class="is-strong trash-name">
-                <AppIcon :name="t.type === 'dir' ? 'folder' : 'file'" :size="14" />
+                <FileIcon :name="t.name" :type="t.type" :size="16" />
                 {{ t.name }}
               </td>
               <td class="is-mono trash-dir">{{ shownPath(t.orig_dir) }}</td>

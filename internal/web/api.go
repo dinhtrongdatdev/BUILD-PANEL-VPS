@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -332,6 +333,50 @@ func (s *Server) fileDownload(w http.ResponseWriter, r *http.Request) {
 	s.download(w, r, rpc.MFilesDownload, url.Values{"path": {r.URL.Query().Get("path")}})
 }
 
+// viewTypes: the images the file manager shows, by extension.
+var viewTypes = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+	".avif": "image/avif", ".bmp": "image/bmp", ".ico": "image/x-icon", ".svg": "image/svg+xml",
+}
+
+const maxView = 50 << 20
+
+// fileView sends an image to be shown in the page. Only images: anything
+// else a website may hold (an .html above all) must never be served as
+// itself from the panel's own address. An SVG is a document too, and this one
+// may be opened by itself: its policy allows no script and no request.
+func (s *Server) fileView(w http.ResponseWriter, r *http.Request) {
+	ctype, ok := viewTypes[strings.ToLower(path.Ext(r.URL.Query().Get("path")))]
+	if !ok {
+		s.writeError(w, rpc.Invalid("Chỉ xem được ảnh"))
+		return
+	}
+	longRequest(w)
+	body, name, size, err := s.core.InvokeDownload(r.Context(), rpc.MFilesDownload, s.meta(r), url.Values{"path": {r.URL.Query().Get("path")}})
+	if err != nil {
+		s.writeError(w, err)
+		return
+	}
+	defer body.Close()
+	// A folder comes as <name>.zip.
+	if viewTypes[strings.ToLower(path.Ext(name))] != ctype {
+		s.writeError(w, rpc.Invalid("Chỉ xem được ảnh"))
+		return
+	}
+	if size < 0 || size > maxView {
+		s.writeError(w, rpc.Invalid("Ảnh quá lớn để xem, hãy tải xuống"))
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", ctype)
+	h.Set("Content-Disposition", "inline")
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Length", strconv.FormatInt(size, 10))
+	_, _ = io.Copy(w, body)
+}
+
 // download streams a file from a core download method as an attachment.
 func (s *Server) download(w http.ResponseWriter, r *http.Request, method string, params url.Values) {
 	longRequest(w)
@@ -619,6 +664,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/files/owners", get(s, rpc.MFilesOwners))
 	mux.Handle("GET /api/files/trash", get(s, rpc.MFilesTrash))
 	mux.Handle("GET /api/files/download", http.HandlerFunc(s.fileDownload))
+	mux.Handle("GET /api/files/view", http.HandlerFunc(s.fileView))
 	mux.Handle("PUT /api/files/upload", http.HandlerFunc(s.fileUpload))
 	mux.Handle("POST /api/files/write", postMax[rpc.FileWriteReq](s, rpc.MFilesWrite, maxFileWrite))
 	mux.Handle("POST /api/files/mkdir", post[rpc.FilePathReq](s, rpc.MFilesMkdir))

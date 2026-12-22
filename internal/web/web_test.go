@@ -649,6 +649,32 @@ func TestProjectAndFileRoutesAreWiredAndGuarded(t *testing.T) {
 	if r := s.do("PUT", "/api/files/upload?dir=/www/wwwroot&name=x.txt", "x", map[string]string{"Content-Type": "application/octet-stream"}); r.status != 403 || r.errCode(t) != "bad_origin" {
 		t.Errorf("upload without the CSRF header: %d %s", r.status, r.body)
 	}
+	// Images are shown as themselves, and nothing else is: an .html served
+	// from the panel's address would run as the panel.
+	octets := map[string]string{"Content-Type": "application/octet-stream"}
+	for k, v := range octet {
+		octets[k] = v
+	}
+	for name, body := range map[string]string{"a.PNG": "\x89PNG", "b.svg": "<svg onload='x()'/>", "c.html": "<script>1</script>"} {
+		if r := s.do("PUT", "/api/files/upload?dir=/www/wwwroot&name="+name, body, octets); r.status != 200 {
+			t.Fatalf("upload %s: %d %s", name, r.status, r.body)
+		}
+	}
+	if r := s.get("/api/files/view?path=/www/wwwroot/a.PNG"); r.status != 200 || r.header.Get("Content-Type") != "image/png" || r.body != "\x89PNG" {
+		t.Errorf("view png: %d %v", r.status, r.header)
+	}
+	if r := s.get("/api/files/view?path=/www/wwwroot/b.svg"); r.status != 200 || r.header.Get("Content-Type") != "image/svg+xml" ||
+		!strings.HasPrefix(r.header.Get("Content-Security-Policy"), "sandbox; default-src 'none'") {
+		t.Errorf("view svg: %d %v", r.status, r.header)
+	}
+	if r := s.post("/api/files/mkdir", map[string]any{"path": "/www/wwwroot/dir.png"}); r.status != 200 {
+		t.Fatalf("mkdir: %d %s", r.status, r.body)
+	}
+	for _, p := range []string{"/www/wwwroot/c.html", "/www/wwwroot/hello.txt", "/www/wwwroot/dir.png", "/etc/x.png", ""} {
+		if r := s.get("/api/files/view?path=" + p); r.status == 200 {
+			t.Errorf("view %q: %d %v", p, r.status, r.header)
+		}
+	}
 	// The editor saves files much larger than an ordinary request (up to
 	// its 2 MB), and says so plainly when one is too large.
 	big := strings.Repeat("dòng có dấu \"ngoặc\" và \\ gạch\n", 9000) // ~350 KB, longer as JSON

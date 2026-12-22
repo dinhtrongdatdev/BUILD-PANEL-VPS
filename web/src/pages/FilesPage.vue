@@ -35,9 +35,9 @@ import {
   baseName,
   cleanPath,
   crumbs,
-  entryIcon,
   FILE_ROOT,
   isArchive,
+  isImage,
   isInRoot,
   parentDir,
   shownPath,
@@ -46,6 +46,8 @@ import {
   typeLabel,
 } from './files/paths'
 import { useLabel } from './files/labels'
+import FileIcon from './files/FileIcon.vue'
+import ImageViewer from './files/ImageViewer.vue'
 import UploadQueue from './files/UploadQueue.vue'
 import { enqueue, uploadDone } from './files/uploads'
 import { ensureProjectDefaults, projectDefaults } from './projects/shared'
@@ -223,10 +225,19 @@ function clearSearch(): void {
 // ---- opening things ----
 
 const editing = ref('')
+/** the image being shown, and those of the folder in the order listed */
+const viewing = ref<FileEntry | null>(null)
+const images = computed(() => sorted.value.filter((e) => e.type === 'file' && isImage(e.name)))
+
+function editImage(e: FileEntry): void {
+  viewing.value = null
+  editing.value = e.path
+}
 
 function openEntry(e: FileEntry): void {
   if (e.type === 'dir') void router.push(folderRoute(e.path))
   else if (isArchive(e.name)) startArchive('extract', [e])
+  else if (isImage(e.name)) viewing.value = e
   else editing.value = e.path
 }
 
@@ -748,6 +759,9 @@ async function onMenuPick(action: FileAction, ev: MouseEvent): Promise<void> {
     case 'open':
       if (one) openEntry(one)
       break
+    case 'edit':
+      if (one) editing.value = one.path
+      break
     case 'download':
       download(list)
       break
@@ -1082,7 +1096,7 @@ watch(
                   </td>
                   <td class="col-name">
                     <span class="fname-row">
-                      <AppIcon :name="entryIcon(e)" :size="16" :class="`ficon is-${e.type}`" />
+                      <FileIcon class="ficon" :name="e.name" :type="e.type" :executable="e.executable" />
                       <span class="sr-only">{{ typeLabel(e) }}:</span>
                       <RouterLink v-if="e.type === 'dir'" class="fname" :to="folderRoute(e.path)">{{ e.name }}</RouterLink>
                       <button v-else-if="e.type === 'file'" type="button" class="fname" @click="openEntry(e)">
@@ -1190,6 +1204,7 @@ watch(
       @done="onLabelDone"
     />
     <FileTrashDialog :open="trashOpen" @close="trashOpen = false" @restored="load" />
+    <ImageViewer :entry="viewing" :images="images" @close="viewing = null" @go="viewing = $event" @edit="editImage" />
     <FileEditor :path="editing" @close="editing = ''" @saved="onSaved" />
     <ProjectCreateDialog
       v-if="projectDefaults && projectExec"
@@ -1461,9 +1476,6 @@ nav.crumbs {
 .ficon {
   flex: none;
   color: var(--text-3);
-}
-.ficon.is-dir {
-  color: var(--accent);
 }
 .fname {
   min-width: 0;

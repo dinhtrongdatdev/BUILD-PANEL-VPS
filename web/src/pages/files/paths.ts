@@ -2,7 +2,6 @@
 // FILE_ROOT and every path it takes or returns is absolute.
 
 import type { FileEntry } from '../../api/types'
-import type { IconName } from '../../components/ui/icons'
 
 export const FILE_ROOT = '/www/wwwroot'
 /** how the root is shown in breadcrumbs */
@@ -66,17 +65,18 @@ export function isArchive(name: string): boolean {
   return /\.(zip|tar\.gz|tgz)$/i.test(name)
 }
 
-export function entryIcon(e: Pick<FileEntry, 'type' | 'name' | 'executable'>): IconName {
-  if (e.type === 'dir') return 'folder'
-  if (e.type === 'link') return 'link'
-  if (isArchive(e.name)) return 'archive'
-  return e.executable ? 'terminal' : 'file'
+/** Images the panel shows (the server sends no other type for viewing). */
+export function isImage(name: string): boolean {
+  return /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(name)
 }
+/** larger ones are for downloading (the server's limit) */
+export const MAX_VIEW_BYTES = 50 * 1024 * 1024
 
 export function typeLabel(e: Pick<FileEntry, 'type' | 'name' | 'executable'>): string {
   if (e.type === 'dir') return 'Thư mục'
   if (e.type === 'link') return 'Liên kết'
   if (isArchive(e.name)) return 'Gói nén'
+  if (isImage(e.name)) return 'Ảnh'
   return e.executable ? 'File chạy được' : 'Tệp'
 }
 
