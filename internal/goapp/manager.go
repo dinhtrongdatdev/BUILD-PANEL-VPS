@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"vpanel/internal/execx"
@@ -136,6 +137,9 @@ func (m *Manager) prepare(s rpc.ProjectSettings) error {
 		if s.Runtime == RuntimeGo && !Contains(s.Dir, s.Exec) {
 			_ = m.Files.Chown([]string{s.Exec}, uid, gid, false)
 		}
+		if err := m.Files.HideSecrets(s.Dir, uid); err != nil {
+			return err
+		}
 	}
 	if s.Runtime == RuntimeGo && m.checkExec(s.Exec) == "" {
 		_ = m.Files.MakeExecutable(s.Exec)
@@ -199,6 +203,46 @@ func (m *Manager) Apply(ctx context.Context, prev, s rpc.ProjectSettings) error 
 // were put there by someone else) and makes the program executable.
 func (m *Manager) FixPermissions(s rpc.ProjectSettings) error { return m.prepare(s) }
 
+// HideSecrets makes the .env files in the project's folder unreadable to
+// other accounts (files put there before the panel did so by itself).
+func (m *Manager) HideSecrets(s rpc.ProjectSettings) error {
+	if m.Dry {
+		return nil
+	}
+	uid, _, err := m.ids(s.Name)
+	if err != nil {
+		return err
+	}
+	return m.Files.HideSecrets(s.Dir, uid)
+}
+
+// Close keeps every other account out of the project's folder, so a
+// program that was broken into cannot read another project's code and
+// passwords. nginx gets in through the project's group, for a website or a
+// location that serves files from there.
+func (m *Manager) Close(ctx context.Context, s rpc.ProjectSettings) error {
+	if m.Dry {
+		return nil
+	}
+	if _, err := user.Lookup("www-data"); err == nil {
+		if _, err := m.run.Run(ctx, "usermod", "-a", "-G", UserName(s.Name), "www-data"); err != nil {
+			return fmt.Errorf("cho nginx vào nhóm %s: %w", UserName(s.Name), err)
+		}
+		// Its workers learn of a new group when they are started again;
+		// nothing happens when nginx is not running.
+		_ = m.systemctl(ctx, "try-reload-or-restart", "nginx.service")
+	}
+	return m.Files.SetShared(s.Dir, false)
+}
+
+// Open lets other accounts into the project's folder again.
+func (m *Manager) Open(s rpc.ProjectSettings) error {
+	if m.Dry {
+		return nil
+	}
+	return m.Files.SetShared(s.Dir, true)
+}
+
 // Delete stops the project and removes its unit, environment file and
 // account. Its folder and files stay where they are, handed to root so
 // that a future account reusing the uid does not inherit them.
@@ -220,10 +264,16 @@ func (m *Manager) Delete(ctx context.Context, s rpc.ProjectSettings) error {
 	}
 	if !m.Dry {
 		_ = m.Files.ChownTree(s.Dir, 0, 0)
-		if _, err := user.Lookup(UserName(s.Name)); err == nil {
-			if _, err := m.run.Run(ctx, "userdel", UserName(s.Name)); err != nil {
-				return fmt.Errorf("xóa user %s: %w", UserName(s.Name), err)
+		_ = m.Files.SetShared(s.Dir, true)
+		u := UserName(s.Name)
+		if _, err := user.Lookup(u); err == nil {
+			if _, err := m.run.Run(ctx, "userdel", u); err != nil {
+				return fmt.Errorf("xóa user %s: %w", u, err)
 			}
+		}
+		// nginx may be a member, and userdel then leaves the group behind.
+		if _, err := user.LookupGroup(u); err == nil {
+			_, _ = m.run.Run(ctx, "groupdel", u)
 		}
 	}
 	return nil
@@ -330,31 +380,55 @@ func (m *Manager) Action(ctx context.Context, s rpc.ProjectSettings, action stri
 
 // Status reports the live state of a project.
 func (m *Manager) Status(ctx context.Context, s rpc.ProjectSettings) rpc.ProjectStatus {
-	problem := m.CheckRun(s)
-	idle := rpc.ProjectStatus{State: "stopped"}
-	if problem != "" {
-		idle.State, idle.ExecProblem = "no_binary", problem
-	}
-	if m.Dry {
-		return idle
-	}
-	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	res, err := m.run.Run(cctx, "systemctl", "show", "--timestamp=unix", UnitName(s.Name),
-		"-p", "ActiveState,SubState,MainPID,NRestarts,ActiveEnterTimestamp,MemoryCurrent,CPUUsageNSec,Result,ExecMainCode,ExecMainStatus")
-	if err != nil {
-		return idle
-	}
-	st := statusFromShow(ParseShow(res.Stdout), problem == "")
-	st.ExecProblem = problem
-	if st.State == "running" && s.Port > 0 {
-		// Is the app actually accepting connections on its port?
-		if c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(s.Port)), 200*time.Millisecond); err == nil {
-			c.Close()
-			st.Listening = true
+	return m.Statuses(ctx, []rpc.ProjectSettings{s})[0]
+}
+
+// Statuses reports the live state of several projects, in their order.
+// systemd is asked once for all of them: starting systemctl is what costs,
+// and the list pages ask every few seconds.
+func (m *Manager) Statuses(ctx context.Context, all []rpc.ProjectSettings) []rpc.ProjectStatus {
+	out := make([]rpc.ProjectStatus, len(all))
+	units := make([]string, len(all))
+	for i, s := range all {
+		out[i].State = "stopped"
+		if p := m.CheckRun(s); p != "" {
+			out[i].State, out[i].ExecProblem = "no_binary", p
 		}
+		units[i] = UnitName(s.Name)
 	}
-	return st
+	if m.Dry || len(all) == 0 {
+		return out
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	res, err := m.run.Run(cctx, "systemctl", append([]string{"show", "--timestamp=unix",
+		"-p", "Id,ActiveState,SubState,MainPID,NRestarts,ActiveEnterTimestamp,MemoryCurrent,CPUUsageNSec,Result,ExecMainCode,ExecMainStatus"}, units...)...)
+	if err != nil {
+		return out
+	}
+	shown := ParseShowUnits(res.Stdout)
+	var wg sync.WaitGroup
+	for i, s := range all {
+		show, ok := shown[units[i]]
+		if !ok {
+			continue
+		}
+		problem := out[i].ExecProblem
+		out[i] = statusFromShow(show, problem == "")
+		out[i].ExecProblem = problem
+		if out[i].State != "running" || s.Port <= 0 {
+			continue
+		}
+		// Is the app actually accepting connections on its port?
+		wg.Go(func() {
+			if c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(s.Port)), 200*time.Millisecond); err == nil {
+				c.Close()
+				out[i].Listening = true
+			}
+		})
+	}
+	wg.Wait()
+	return out
 }
 
 // Logs returns journal lines of a project: the last `lines`, or only what

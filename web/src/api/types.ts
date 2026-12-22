@@ -1438,6 +1438,8 @@ export interface SiteSettings {
   timeout_sec: number
   /** proxy buffering off (server-sent events, long polling) */
   streaming: boolean
+  /** proxied sites: hidden paths (/.env, /.git/…) reach the application instead of getting 403 */
+  allow_hidden: boolean
   /** php: the PHP version (minor, "8.3"); max_body_mb is also PHP's upload limit, timeout_sec its run time */
   php: string
   /** php: memory_limit per request, MB; 0 = sized for the VPS */

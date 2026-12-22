@@ -169,6 +169,9 @@ func (x *extractor) file(name string, r io.Reader, executable bool) error {
 	if executable {
 		mode = 0o755
 	}
+	if x.own && flags&os.O_EXCL != 0 {
+		mode = secretMode(path.Base(name), mode, x.uid)
+	}
 	f, err := x.dest.OpenFile(osPath(name), flags, mode)
 	if err != nil {
 		return err
@@ -507,7 +510,7 @@ func (m *Manager) Compress(req *rpc.FileCompressReq) (rpc.FileEntry, error) {
 	} else {
 		err = m.writeTarGz(f, rels)
 	}
-	if cerr := m.seal(f, path.Dir(dest), 0o644, 0, 0, false); err == nil {
+	if cerr := m.seal(f, path.Dir(dest), path.Base(dest), 0o644, 0, 0, false); err == nil {
 		err = cerr
 	}
 	if err != nil {

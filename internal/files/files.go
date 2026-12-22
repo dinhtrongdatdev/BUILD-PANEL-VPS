@@ -409,7 +409,7 @@ func (m *Manager) Write(req *rpc.FileWriteReq) (rpc.FileEntry, error) {
 		return rpc.FileEntry{}, wrap(err)
 	}
 	_, err = f.WriteString(req.Content)
-	if cerr := m.seal(f, path.Dir(rel), mode, uid, gid, haveOwner); err == nil {
+	if cerr := m.seal(f, path.Dir(rel), path.Base(rel), mode, uid, gid, haveOwner); err == nil {
 		err = cerr
 	}
 	if err != nil {
@@ -965,7 +965,7 @@ func (m *Manager) Upload(dirAbs, name string, overwrite bool, r io.Reader) (rpc.
 	if k == 4 && string(head[:]) == "\x7fELF" {
 		mode |= 0o755
 	}
-	if cerr := m.seal(f, dir, mode, uid, gid, haveOwner); err == nil {
+	if cerr := m.seal(f, dir, name, mode, uid, gid, haveOwner); err == nil {
 		err = cerr
 	}
 	fail := func(e error) (rpc.FileEntry, error) {

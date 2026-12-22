@@ -102,11 +102,16 @@ func (c *Core) saveProject(ctx context.Context, s rpc.ProjectSettings) error {
 // view builds the API representation. full adds the environment (which may
 // hold secrets).
 func (c *Core) view(ctx context.Context, s rpc.ProjectSettings, created int64, full bool) rpc.Project {
+	return c.viewWith(s, created, full, c.apps.Status(ctx, s))
+}
+
+// viewWith is view with the project's live state already read.
+func (c *Core) viewWith(s rpc.ProjectSettings, created int64, full bool, st rpc.ProjectStatus) rpc.Project {
 	p := rpc.Project{
 		ProjectSettings: s,
 		User:            goapp.UserName(s.Name),
 		CreatedAt:       created,
-		Status:          c.apps.Status(ctx, s),
+		Status:          st,
 	}
 	p.Status.ListenPorts = []int{}
 	if full && !c.dev {
@@ -192,11 +197,16 @@ func (c *Core) projectsList(ctx context.Context, _ *rpc.Call, req *rpc.ProjectLi
 	}
 	out := &rpc.ProjectListResp{Projects: make([]rpc.Project, 0, len(all))}
 	used := map[int]bool{}
+	var shown []projectRow
+	var settings []rpc.ProjectSettings
 	for _, r := range all {
 		used[r.s.Port] = true
 		if req.Runtime == "all" || r.s.Runtime == req.Runtime {
-			out.Projects = append(out.Projects, c.view(ctx, r.s, r.created, false))
+			shown, settings = append(shown, r), append(settings, r.s)
 		}
+	}
+	for i, st := range c.apps.Statuses(ctx, settings) {
+		out.Projects = append(out.Projects, c.viewWith(shown[i].s, shown[i].created, false, st))
 	}
 	if v, ok, _ := c.db.Setting(ctx, store.KeyPanelPort); ok {
 		if p, err := strconv.Atoi(v); err == nil {
@@ -276,6 +286,7 @@ func (c *Core) projectsCreate(ctx context.Context, call *rpc.Call, req *rpc.Proj
 		req.Name, string(raw), created); err != nil {
 		return nil, err
 	}
+	c.openFolderOf(ctx, req.Exec, req.Name)
 	if err := c.apps.Create(ctx, *req); err != nil {
 		// Leave nothing half-made behind (the folder and its files stay).
 		_ = c.apps.Delete(ctx, *req)
@@ -283,6 +294,7 @@ func (c *Core) projectsCreate(ctx context.Context, call *rpc.Call, req *rpc.Proj
 		c.record(ctx, call, "project.create", req.Name, firstLineOf(err), false)
 		return nil, projectFail(err)
 	}
+	c.closeFolder(ctx, *req)
 	c.record(ctx, call, "project.create", req.Name, describe(*req)+", user "+goapp.UserName(req.Name), true)
 	c.recordBinary(ctx, *req)
 	p := c.view(ctx, *req, created, true)
@@ -305,12 +317,16 @@ func (c *Core) projectsUpdate(ctx context.Context, call *rpc.Call, req *rpc.Proj
 	if err := c.preparePort(ctx, call, *req, false); err != nil {
 		return nil, err
 	}
+	c.openFolderOf(ctx, req.Exec, req.Name)
 	if err := c.apps.Apply(ctx, prev, *req); err != nil {
 		c.record(ctx, call, "project.update", req.Name, firstLineOf(err), false)
 		return nil, projectFail(err)
 	}
 	if err := c.saveProject(ctx, *req); err != nil {
 		return nil, err
+	}
+	if prev.Dir != req.Dir {
+		c.closeFolder(ctx, *req)
 	}
 	c.record(ctx, call, "project.update", req.Name, describe(*req), true)
 	c.recordBinary(ctx, *req)
@@ -330,6 +346,7 @@ func (c *Core) projectsFixPerms(ctx context.Context, call *rpc.Call, req *rpc.Pr
 		c.record(ctx, call, "project.fix_permissions", s.Name, firstLineOf(err), false)
 		return nil, projectFail(err)
 	}
+	c.closeFolder(ctx, s)
 	c.record(ctx, call, "project.fix_permissions", s.Name, s.Dir+" → "+goapp.UserName(s.Name), true)
 	p := c.view(ctx, s, created, true)
 	return &p, nil

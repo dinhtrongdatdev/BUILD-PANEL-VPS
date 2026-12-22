@@ -194,6 +194,9 @@ type Site struct {
 	// buffering off (server-sent events, long polling).
 	TimeoutSec int
 	Streaming  bool
+	// AllowHidden (proxied sites) lets requests for hidden paths (/.env,
+	// /.git/config) reach the application; they are refused otherwise.
+	AllowHidden bool
 	// CustomServer is added to each server block that serves the site,
 	// CustomLocation inside its "location /" (checked by CheckSnippet).
 	CustomServer   string
@@ -624,6 +627,15 @@ func RenderSite(s Site, o Options) (string, error) {
 			}
 			custom(s.CustomLocation, "\t\t")
 			w("\t}")
+			if !s.AllowHidden {
+				// An application that serves its own folder by mistake must
+				// not hand out its secrets. After the administrator's own
+				// locations, which win (regex locations match in order).
+				w("\t# Hidden files (.env, .git…) are never asked of the application.")
+				w("\tlocation ~ /\\.(?!well-known/) {")
+				w("\t\tdeny all;")
+				w("\t}")
+			}
 		}
 	}
 

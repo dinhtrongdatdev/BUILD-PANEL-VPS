@@ -531,6 +531,18 @@ watch(
             polling hay luồng tải xuống dài.
           </p>
         </div>
+
+        <div v-if="proxied" class="field">
+          <label class="check">
+            <input v-model="form.allowHidden" type="checkbox" :aria-describedby="`${kindName}-hidden`" />
+            <span>Cho phép truy cập đường dẫn ẩn (/.env, /.git…)</span>
+          </label>
+          <p :id="`${kindName}-hidden`" class="field-hint">
+            Mặc định nginx trả 403 cho mọi đường dẫn bắt đầu bằng dấu chấm, nên app phục vụ nhầm cả thư mục code cũng
+            không lộ mật khẩu; SSL (/.well-known/) vẫn hoạt động. Chỉ bật khi app cần, ví dụ Gitea, trình quản lý file
+            hay Vite ở chế độ dev.
+          </p>
+        </div>
       </div>
     </details>
 

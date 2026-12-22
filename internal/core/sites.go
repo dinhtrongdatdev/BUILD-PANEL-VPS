@@ -131,6 +131,7 @@ func (c *Core) renderPanelSite(ctx context.Context, r siteRow) (string, error) {
 	}
 	ns := nginx.Site{Name: r.s.Name, Domains: r.s.Domains, Kind: r.s.Kind, HTTPS: r.cert.Mode != "",
 		ForceHTTPS: r.s.ForceHTTPS, HSTS: r.s.HSTS, MaxBodyMB: r.s.MaxBodyMB, TimeoutSec: r.s.TimeoutSec, Streaming: r.s.Streaming,
+		AllowHidden:  r.s.AllowHidden,
 		CustomServer: r.ng.Server, CustomLocation: r.ng.Location}
 	rule := c.siteRate(ctx, r.s.Name)
 	ns.RateLimit, ns.RateBurst = rule.Rate, rule.Burst
@@ -244,6 +245,9 @@ func (c *Core) normalizeSite(ctx context.Context, s rpc.SiteSettings, existing s
 		s.PHP, s.PHPMemoryMB, s.PHPChildren, s.PHPAllowExec = "", 0, 0, false
 		s.FastCGICache, s.CacheMinutes, s.NoExecDirs = false, 0, nil
 	}
+	if s.Kind != nginx.KindProxy && s.Kind != nginx.KindProject {
+		s.AllowHidden = false
+	}
 	// Every domain belongs to one site only.
 	all, err := c.allSites(ctx)
 	if err != nil {
@@ -285,6 +289,16 @@ func firstNonEmpty(a, b string) string {
 }
 
 func (c *Core) siteView(ctx context.Context, r siteRow) rpc.Site {
+	var use unitUse
+	if r.s.Kind == nginx.KindPHP && !c.dev {
+		use.state, use.memMB = c.unitInfo(ctx, phprt.UnitName(r.s.Name))
+	}
+	return c.siteViewWith(ctx, r, use)
+}
+
+// siteViewWith is siteView with the state of the website's php-fpm (PHP
+// websites) already read.
+func (c *Core) siteViewWith(ctx context.Context, r siteRow, use unitUse) rpc.Site {
 	v := rpc.Site{SiteSettings: r.s, CreatedAt: r.created, Cert: r.cert, RateLimit: c.siteRate(ctx, r.s.Name)}
 	v.Target, _ = c.siteTarget(ctx, r.s)
 	if v.Domains == nil {
@@ -298,7 +312,7 @@ func (c *Core) siteView(ctx context.Context, r siteRow) rpc.Site {
 		v.NoExecDirs = []string{}
 	}
 	if r.s.Kind == nginx.KindPHP {
-		v.PHPState = c.sitePHPState(ctx, r.s)
+		v.PHPState = c.sitePHPState(ctx, r.s, use)
 	}
 	return v
 }
@@ -353,8 +367,16 @@ func (c *Core) sitesList(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.S
 		return nil, err
 	}
 	out := &rpc.SitesResp{Sites: []rpc.Site{}, Server: c.webServer(ctx), PHP: c.sitePHPDefaults(ctx)}
+	// One question to systemd for every PHP website, not one each.
+	var units []string
 	for _, r := range all {
-		out.Sites = append(out.Sites, c.siteView(ctx, r))
+		if r.s.Kind == nginx.KindPHP && !c.dev {
+			units = append(units, phprt.UnitName(r.s.Name))
+		}
+	}
+	uses := c.unitInfos(ctx, units)
+	for _, r := range all {
+		out.Sites = append(out.Sites, c.siteViewWith(ctx, r, uses[phprt.UnitName(r.s.Name)]))
 	}
 	return out, nil
 }

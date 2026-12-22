@@ -98,6 +98,28 @@ func TestRenderSites(t *testing.T) {
 		t.Errorf("nginx 1.28 without IPv6:\n%s", out)
 	}
 
+	// Hidden paths never reach the application, in every server block, and
+	// after the administrator's own locations; one switch lets them through.
+	const hidden = "location ~ /\\.(?!well-known/) {"
+	proxy.CustomServer = "location ~ ^/\\.auth/ {\n\treturn 204;\n}"
+	for _, kind := range []string{KindProject, KindProxy} {
+		proxy.Kind, proxy.ForceHTTPS, proxy.AllowHidden = kind, false, false
+		out, err = RenderSite(proxy, old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(out, hidden); n != 2 {
+			t.Errorf("%s: hidden paths refused in %d of 2 server blocks\n%s", kind, n, out)
+		}
+		if strings.Index(out, `^/\.auth/`) > strings.Index(out, hidden) {
+			t.Errorf("%s: the administrator's location must come first", kind)
+		}
+		proxy.AllowHidden = true
+		if out, _ = RenderSite(proxy, old); strings.Contains(out, "deny all;") {
+			t.Errorf("%s: hidden paths refused although allowed", kind)
+		}
+	}
+
 	for name, bad := range map[string]Site{
 		"bad name":        {Name: "Blog_1", Domains: []string{"a.com"}, Kind: KindStatic, Root: "/www/wwwroot/a"},
 		"no domain":       {Name: "a", Kind: KindStatic, Root: "/www/wwwroot/a"},

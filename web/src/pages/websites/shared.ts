@@ -117,6 +117,7 @@ export function settingsOf(s: Site): SiteSettings {
     max_body_mb: s.max_body_mb,
     timeout_sec: s.timeout_sec,
     streaming: s.streaming,
+    allow_hidden: s.allow_hidden,
     php: s.php,
     php_memory_mb: s.php_memory_mb,
     php_children: s.php_children,

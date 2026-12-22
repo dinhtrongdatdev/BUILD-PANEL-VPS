@@ -205,13 +205,7 @@ func (c *Core) unitStates(ctx context.Context, units []string) map[string]map[st
 	if err != nil {
 		return out
 	}
-	for _, block := range strings.Split(res.Stdout, "\n\n") {
-		m := goapp.ParseShow(block)
-		if id := m["Id"]; id != "" {
-			out[id] = m
-		}
-	}
-	return out
+	return goapp.ParseShowUnits(res.Stdout)
 }
 
 func unitState(m map[string]string) string {

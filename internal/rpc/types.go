@@ -1762,19 +1762,22 @@ func (r *SitePHPActionReq) SetName(n string) { r.Name = n }
 // main one. ForceHTTPS and HSTS only apply once the site has a
 // certificate. MaxBodyMB 0 = 64 MB; TimeoutSec 0 = 60 s (proxied
 // requests); Streaming turns proxy buffering off (server-sent events, long
-// polling).
+// polling); AllowHidden lets requests for hidden paths (/.env, /.git/…)
+// through to the application, which are refused otherwise (proxied sites
+// only: other kinds never serve them).
 type SiteSettings struct {
-	Name       string   `json:"name"`
-	Domains    []string `json:"domains"`
-	Kind       string   `json:"kind"`
-	Root       string   `json:"root"`
-	Upstream   string   `json:"upstream"`
-	Project    string   `json:"project"`
-	ForceHTTPS bool     `json:"force_https"`
-	HSTS       bool     `json:"hsts"`
-	MaxBodyMB  int      `json:"max_body_mb"`
-	TimeoutSec int      `json:"timeout_sec"`
-	Streaming  bool     `json:"streaming"`
+	Name        string   `json:"name"`
+	Domains     []string `json:"domains"`
+	Kind        string   `json:"kind"`
+	Root        string   `json:"root"`
+	Upstream    string   `json:"upstream"`
+	Project     string   `json:"project"`
+	ForceHTTPS  bool     `json:"force_https"`
+	HSTS        bool     `json:"hsts"`
+	MaxBodyMB   int      `json:"max_body_mb"`
+	TimeoutSec  int      `json:"timeout_sec"`
+	Streaming   bool     `json:"streaming"`
+	AllowHidden bool     `json:"allow_hidden"`
 	// Kind "php": files from Root, .php run by the website's own php-fpm on
 	// PHP (a minor version, "8.3"), as its own account. MaxBodyMB is also
 	// PHP's upload limit, TimeoutSec its execution limit. PHPMemoryMB

@@ -29,6 +29,8 @@ export interface SiteForm {
   maxBody: string
   timeout: string
   streaming: boolean
+  /** requests for /.env, /.git/… reach the application (proxied sites) */
+  allowHidden: boolean
   /** PHP websites */
   php: string
   /** "" or "0" = sized for the VPS */
@@ -90,6 +92,7 @@ export function formForNewSite(preset: SitePreset = {}): SiteForm {
     maxBody: '0',
     timeout: '0',
     streaming: false,
+    allowHidden: false,
     php: preset.php ?? '',
     phpMemory: '0',
     phpChildren: '0',
@@ -115,6 +118,7 @@ export function formFromSite(s: Site): SiteForm {
     maxBody: String(s.max_body_mb),
     timeout: String(s.timeout_sec),
     streaming: s.streaming,
+    allowHidden: s.allow_hidden,
     php: s.php,
     phpMemory: String(s.php_memory_mb),
     phpChildren: String(s.php_children),
@@ -136,6 +140,7 @@ export function siteSettingsKey(s: SiteSettings): string {
     s.max_body_mb,
     s.timeout_sec,
     s.streaming,
+    s.allow_hidden,
     s.php,
     s.php_memory_mb,
     s.php_children,
@@ -157,6 +162,7 @@ export function siteFormKey(f: SiteForm): string {
     f.maxBody,
     f.timeout,
     f.streaming,
+    f.allowHidden,
     f.php,
     f.phpMemory,
     f.phpChildren,
@@ -396,6 +402,7 @@ export function validateSiteForm(
     max_body_mb: maxBody,
     timeout_sec: timeout,
     streaming: (kind === 'proxy' || kind === 'project') && f.streaming,
+    allow_hidden: (kind === 'proxy' || kind === 'project') && f.allowHidden,
     php: php ? f.php : '',
     php_memory_mb: phpMemory,
     php_children: phpChildren,

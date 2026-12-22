@@ -371,6 +371,7 @@ function site(s: Site): Site {
     max_body_mb: s.max_body_mb || 0,
     timeout_sec: s.timeout_sec || 0,
     streaming: !!s.streaming,
+    allow_hidden: !!s.allow_hidden,
     php: s.php || '',
     php_memory_mb: s.php_memory_mb || 0,
     php_children: s.php_children || 0,

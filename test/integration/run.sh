@@ -309,6 +309,14 @@ vps chown root:root "$D/web/new.html"
 expect "fix-permissions gives the folder back"     '"user":"app-demo"' "$(papi POST /api/projects/demo/fix-permissions)"
 expect "and it did"                                "app-demo" "$(vps stat -c %U "$D/web/new.html")"
 
+# Other accounts are kept out of the folder, and a .env that comes later is
+# the app's alone even where the folder is open.
+expect "the project's folder is closed to others"  "750" "$(vps stat -c %a "$D")"
+vsh 'echo SECRET=1 > /root/vpanel/dotenv'
+papi PUT "/api/files/upload?dir=$D&name=.env" @/root/vpanel/dotenv >/dev/null
+expect "an uploaded .env is not world-readable"    "640 app-demo" "$(vps stat -c '%a %U' "$D/.env")"
+expect "the app reads it"                          "ok" "$(app "/read?path=.env")"
+
 # Recycle bin.
 papi POST /api/files/delete "{\"paths\":[\"$D/web/new.html\"]}" >/dev/null
 refute "deleted file is gone from the folder"      vps test -e "$D/web/new.html"
@@ -653,6 +661,11 @@ expect "hidden files are not served"               "403" "$(vsh "curl -s -m 5 -o
 P="$(papi POST /api/sites '{"name":"app","domains":["app.vpanel.test"],"kind":"project","project":"demo","streaming":true}')"
 expect "a Go project gets a domain"                '"target":"http://127.0.0.1:8090"' "$P"
 expect "requests reach the project"                "testapp v2" "$(vsh "curl -s -m 5 -H 'Host: app.vpanel.test' http://127.0.0.1/")"
+expect "hidden paths never reach the project"      "403" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: app.vpanel.test' http://127.0.0.1/.env")"
+expect "nor in a folder, however they are written" "403" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: app.vpanel.test' http://127.0.0.1/a/%2egit/config")"
+papi POST /api/sites/app '{"domains":["app.vpanel.test"],"kind":"project","project":"demo","streaming":true,"allow_hidden":true}' >/dev/null
+refute "unless the website lets them through"      vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: app.vpanel.test' http://127.0.0.1/.env | grep -q 403"
+papi POST /api/sites/app '{"domains":["app.vpanel.test"],"kind":"project","project":"demo","streaming":true}' >/dev/null
 expect "a broken upstream is refused"              '"code":"invalid"' "$(papi POST /api/sites '{"domains":["x.vpanel.test"],"kind":"proxy","upstream":"http://a.com;evil"}')"
 expect "a domain can belong to one site only"      '"code":"invalid"' "$(papi POST /api/sites '{"domains":["app.vpanel.test"],"kind":"static"}')"
 
@@ -708,6 +721,8 @@ expect "a snippet is saved"                        '"mode":"panel"' "$NG"
 expect "nginx serves what it adds"                 "custom-pong" "$(vsh "curl -s -m 5 -H 'Host: app.vpanel.test' http://127.0.0.1/custom-ping")"
 expect "the location snippet applies to the app"   "x-from-panel: snippet" "$(vsh "curl -sI -m 5 -H 'Host: app.vpanel.test' http://127.0.0.1/" | tr 'A-Z' 'a-z')"
 expect "a log file outside nginx's folder is refused" '"code":"invalid"' "$(papi POST /api/sites/app/nginx '{"mode":"panel","server":"access_log /etc/cron.d/vpanel-x;"}')"
+HN="$(papi POST /api/sites/app/nginx '{"mode":"panel","server":"location = /custom-ping {\n\treturn 200 \"custom-pong\";\n}\nlocation ~ /\\.(?!well-known/) {\n\tdeny all;\n}","location":"add_header X-From-Panel snippet always;"}')"
+expect "a website that already refused hidden files itself still works" '"mode":"panel"' "$HN"
 refute "and nothing is written there"              vps test -e /etc/cron.d/vpanel-x
 expect "what nginx -t refuses is refused"          'no_such_directive' "$(papi POST /api/sites/app/nginx '{"mode":"panel","server":"no_such_directive on;"}')"
 expect "and the site keeps working"                "custom-pong" "$(vsh "curl -s -m 5 -H 'Host: app.vpanel.test' http://127.0.0.1/custom-ping")"
@@ -920,7 +935,8 @@ def write():
     except OSError as e:
         return "refused " + type(e).__name__
 EOF
-echo "flask>=3.1,<4" > /www/wwwroot/flaskapp/requirements.txt'
+echo "flask>=3.1,<4" > /www/wwwroot/flaskapp/requirements.txt
+echo SECRET=1 > /www/wwwroot/flaskapp/.env'
 P="$(papi POST /api/projects '{"name":"flaskapp","runtime":"python","python":"3.13","dir":"/www/wwwroot/flaskapp","port":8095,"app":"app:app"}')"
 expect "a Python project is created"               '"runtime":"python"' "$P"
 expect "it waits for its packages"                 '"state":"no_binary"' "$P"
@@ -941,6 +957,8 @@ for _ in $(seq 1 20); do vsh "curl -s -m 2 http://127.0.0.1:8095/" | grep -q 'fl
 expect "a killed app comes back"                   "flask ok" "$(vsh "curl -s -m 5 http://127.0.0.1:8095/")"
 expect "a Python project gets a domain"            '"target":"http://127.0.0.1:8095"' "$(papi POST /api/sites '{"name":"py","domains":["py.vpanel.test"],"kind":"project","project":"flaskapp"}')"
 expect "nginx sends requests to it"                "flask ok" "$(vsh "curl -s -m 5 -H 'Host: py.vpanel.test' http://127.0.0.1/")"
+expect "one project cannot read another's .env"    "denied" "$(app '/read?path=/www/wwwroot/flaskapp/.env')"
+expect "nor its code"                              "denied" "$(app '/read?path=/www/wwwroot/flaskapp/app.py')"
 expect "a Python version in use cannot be removed" 'flaskapp' "$(papi POST /api/python/uninstall '{"version":"3.13"}')"
 expect "Python changes are audited"                'python.install' "$(api '/api/audit?q=python')"
 
@@ -1155,7 +1173,8 @@ refute "its service is gone"                        vps systemctl is-active --qu
 refute "its unit file is gone"                      vps test -e /etc/systemd/system/vpanel-app-demo.service
 refute "its system user is gone"                    vps id app-demo
 check  "its files are kept"                         vps test -f /www/wwwroot/demo/server
-expect "and handed to root"                         "root" "$(vps stat -c %U /www/wwwroot/demo)"
+expect "and handed to root, open again"             "root 755" "$(vps stat -c '%U %a' /www/wwwroot/demo)"
+refute "its group is gone, though nginx was in it"  vps getent group app-demo
 
 # ---------------------------------------------------------------------------
 step "System logs, root password, firewall editing"

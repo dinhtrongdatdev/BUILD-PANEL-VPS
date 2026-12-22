@@ -310,12 +310,19 @@ func (m *Manager) each(rel string, recursive bool, fn func(n node) error) error 
 // the file was being written, a project's program can move it aside and put
 // a link to someone else's file in its place. Without an owner to keep
 // (have), the file takes the owner of the directory dir.
-func (m *Manager) seal(f *os.File, dir string, mode fs.FileMode, uid, gid int, have bool) error {
-	_ = f.Chmod(mode)
+// name is what the file will be called: a new .env in a project's folder is
+// not readable by other accounts.
+func (m *Manager) seal(f *os.File, dir, name string, mode fs.FileMode, uid, gid int, have bool) error {
 	if m.Own {
 		if !have {
 			uid, gid, have = m.ownerOf(dir)
+			if have {
+				mode = secretMode(name, mode, uid)
+			}
 		}
+	}
+	_ = f.Chmod(mode)
+	if m.Own {
 		if have {
 			_ = f.Chown(uid, gid)
 		}

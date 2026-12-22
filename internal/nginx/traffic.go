@@ -2,6 +2,7 @@ package nginx
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 )
@@ -9,6 +10,12 @@ import (
 // TrafficConf defines the panel's access log format and, for websites
 // behind Cloudflare, where the visitor's real address is.
 const TrafficConf = "/etc/nginx/conf.d/vpanel-traffic.conf"
+
+// siteRevision goes up when RenderSite changes in a way that websites made
+// by an earlier version must get too: TrafficConf then differs from the one
+// on disk, and the core writes every website again when it starts.
+// 2: proxied websites refuse hidden paths.
+const siteRevision = 2
 
 // LogFormat is the access log format of the panel's websites.
 const LogFormat = "vpanel"
@@ -32,6 +39,7 @@ var cloudflare = []string{
 func RenderTraffic() string {
 	var b strings.Builder
 	b.WriteString("# Managed by VPanel: access log format and visitors' real addresses behind Cloudflare.\n")
+	fmt.Fprintf(&b, "# Website files: revision %d.\n", siteRevision)
 	b.WriteString("log_format " + LogFormat + " '$remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent ")
 	b.WriteString("\"$http_referer\" \"$http_user_agent\" $request_time $realip_remote_addr';\n")
 	for _, n := range cloudflare {

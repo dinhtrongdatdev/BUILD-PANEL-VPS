@@ -178,6 +178,16 @@ not json at all
 	}
 }
 
+func TestParseShowUnits(t *testing.T) {
+	u := ParseShowUnits("Id=vpanel-app-a.service\nActiveState=active\nMainPID=7\n\nId=vpanel-app-b.service\nActiveState=failed\nMainPID=0\n\n")
+	if len(u) != 2 || u["vpanel-app-a.service"]["MainPID"] != "7" || u["vpanel-app-b.service"]["ActiveState"] != "failed" {
+		t.Fatalf("%v", u)
+	}
+	if len(ParseShowUnits("")) != 0 {
+		t.Fatal("units out of nothing")
+	}
+}
+
 func TestStatusFromShow(t *testing.T) {
 	running := ParseShow("ActiveState=active\nSubState=running\nMainPID=4242\nNRestarts=3\nActiveEnterTimestamp=@1796548000\nMemoryCurrent=52428800\nCPUUsageNSec=1500000000\nResult=success\nExecMainCode=0\nExecMainStatus=0\n")
 	st := statusFromShow(running, true)

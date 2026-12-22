@@ -105,30 +105,45 @@ func (c *Core) redisSettings(ctx context.Context) (redisd.Settings, error) {
 // ---- services ----
 
 func (c *Core) unitInfo(ctx context.Context, unit string) (state string, memMB int) {
-	res, err := c.run.Run(ctx, "systemctl", "show", unit, "-p", "LoadState,ActiveState,MemoryCurrent")
-	if err != nil {
-		return "absent", 0
-	}
-	m := map[string]string{}
-	for _, l := range strings.Split(res.Stdout, "\n") {
-		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok {
-			m[k] = v
+	u := c.unitInfos(ctx, []string{unit})[unit]
+	return u.state, u.memMB
+}
+
+type unitUse struct {
+	state string // active, inactive, failed, absent
+	memMB int
+}
+
+// unitInfos is unitInfo for several services, with one systemctl call.
+func (c *Core) unitInfos(ctx context.Context, units []string) map[string]unitUse {
+	shown := c.unitStates(ctx, units)
+	out := make(map[string]unitUse, len(units))
+	for _, unit := range units {
+		id := unit
+		if !strings.Contains(id, ".") {
+			id += ".service"
 		}
+		out[unit] = unitUseOf(shown[id])
 	}
+	return out
+}
+
+func unitUseOf(m map[string]string) unitUse {
+	var u unitUse
 	switch {
-	case m["LoadState"] == "not-found":
-		state = "absent"
+	case m == nil || m["LoadState"] == "not-found":
+		u.state = "absent"
 	case m["ActiveState"] == "active" || m["ActiveState"] == "activating":
-		state = "active"
+		u.state = "active"
 	case m["ActiveState"] == "failed":
-		state = "failed"
+		u.state = "failed"
 	default:
-		state = "inactive"
+		u.state = "inactive"
 	}
 	if n, err := strconv.ParseUint(m["MemoryCurrent"], 10, 64); err == nil && n < 1<<50 {
-		memMB = int(n >> 20)
+		u.memMB = int(n >> 20)
 	}
-	return state, memMB
+	return u
 }
 
 func (c *Core) servicesList(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.ServicesResp, error) {

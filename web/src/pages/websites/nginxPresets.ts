@@ -89,11 +89,11 @@ add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
     id: 'block-files',
     label: 'Chặn file nhạy cảm (.env, .git, file backup, .sql)',
     where: 'server',
-    // a static site already refuses hidden files
+    // the panel refuses hidden files itself, unless the site lets them through
     text: (site) =>
-      (site.kind === 'static'
-        ? '# Không bao giờ trả về file backup/dữ liệu\n'
-        : '# Không bao giờ trả về file ẩn và file backup/dữ liệu\nlocation ~ /\\.(?!well-known/) {\n\tdeny all;\n}\n') +
+      (site.allow_hidden
+        ? '# Không bao giờ trả về file ẩn và file backup/dữ liệu\nlocation ~ /\\.(?!well-known/) {\n\tdeny all;\n}\n'
+        : '# Không bao giờ trả về file backup/dữ liệu\n') +
       'location ~* \\.(?:sql|bak|old|orig|swp|env|ini|log|sh)$ {\n\tdeny all;\n}',
   },
   {

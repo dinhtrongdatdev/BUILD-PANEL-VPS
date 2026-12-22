@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"vpanel/internal/jobs"
@@ -356,6 +357,7 @@ func (c *Core) applySitePHP(ctx context.Context, s rpc.SiteSettings, newRoot boo
 		return err
 	}
 	if newRoot {
+		c.openFolderOf(ctx, s.Root, "")
 		if err := c.fs.ChownTree(s.Root, uid, gid); err != nil {
 			return err
 		}
@@ -393,10 +395,11 @@ func (c *Core) dropSitePHP(ctx context.Context, s rpc.SiteSettings) {
 		c.log.Warn("php site not removed", "site", s.Name, "err", err)
 	}
 	_ = os.RemoveAll(filepath.Join(nginx.CacheDir, s.Name))
+	c.cacheMB.forget(s.Name)
 }
 
 // sitePHPState is a PHP website's php-fpm as it runs.
-func (c *Core) sitePHPState(ctx context.Context, s rpc.SiteSettings) *rpc.SitePHP {
+func (c *Core) sitePHPState(ctx context.Context, s rpc.SiteSettings, use unitUse) *rpc.SitePHP {
 	ps := c.sitePHP(ctx, s)
 	out := &rpc.SitePHP{Version: s.PHP, Installed: c.php.IsInstalled(s.PHP) || c.dev, User: phprt.UserName(s.Name),
 		Unit: phprt.UnitName(s.Name), State: "absent", MemoryMaxMB: ps.MemoryMaxMB, MemoryLimitMB: ps.MemoryLimitMB,
@@ -407,12 +410,48 @@ func (c *Core) sitePHPState(ctx context.Context, s rpc.SiteSettings) *rpc.SitePH
 		}
 	}
 	if !c.dev {
-		out.State, out.MemoryMB = c.unitInfo(ctx, phprt.UnitName(s.Name))
+		out.State, out.MemoryMB = use.state, use.memMB
 	}
 	if s.FastCGICache {
-		out.CacheMB = int(dirSize(filepath.Join(nginx.CacheDir, s.Name)) >> 20)
+		out.CacheMB = c.cacheMB.of(s.Name)
 	}
 	return out
+}
+
+// cacheSizes remembers the size of each website's page cache for a while:
+// adding up tens of thousands of files on every refresh of the page keeps
+// the disk busy for a number nobody needs to the second.
+type cacheSizes struct {
+	mu sync.Mutex
+	m  map[string]cacheSize
+}
+
+type cacheSize struct {
+	mb int
+	at time.Time
+}
+
+const cacheSizeTTL = time.Minute
+
+func (z *cacheSizes) of(site string) int {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if s, ok := z.m[site]; ok && time.Since(s.at) < cacheSizeTTL {
+		return s.mb
+	}
+	mb := int(dirSize(filepath.Join(nginx.CacheDir, site)) >> 20)
+	if z.m == nil {
+		z.m = map[string]cacheSize{}
+	}
+	z.m[site] = cacheSize{mb, time.Now()}
+	return mb
+}
+
+// forget measures the site's cache again next time (it was emptied).
+func (z *cacheSizes) forget(site string) {
+	z.mu.Lock()
+	delete(z.m, site)
+	z.mu.Unlock()
 }
 
 // dirSize adds up the files under a directory (the page cache).
@@ -449,6 +488,7 @@ func (c *Core) sitesPHPAction(ctx context.Context, call *rpc.Call, req *rpc.Site
 			return nil, rpc.Invalid("Website chưa bật cache trang")
 		}
 		err = purgeDir(filepath.Join(nginx.CacheDir, r.s.Name))
+		c.cacheMB.forget(r.s.Name)
 		c.record(ctx, call, "site.cache_purge", r.s.Name, "", err == nil)
 		if err != nil {
 			return nil, dbFail(err)
@@ -508,12 +548,14 @@ func (c *Core) phpService(ctx context.Context) rpc.Service {
 		return sv
 	}
 	sv.Installed, sv.Version, sv.State, sv.Enabled = true, strings.Join(minors, ", "), "active", true
+	var units []string
 	for _, names := range c.phpSites(ctx) {
 		for _, n := range names {
-			if _, mb := c.unitInfo(ctx, phprt.UnitName(n)); mb > 0 {
-				sv.MemoryMB += mb
-			}
+			units = append(units, phprt.UnitName(n))
 		}
+	}
+	for _, u := range c.unitInfos(ctx, units) {
+		sv.MemoryMB += u.memMB
 	}
 	return sv
 }

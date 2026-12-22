@@ -87,6 +87,18 @@ func ParseShow(out string) map[string]string {
 	return m
 }
 
+// ParseShowUnits reads `systemctl show` output for several units (blocks
+// separated by an empty line, each with its Id) into a map by unit.
+func ParseShowUnits(out string) map[string]map[string]string {
+	units := map[string]map[string]string{}
+	for _, block := range strings.Split(out, "\n\n") {
+		if m := ParseShow(block); m["Id"] != "" {
+			units[m["Id"]] = m
+		}
+	}
+	return units
+}
+
 // statusFromShow builds the status from systemd's view of the unit.
 // hasBinary says whether anything has been uploaded yet.
 func statusFromShow(m map[string]string, hasBinary bool) rpc.ProjectStatus {

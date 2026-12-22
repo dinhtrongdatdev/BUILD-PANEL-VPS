@@ -109,12 +109,14 @@ type Core struct {
 	hostname string
 	// secrets seals the passwords the panel keeps to show again.
 	secrets secretKey
+	// cacheMB remembers how large each website's page cache is.
+	cacheMB cacheSizes
 }
 
 // NewRunner returns the command runner with every program the core may start.
 func NewRunner() *execx.Runner {
 	return execx.New(append([]string{"nft", "systemctl", "systemd-run", "sshd", "ss", "sysctl",
-		"useradd", "userdel", "usermod", "ufw", "swapon", "mkswap", "fallocate", "journalctl",
+		"useradd", "userdel", "usermod", "groupdel", "ufw", "swapon", "mkswap", "fallocate", "journalctl",
 		"apt-get", "apt-cache", "dpkg-query", "gpg", "chown", "mariadb", "mariadb-dump", "mariadb-upgrade",
 		"passwd", "chpasswd", "nginx", "timedatectl", "systemd-detect-virt"}, phprt.Programs()...)...)
 }
@@ -332,6 +334,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	go c.watchTraffic(ctx)
 	// Projects from 0.2 move to the aaPanel-style layout.
 	c.migrateProjects(ctx)
+	c.hideProjectSecrets(ctx)
 	// A firewall change that was never confirmed must not outlive its timer
 	// (for example across a reboot).
 	if err := c.fw.DropStalePending(ctx); err != nil {
@@ -418,7 +421,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MFirewallRollback, rpc.LevelSession, c.firewallRollback)
 	rpc.Register(s, rpc.MFirewallBan, rpc.LevelElevated, c.firewallBan)
 	rpc.Register(s, rpc.MFirewallBanMany, rpc.LevelElevated, c.firewallBanMany)
-	rpc.Register(s, rpc.MFirewallUnbanMany, rpc.LevelSession, c.firewallUnbanMany)
+	rpc.Register(s, rpc.MFirewallUnbanMany, rpc.LevelElevated, c.firewallUnbanMany)
 	rpc.Register(s, rpc.MAttackers, rpc.LevelSession, c.attackers)
 	rpc.Register(s, rpc.MProjectsFreePort, rpc.LevelElevated, c.projectsFreePort)
 	rpc.Register(s, rpc.MProjectsPyInstall, rpc.LevelSession, c.projectsPyInstall)
