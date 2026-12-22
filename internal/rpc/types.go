@@ -550,13 +550,20 @@ const (
 	MNodeInstall   = "Node.Install"   // POST /api/node/install
 	MNodeUpgrade   = "Node.Upgrade"   // POST /api/node/upgrade
 	MNodeUninstall = "Node.Uninstall" // POST /api/node/uninstall (2FA re-check)
+	MNodeDefault   = "Node.Default"   // POST /api/node/default
 )
 
 // NodeInfo. Installed: newest first. Available: the newest release of each
 // LTS version (just major versions while nodejs.org cannot be reached).
 // Job: the latest install, upgrade or removal.
+//
+// Default: the version the server's shell (Terminal, SSH) runs as node, npm
+// and npx ("" = none); Foreign: /usr/local/bin has a node of its own, which
+// the panel leaves alone.
 type NodeInfo struct {
 	Dir       string        `json:"dir"`
+	Default   string        `json:"default"`
+	Foreign   bool          `json:"foreign"`
 	Installed []NodeVersion `json:"installed"`
 	Available []string      `json:"available"`
 	Job       *Job          `json:"job"`

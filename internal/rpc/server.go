@@ -128,7 +128,9 @@ func NewServer(auth Authenticator, webUID uint32, dev bool, log *slog.Logger) *S
 	return &Server{methods: map[string]method{}, auth: auth, webUID: webUID, dev: dev, log: log}
 }
 
-const maxBody = 1 << 20
+// maxBody: what the web tier may send the core in one call; the largest is
+// a file saved from the editor (see the web tier's maxFileWrite).
+const maxBody = 16 << 20
 
 // Register binds a typed handler to a method name.
 func Register[Req, Resp any](s *Server, name string, level Level, fn func(ctx context.Context, c *Call, req *Req) (*Resp, error)) {

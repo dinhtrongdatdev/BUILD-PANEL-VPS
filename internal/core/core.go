@@ -433,6 +433,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MNodeInstall, rpc.LevelSession, c.nodeInstall)
 	rpc.Register(s, rpc.MNodeUpgrade, rpc.LevelSession, c.nodeUpgrade)
 	rpc.Register(s, rpc.MNodeUninstall, rpc.LevelElevated, c.nodeUninstall)
+	rpc.Register(s, rpc.MNodeDefault, rpc.LevelSession, c.nodeDefault)
 	// PHP: installing extensions and versions is like Python's; removing a
 	// version and changing php.ini need the 2FA re-check.
 	rpc.Register(s, rpc.MPHP, rpc.LevelSession, c.phpInfo)

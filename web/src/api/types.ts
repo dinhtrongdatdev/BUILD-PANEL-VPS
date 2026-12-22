@@ -901,6 +901,10 @@ export interface NodeVersion {
 /** Node.js for Node.js projects. `available`: the newest release of each LTS version. */
 export interface NodeInfo {
   dir: string
+  /** the version the server's shell (Terminal, SSH) runs as node, npm, npx; "" = none */
+  default: string
+  /** /usr/local/bin has a node the panel did not put there (left alone) */
+  foreign: boolean
   installed: NodeVersion[]
   available: string[]
   job: Job | null

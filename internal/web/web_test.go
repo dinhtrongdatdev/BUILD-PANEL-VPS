@@ -649,6 +649,21 @@ func TestProjectAndFileRoutesAreWiredAndGuarded(t *testing.T) {
 	if r := s.do("PUT", "/api/files/upload?dir=/www/wwwroot&name=x.txt", "x", map[string]string{"Content-Type": "application/octet-stream"}); r.status != 403 || r.errCode(t) != "bad_origin" {
 		t.Errorf("upload without the CSRF header: %d %s", r.status, r.body)
 	}
+	// The editor saves files much larger than an ordinary request (up to
+	// its 2 MB), and says so plainly when one is too large.
+	big := strings.Repeat("dòng có dấu \"ngoặc\" và \\ gạch\n", 9000) // ~350 KB, longer as JSON
+	if r := s.post("/api/files/write", map[string]any{"path": "/www/wwwroot/big.txt", "content": big, "create": true}); r.status != 200 {
+		t.Fatalf("saving a large file: %d %.300s", r.status, r.body)
+	}
+	if r := s.get("/api/files/read?path=/www/wwwroot/big.txt"); r.status != 200 || !strings.Contains(r.body, "ngoặc") {
+		t.Fatalf("read back: %d %.200s", r.status, r.body)
+	}
+	if r := s.post("/api/files/write", map[string]any{"path": "/www/wwwroot/big.txt", "content": strings.Repeat("x", 17<<20)}); r.status != 400 || !strings.Contains(r.body, "quá lớn") {
+		t.Errorf("too large: %d %.200s", r.status, r.body)
+	}
+	if r := s.post("/api/files/mkdir", map[string]any{"path": "/www/wwwroot/d", "pad": strings.Repeat("x", 100<<10)}); r.status != 400 {
+		t.Errorf("ordinary requests stay small: %d", r.status)
+	}
 	if r := s.get("/api/files?path=/www/wwwroot"); r.status != 200 || !strings.Contains(r.body, `"name":"hello.txt"`) {
 		t.Fatalf("list: %d %s", r.status, r.body)
 	}

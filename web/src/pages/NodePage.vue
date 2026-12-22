@@ -6,6 +6,7 @@ import { errorMessage, isHandled } from '../api/http'
 import type { Job, NodeInfo, NodeVersion } from '../api/types'
 import AlertBox from '../components/ui/AlertBox.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
+import BaseBadge from '../components/ui/BaseBadge.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
 import BaseCard from '../components/ui/BaseCard.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
@@ -72,6 +73,19 @@ async function uninstall(v: NodeVersion): Promise<void> {
   if (ok) void start(`rm-${v.major}`, () => api.uninstallNode(v.major))
 }
 
+async function useInShell(major: string): Promise<void> {
+  if (busy.value) return
+  busy.value = `def-${major}`
+  try {
+    info.value = await api.setNodeDefault(major)
+    toast.success(major ? `Terminal dùng Node.js ${major}: gõ node, npm, npx được ngay` : 'Đã bỏ node khỏi Terminal')
+  } catch (e) {
+    toastError(e)
+  } finally {
+    busy.value = ''
+  }
+}
+
 function onFinished(j: Job): void {
   if (j.state === 'done') toast.success(`${j.title}: xong`)
   poll.refresh()
@@ -134,6 +148,7 @@ function onFinished(j: Job): void {
                 <th scope="col">Phiên bản</th>
                 <th scope="col">Project đang dùng</th>
                 <th scope="col">Cập nhật</th>
+                <th scope="col">Terminal</th>
                 <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
               </tr>
             </thead>
@@ -157,6 +172,14 @@ function onFinished(j: Job): void {
                     </BaseButton>
                     <span v-else class="muted">Mới nhất</span>
                   </td>
+                  <td>
+                    <BaseBadge v-if="info.default === v.major" tone="ok">Đang dùng</BaseBadge>
+                    <BaseButton v-else size="sm" :loading="busy === `def-${v.major}`" :disabled="!!busy || info.foreign"
+                      :title="info.foreign ? 'Máy đã có node cài theo cách khác' : 'node, npm, npx trong Terminal và SSH chạy bản này'"
+                      @click="useInShell(v.major)">
+                      Dùng trong Terminal
+                    </BaseButton>
+                  </td>
                   <td class="is-action">
                     <BaseButton size="sm" variant="ghost" :disabled="running || !!busy || v.projects.length > 0"
                       :title="v.projects.length ? 'Đang có project dùng bản này' : undefined" @click="uninstall(v)">
@@ -165,15 +188,22 @@ function onFinished(j: Job): void {
                   </td>
                 </tr>
                 <tr v-if="!info.installed.length">
-                  <td colspan="4" class="muted">Chưa cài bản nào.</td>
+                  <td colspan="5" class="muted">Chưa cài bản nào.</td>
                 </tr>
               </template>
-              <SkeletonRows v-else :cols="4" :rows="2" />
+              <SkeletonRows v-else :cols="5" :rows="2" />
             </tbody>
           </table>
         </div>
       </BaseCard>
       <p class="muted small">
+        <template v-if="info?.foreign">
+          Máy đã có <code>node</code> cài theo cách khác trong /usr/local/bin, nên panel không đặt node cho Terminal.
+        </template>
+        <template v-else>
+          Bản “Đang dùng” chạy khi gõ <code>node</code>, <code>npm</code>, <code>npx</code> trong Terminal hoặc SSH. Gói cài
+          bằng <code>npm install -g</code> nằm theo bản đó và mất khi cập nhật bản vá: nên cài gói vào từng project.
+        </template>
         Cập nhật trong cùng phiên bản lớn (ví dụ 24.23.0 → 24.24.0) là bản sửa lỗi và bảo mật: project dùng bản đó được khởi
         động lại để chạy bản mới, không phải cài lại thư viện.
       </p>

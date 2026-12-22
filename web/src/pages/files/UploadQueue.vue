@@ -4,7 +4,8 @@ import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import { bytes, pct } from '../../utils/format'
 import { shownPath } from './paths'
-import { clearFinished, dismiss, overwrite, overwriteAll, retry, uploads, type UploadItem } from './uploads'
+import UploadConflictDialog from './UploadConflictDialog.vue'
+import { clearFinished, dismiss, keepBoth, overwrite, overwriteAll, retry, skip, uploads, type UploadItem } from './uploads'
 
 // The upload queue: one line per file with its progress, and the question
 // "replace?" for names that are already taken.
@@ -70,7 +71,8 @@ function note(u: UploadItem): string {
           <span class="queue-actions">
             <template v-if="u.status === 'exists'">
               <BaseButton size="sm" @click="overwrite(u.id)">Ghi đè</BaseButton>
-              <BaseButton size="sm" variant="ghost" @click="dismiss(u.id)">Bỏ qua</BaseButton>
+              <BaseButton size="sm" @click="keepBoth(u.id)">Giữ cả hai</BaseButton>
+              <BaseButton size="sm" variant="ghost" @click="skip(u.id)">Bỏ qua</BaseButton>
             </template>
             <BaseButton v-else-if="u.status === 'error' || u.status === 'cancelled'" size="sm" @click="retry(u.id)">
               Thử lại
@@ -89,6 +91,7 @@ function note(u: UploadItem): string {
         </div>
       </li>
     </ul>
+    <UploadConflictDialog />
   </section>
 </template>
 

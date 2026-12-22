@@ -22,6 +22,9 @@ export interface UploadItem {
   error: string
   /** replace a file of the same name (set once the user agreed) */
   overwrite: boolean
+  /** "keep both": the name the file was picked with, and the number tried last */
+  base?: string
+  copy?: number
 }
 
 export const uploads = reactive<UploadItem[]>([])
@@ -86,6 +89,11 @@ async function send(item: UploadItem): Promise<void> {
   } catch (e) {
     if (isAbort(e)) {
       item.status = 'cancelled'
+    } else if (e instanceof ApiError && e.code === 'exists' && !item.overwrite && item.base && (item.copy ?? 0) < 50) {
+      // "keep both" and that name is taken too: the next number
+      item.copy = (item.copy ?? 0) + 1
+      item.name = numbered(item.base, item.copy)
+      item.status = 'queued'
     } else if (e instanceof ApiError && e.code === 'exists' && !item.overwrite) {
       // not a failure: the user decides whether to replace the file
       item.status = 'exists'
@@ -105,6 +113,29 @@ export function overwrite(id: number): void {
   item.overwrite = true
   item.status = 'queued'
   void pump()
+}
+
+/** "a.txt" → "a (2).txt"; a name without an extension, or a dotfile, gets the number at the end. */
+export function numbered(name: string, n: number): string {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`
+}
+
+/** Sends a held-back file under a new name ("a (1).txt"), keeping the existing one. */
+export function keepBoth(id: number): void {
+  const item = uploads.find((u) => u.id === id)
+  if (!item || item.status !== 'exists') return
+  item.base = item.base ?? item.name
+  item.copy = (item.copy ?? 0) + 1
+  item.name = numbered(item.base, item.copy)
+  item.status = 'queued'
+  void pump()
+}
+
+/** Drops a held-back file: the existing one stays. */
+export function skip(id: number): void {
+  const i = uploads.findIndex((u) => u.id === id && u.status === 'exists')
+  if (i >= 0) uploads.splice(i, 1)
 }
 
 export function overwriteAll(): void {

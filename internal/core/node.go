@@ -43,6 +43,7 @@ func (c *Core) nodeUsers(ctx context.Context) map[string][]string {
 
 func (c *Core) nodeInfo(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.NodeInfo, error) {
 	out := &rpc.NodeInfo{Dir: nodert.Dir, Installed: []rpc.NodeVersion{}, Available: []string{}, Job: c.jobs.Latest(nodeJobKey)}
+	out.Default, out.Foreign = c.node.Default()
 	av, err := c.node.Available(ctx)
 	if err != nil && !c.dev {
 		c.log.Warn("node versions", "err", err)
@@ -103,7 +104,18 @@ func (c *Core) nodeInstall(ctx context.Context, call *rpc.Call, req *rpc.NodeVer
 		return nil, rpc.Invalid("Node.js " + major + " đã được cài")
 	}
 	return c.startNodeJob(call, "install", major, "Cài Node.js "+major, func(ctx context.Context, log jobs.Log) error {
-		return c.node.Install(ctx, log, major)
+		if err := c.node.Install(ctx, log, major); err != nil {
+			return err
+		}
+		// The first version installed is the shell's node, npm and npx.
+		if def, foreign := c.node.Default(); def == "" && !foreign {
+			if err := c.node.SetDefault(major); err != nil {
+				log.Printf("Không đặt được Node.js %s cho Terminal: %v", major, err)
+			} else {
+				log.Printf("Terminal và SSH dùng Node.js %s: node, npm, npx trong %s", major, nodert.LinkDir)
+			}
+		}
+		return nil
 	})
 }
 
@@ -136,8 +148,40 @@ func (c *Core) nodeUninstall(ctx context.Context, call *rpc.Call, req *rpc.NodeV
 		return nil, rpc.Invalid("Node.js " + major + " đang được project " + strings.Join(users, ", ") + " dùng: đổi phiên bản hoặc xóa các project đó trước")
 	}
 	return c.startNodeJob(call, "uninstall", major, "Gỡ Node.js "+major, func(_ context.Context, log jobs.Log) error {
-		return c.node.Uninstall(log, major)
+		if err := c.node.Uninstall(log, major); err != nil {
+			return err
+		}
+		// The shell's node was this one: the newest left takes its place.
+		if def, _ := c.node.Default(); def == major {
+			next := ""
+			if left := c.node.Installed(); len(left) > 0 {
+				next = left[0].Major
+			}
+			if err := c.node.SetDefault(next); err != nil {
+				log.Printf("Không cập nhật được node của Terminal: %v", err)
+			}
+		}
+		return nil
 	})
+}
+
+// nodeDefault sets the version the server's shell runs as node, npm and npx
+// ("" removes the panel's links).
+func (c *Core) nodeDefault(ctx context.Context, call *rpc.Call, req *rpc.NodeVersionReq) (*rpc.NodeInfo, error) {
+	major := strings.TrimSpace(req.Version)
+	if major != "" && (!nodert.ValidMajor(major) || c.node.Full(major) == "") {
+		return nil, rpc.Invalid("Node.js " + major + " chưa được cài")
+	}
+	if err := c.node.SetDefault(major); err != nil {
+		c.record(ctx, call, "node.default", major, firstLineOf(err), false)
+		return nil, rpc.Invalid(err.Error())
+	}
+	what := "Terminal dùng Node.js " + major
+	if major == "" {
+		what = "bỏ node khỏi Terminal"
+	}
+	c.record(ctx, call, "node.default", major, what, true)
+	return c.nodeInfo(ctx, call, &rpc.Empty{})
 }
 
 // projectsNodeInstall installs a Node.js project's packages, then restarts

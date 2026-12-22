@@ -130,6 +130,41 @@ func TestInstall(t *testing.T) {
 	if exists(filepath.Join(m.Dir, "24", "share")) {
 		t.Error("man pages unpacked")
 	}
+	// The shell's node, npm and npx.
+	m.LinkDir = filepath.Join(t.TempDir(), "bin")
+	if d, f := m.Default(); d != "" || f {
+		t.Fatalf("default before: %q %v", d, f)
+	}
+	if err := m.SetDefault("24"); err != nil {
+		t.Fatal(err)
+	}
+	if d, f := m.Default(); d != "24" || f {
+		t.Fatalf("default: %q %v", d, f)
+	}
+	if b, err := os.ReadFile(filepath.Join(m.LinkDir, "npm")); err != nil || string(b) != "npm" {
+		t.Fatalf("npm through the link: %q %v", b, err)
+	}
+	if exists(filepath.Join(m.LinkDir, "corepack")) {
+		t.Error("a link to a program the release does not have")
+	}
+	if err := m.SetDefault("22"); err == nil {
+		t.Error("a version that is not installed became the default")
+	}
+	if err := m.SetDefault(""); err != nil || exists(filepath.Join(m.LinkDir, "node")) {
+		t.Fatalf("removing the links: %v", err)
+	}
+	// Someone else's node is never replaced.
+	_ = os.WriteFile(filepath.Join(m.LinkDir, "node"), []byte("theirs"), 0o755)
+	if d, f := m.Default(); d != "" || !f {
+		t.Fatalf("foreign: %q %v", d, f)
+	}
+	if err := m.SetDefault("24"); err == nil {
+		t.Error("someone else's node was replaced")
+	}
+	if b, _ := os.ReadFile(filepath.Join(m.LinkDir, "node")); string(b) != "theirs" {
+		t.Error("someone else's node changed")
+	}
+	_ = os.Remove(filepath.Join(m.LinkDir, "node"))
 	if err := m.Install(ctx, log, "22"); err == nil {
 		t.Error("a version nodejs.org does not list was installed")
 	}

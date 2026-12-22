@@ -78,7 +78,7 @@ type Manager struct {
 	Arch string
 	Dry  bool
 	// Replaceable in tests.
-	Dir, URL string
+	Dir, URL, LinkDir string
 
 	hc      *http.Client
 	mu      sync.Mutex
@@ -500,3 +500,87 @@ func unpack(archive, dest string) error {
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// ---- the version the server's shell uses ----
+
+// LinkDir is where the shell finds the default version's programs.
+const LinkDir = "/usr/local/bin"
+
+// tools are the programs linked into LinkDir.
+var tools = []string{"node", "npm", "npx", "corepack"}
+
+// linkTarget is where LinkDir's entry for a tool of a major version points:
+// through the version's link, so updates follow.
+func (m *Manager) linkTarget(major, tool string) string {
+	return filepath.Join(m.Dir, major, "bin", tool)
+}
+
+// Default is the major version the shell (the panel's Terminal, SSH) runs
+// as node, npm and npx: "" when there is none, or when LinkDir's node is not
+// the panel's (Foreign then says so).
+func (m *Manager) Default() (major string, foreign bool) {
+	p := filepath.Join(m.links(), "node")
+	target, err := os.Readlink(p)
+	if err != nil {
+		_, statErr := os.Lstat(p)
+		return "", statErr == nil // a real file: someone else's node
+	}
+	rel, err := filepath.Rel(m.Dir, target)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "", true
+	}
+	if mj, _, _ := strings.Cut(filepath.ToSlash(rel), "/"); ValidMajor(mj) {
+		return mj, false
+	}
+	return "", true
+}
+
+func (m *Manager) links() string {
+	if m.LinkDir != "" {
+		return m.LinkDir
+	}
+	return LinkDir
+}
+
+// SetDefault makes the shell run major's node, npm and npx ("" removes the
+// panel's links). Programs in LinkDir that are not the panel's are never
+// replaced.
+func (m *Manager) SetDefault(major string) error {
+	if major != "" && (!ValidMajor(major) || m.Full(major) == "") {
+		return fmt.Errorf("chưa cài Node.js %s", major)
+	}
+	if _, foreign := m.Default(); foreign {
+		return errors.New("máy đã có node cài theo cách khác trong " + m.links() + ": panel không thay nó")
+	}
+	if m.Dry {
+		return nil
+	}
+	if err := os.MkdirAll(m.links(), 0o755); err != nil {
+		return err
+	}
+	for _, t := range tools {
+		p := filepath.Join(m.links(), t)
+		if target, err := os.Readlink(p); err == nil {
+			if rel, err := filepath.Rel(m.Dir, target); err != nil || strings.HasPrefix(rel, "..") {
+				continue // someone else's link
+			}
+		} else if _, err := os.Lstat(p); err == nil {
+			continue // a real program of someone else's
+		}
+		if major == "" || !exists(m.linkTarget(major, t)) {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			continue
+		}
+		tmp := p + ".vpanel-new"
+		_ = os.Remove(tmp)
+		if err := os.Symlink(m.linkTarget(major, t), tmp); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, p); err != nil {
+			return err
+		}
+	}
+	return nil
+}

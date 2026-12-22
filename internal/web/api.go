@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -18,8 +19,11 @@ import (
 
 const (
 	maxJSONBody = 64 << 10
-	csrfHeader  = "X-Requested-With"
-	csrfValue   = "vpanel"
+	// maxFileWrite: a file saved from the editor (up to 2 MB, which JSON
+	// may write out several times longer).
+	maxFileWrite = 16 << 20
+	csrfHeader   = "X-Requested-With"
+	csrfValue    = "vpanel"
 	// gzipMin is the smallest reply worth compressing.
 	gzipMin = 1024
 )
@@ -102,13 +106,21 @@ func cleanHeader(v string, max int) string {
 
 // decodeBody reads a small JSON object into dst, rejecting unknown fields.
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	return decodeBodyMax(w, r, dst, maxJSONBody)
+}
+
+func decodeBodyMax(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
 	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if ct != "application/json" {
 		return rpc.Invalid("Yêu cầu phải ở dạng JSON")
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
+		var big *http.MaxBytesError
+		if errors.As(err, &big) {
+			return rpc.Invalid(fmt.Sprintf("Dữ liệu gửi lên quá lớn (tối đa %d KB)", limit>>10))
+		}
 		return rpc.Invalid("Dữ liệu gửi lên không hợp lệ")
 	}
 	if _, err := dec.Token(); err != io.EOF {
@@ -123,9 +135,14 @@ type ticketCarrier interface{ TakeTicket() string }
 // into its type here (so malformed input never reaches the root tier) and
 // the reply is relayed untouched.
 func post[Req any](s *Server, method string) http.HandlerFunc {
+	return postMax[Req](s, method, maxJSONBody)
+}
+
+// postMax is post with a larger body allowed.
+func postMax[Req any](s *Server, method string, limit int64) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		req := new(Req)
-		if err := decodeBody(w, r, req); err != nil {
+		if err := decodeBodyMax(w, r, req, limit); err != nil {
 			s.writeError(w, err)
 			return
 		}
@@ -510,6 +527,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/node/install", post[rpc.NodeVersionReq](s, rpc.MNodeInstall))
 	mux.Handle("POST /api/node/upgrade", post[rpc.NodeVersionReq](s, rpc.MNodeUpgrade))
 	mux.Handle("POST /api/node/uninstall", post[rpc.NodeVersionReq](s, rpc.MNodeUninstall))
+	mux.Handle("POST /api/node/default", post[rpc.NodeVersionReq](s, rpc.MNodeDefault))
 	mux.Handle("GET /api/python", get(s, rpc.MPython))
 	mux.Handle("POST /api/python/install", post[rpc.PythonVersionReq](s, rpc.MPythonInstall))
 	mux.Handle("POST /api/python/upgrade", post[rpc.PythonVersionReq](s, rpc.MPythonUpgrade))
@@ -602,7 +620,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/files/trash", get(s, rpc.MFilesTrash))
 	mux.Handle("GET /api/files/download", http.HandlerFunc(s.fileDownload))
 	mux.Handle("PUT /api/files/upload", http.HandlerFunc(s.fileUpload))
-	mux.Handle("POST /api/files/write", post[rpc.FileWriteReq](s, rpc.MFilesWrite))
+	mux.Handle("POST /api/files/write", postMax[rpc.FileWriteReq](s, rpc.MFilesWrite, maxFileWrite))
 	mux.Handle("POST /api/files/mkdir", post[rpc.FilePathReq](s, rpc.MFilesMkdir))
 	mux.Handle("POST /api/files/rename", post[rpc.FileRenameReq](s, rpc.MFilesRename))
 	mux.Handle("POST /api/files/copy", post[rpc.FileTransferReq](s, rpc.MFilesCopy))

@@ -952,7 +952,10 @@ J="$(papi POST /api/node/install '{"version":"24"}' | job_id)"
 job_ok "Node.js 24 is installed by the panel" "$J"
 expect "and listed"                                '"major":"24"' "$(papi GET /api/node)"
 check  "in the panel's own folder"                 vsh '/opt/vpanel/node/24/bin/node --version | grep -q ^v24.'
-refute "without putting node on the PATH"          vsh 'ls /usr/bin/node /usr/local/bin/node'
+refute "nor in place of Ubuntu's"                  vsh 'ls /usr/bin/node'
+expect "the shell runs it as node and npm"         "/opt/vpanel/node/24/bin/node" "$(vsh 'readlink /usr/local/bin/node; bash -lc "npm --version" >/dev/null && echo npm-ok')"
+check  "npm works in the shell"                    vsh 'bash -lc "npm --version && npx --version"'
+expect "the page says which version the shell uses" '"default":"24"' "$(papi GET /api/node)"
 # A built app with one package; "start" as an npm script, listening where
 # HOST and PORT say.
 vsh 'mkdir -p /www/wwwroot/nodeapp && cd /www/wwwroot/nodeapp && cat > server.js <<EOF

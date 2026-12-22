@@ -28,7 +28,7 @@ const (
 	// termDeadline: how long a silent browser is given before the terminal
 	// is closed.
 	termPing     = 30 * time.Second
-	termDeadline = 75 * time.Second
+	termDeadline = 75 * time.Second // three unanswered pings
 )
 
 // sameOrigin reports whether a websocket request comes from a page of this
@@ -137,9 +137,10 @@ func (s *Server) relayTerminal(ws *wsConn, core net.Conn) string {
 			}
 		}
 	}()
+	// The pongs keep it open: someone reading a long output types nothing.
+	ws.SetIdle(termDeadline)
 	go func() {
 		for {
-			_ = ws.SetReadDeadline(time.Now().Add(termDeadline))
 			msg, err := ws.ReadBinary()
 			if err != nil {
 				done <- "browser"

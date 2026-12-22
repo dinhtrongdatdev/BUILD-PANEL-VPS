@@ -165,6 +165,17 @@ function project(p: Project): Project {
   return p
 }
 
+function nodeInfo(r: NodeInfo): NodeInfo {
+  return {
+    dir: r.dir || '',
+    default: r.default || '',
+    foreign: !!r.foreign,
+    installed: list(r.installed).map((v) => ({ ...v, upgrade: v.upgrade || '', projects: list(v.projects) })),
+    available: list(r.available),
+    job: r.job ?? null,
+  }
+}
+
 function trafficSite<T extends TrafficSite>(s: T): T {
   s.series = list(s.series)
   s.err5 = list(s.err5)
@@ -753,14 +764,10 @@ export const api = {
   /** Node.js projects: installs the packages (a job), then restarts it. */
   projectNodeInstall: (name: string) => post<JobStartResp>(projectUrl(name, '/node-install')),
   node: async (opts?: RequestOptions): Promise<NodeInfo> => {
-    const r = await get<NodeInfo>('/api/node', undefined, opts)
-    return {
-      dir: r.dir || '',
-      installed: list(r.installed).map((v) => ({ ...v, upgrade: v.upgrade || '', projects: list(v.projects) })),
-      available: list(r.available),
-      job: r.job ?? null,
-    }
+    return nodeInfo(await get<NodeInfo>('/api/node', undefined, opts))
   },
+  /** The version the Terminal runs as node, npm and npx ("" removes it). */
+  setNodeDefault: async (version: string) => nodeInfo(await post<NodeInfo>('/api/node/default', { version })),
   /** `version` is a major version ("24"); each answers with a job. Uninstalling needs 2FA. */
   installNode: (version: string) => post<JobStartResp>('/api/node/install', { version }),
   upgradeNode: (version: string) => post<JobStartResp>('/api/node/upgrade', { version }),

@@ -44,6 +44,9 @@ type wsConn struct {
 	conn   net.Conn
 	br     *bufio.Reader
 	maxMsg int
+	// idle: how long the browser may stay silent; every frame from it,
+	// a pong included, gives it that long again (0 = no limit).
+	idle time.Duration
 
 	wmu    sync.Mutex
 	closed bool
@@ -151,8 +154,15 @@ func (c *wsConn) Close(code int, reason string) {
 	_ = c.conn.Close()
 }
 
-// SetReadDeadline bounds the wait for the next frame.
-func (c *wsConn) SetReadDeadline(t time.Time) error { return c.conn.SetReadDeadline(t) }
+// SetIdle sets how long the browser may stay silent from now on. Any frame
+// counts, so a browser that answers the pings stays connected while nobody
+// types.
+func (c *wsConn) SetIdle(d time.Duration) {
+	c.idle = d
+	if d > 0 {
+		_ = c.conn.SetReadDeadline(time.Now().Add(d))
+	}
+}
 
 // ReadBinary returns the next binary message. Pings are answered and pongs
 // skipped on the way. A close from the browser, or a message that breaks
@@ -162,6 +172,9 @@ func (c *wsConn) ReadBinary() ([]byte, error) {
 	inMsg := false
 	for {
 		fin, op, p, err := c.readFrame()
+		if err == nil && c.idle > 0 {
+			_ = c.conn.SetReadDeadline(time.Now().Add(c.idle))
+		}
 		if err != nil {
 			code := wsCloseProtocol
 			if errors.Is(err, errWSTooBig) {
