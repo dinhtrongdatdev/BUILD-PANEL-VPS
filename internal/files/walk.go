@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"vpanel/internal/rpc"
 )
@@ -204,6 +205,20 @@ func (m *Manager) openRegular(rel string) (*os.File, fs.FileInfo, error) {
 		return nil, nil, errNotRegular
 	}
 	return f, st, nil
+}
+
+// openSeen opens the regular file met on a walk for reading, provided it is
+// still that file. A pipe put in its place does not make the open wait.
+func openSeen(n node) (*os.File, error) {
+	f, err := n.dir.OpenFile(n.name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := f.Stat(); err != nil || !os.SameFile(n.info, st) {
+		f.Close()
+		return nil, errNotRegular
+	}
+	return f, nil
 }
 
 // node is one entry met on a walk.

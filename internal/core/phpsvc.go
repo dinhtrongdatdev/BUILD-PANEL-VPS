@@ -479,6 +479,7 @@ func (c *Core) sitesPHPAction(ctx context.Context, call *rpc.Call, req *rpc.Site
 	switch req.Action {
 	case "restart":
 		err = c.php.Action(ctx, r.s.Name, "restart")
+		c.uploads.again(r.s.Name)
 		c.record(ctx, call, "site.php_restart", r.s.Name, "", err == nil)
 		if err != nil {
 			return nil, rpc.Invalid("PHP của website không khởi động lại được: " + firstLineOf(err))
@@ -528,6 +529,7 @@ func (c *Core) sitesFixPerms(ctx context.Context, call *rpc.Call, req *rpc.SiteN
 	siteMu.Lock()
 	err = c.applySitePHP(ctx, r.s, true)
 	siteMu.Unlock()
+	c.uploads.again(r.s.Name)
 	c.record(ctx, call, "site.fix_perms", r.s.Name, phprt.UserName(r.s.Name), err == nil)
 	if err != nil {
 		return nil, rpc.Invalid(err.Error())

@@ -85,6 +85,19 @@ func TestProblems(t *testing.T) {
 			s.Apps = []AppWatch{{Name: "shop", WrongPort: []string{"8081"}, ConfigPort: 8082}}
 		}, "sec:app:shop", Warn},
 		{"quiet project", func(s *Snapshot) { s.Apps = []AppWatch{{Name: "shop", Outbound: 3, OutboundIPs: 2, CPUPct: 12}} }, "sec:app:shop", OK},
+		{"Cloudflare only, domain elsewhere", func(s *Snapshot) {
+			s.Cloudflare = []CloudflareWatch{{Site: "shop", Domain: "shop.vn", Direct: []string{"shop.vn"}}}
+		}, "web:cloudflare:shop", Crit},
+		{"quiet PHP website", func(s *Snapshot) { s.PHPSites = []PHPWatch{{Site: "blog", Outbound: 4, OutboundIPs: 3, MailIPs: 1}} }, "sec:php:blog", OK},
+		{"PHP website with too many files", func(s *Snapshot) { s.PHPSites = []PHPWatch{{Site: "blog", Partial: true}} }, "sec:php:blog", OK},
+		{"PHP in an upload folder", func(s *Snapshot) {
+			s.PHPSites = []PHPWatch{{Site: "blog", Uploads: []string{"/www/wwwroot/blog/uploads/x.php"}, UploadsAll: 1}}
+		}, "sec:php:blog", Warn},
+		{"PHP website runs a shell", func(s *Snapshot) { s.PHPSites = []PHPWatch{{Site: "blog", Strangers: []string{"sh"}, MailIPs: 40}} }, "sec:php:blog", Crit},
+		{"PHP website opens a port", func(s *Snapshot) { s.PHPSites = []PHPWatch{{Site: "blog", Ports: []string{"5566"}}} }, "sec:php:blog", Crit},
+		{"PHP website mines", func(s *Snapshot) { s.PHPSites = []PHPWatch{{Site: "blog", Mining: []string{"1.2.3.4:3333"}}} }, "sec:php:blog", Crit},
+		{"PHP website sends spam", func(s *Snapshot) { s.PHPSites = []PHPWatch{{Site: "blog", MailIPs: 25}} }, "sec:php:blog", Warn},
+		{"PHP website scans", func(s *Snapshot) { s.PHPSites = []PHPWatch{{Site: "blog", OutboundIPs: 150}} }, "sec:php:blog", Warn},
 		{"DB refused connections", func(s *Snapshot) { s.MariaDB.RefusedConns = 3 }, "mdb:conns", Crit},
 		{"DB connections high", func(s *Snapshot) { s.MariaDB.Conns = 85 }, "mdb:conns", Warn},
 		{"DB password guessing", func(s *Snapshot) { s.MariaDB.DeniedLogins = 40 }, "mdb:auth", Warn},

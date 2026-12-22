@@ -135,6 +135,9 @@ func (c *Core) renderPanelSite(ctx context.Context, r siteRow) (string, error) {
 		CustomServer: r.ng.Server, CustomLocation: r.ng.Location}
 	rule := c.siteRate(ctx, r.s.Name)
 	ns.RateLimit, ns.RateBurst = rule.Rate, rule.Burst
+	ns.CloudflareOnly = c.siteCloudflare(ctx, r.s.Name)
+	apis := c.siteAPIs(ctx, r.s.Name)
+	ns.APIRules, ns.OthersMax = apis.Rules, apis.Others
 	if ns.Custom, err = c.customNginx(ctx, r.s.Name); err != nil {
 		return "", err
 	}
@@ -299,7 +302,8 @@ func (c *Core) siteView(ctx context.Context, r siteRow) rpc.Site {
 // siteViewWith is siteView with the state of the website's php-fpm (PHP
 // websites) already read.
 func (c *Core) siteViewWith(ctx context.Context, r siteRow, use unitUse) rpc.Site {
-	v := rpc.Site{SiteSettings: r.s, CreatedAt: r.created, Cert: r.cert, RateLimit: c.siteRate(ctx, r.s.Name)}
+	v := rpc.Site{SiteSettings: r.s, CreatedAt: r.created, Cert: r.cert, RateLimit: c.siteRate(ctx, r.s.Name),
+		CloudflareOnly: c.siteCloudflare(ctx, r.s.Name)}
 	v.Target, _ = c.siteTarget(ctx, r.s)
 	if v.Domains == nil {
 		v.Domains = []string{}
@@ -542,7 +546,9 @@ func (c *Core) sitesDelete(ctx context.Context, call *rpc.Call, req *rpc.SiteDel
 		return nil, err
 	}
 	_, _ = c.db.ExecContext(ctx, "DELETE FROM site_nginx_history WHERE site = ?", r.s.Name)
-	_, _ = c.db.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", rateKey(r.s.Name))
+	_, _ = c.db.ExecContext(ctx, "DELETE FROM settings WHERE key IN (?, ?, ?)",
+		rateKey(r.s.Name), cloudflareKey(r.s.Name), apiKey(r.s.Name))
+	c.cf.set(r.s.Name, nil)
 	detail := "giữ thư mục"
 	if req.DeleteFiles {
 		detail = "chuyển thư mục vào thùng rác"

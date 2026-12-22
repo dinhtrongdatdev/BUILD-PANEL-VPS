@@ -160,7 +160,11 @@ func parseRefusal(line string, loc *time.Location) (time.Time, string, bool) {
 // (the end of the log, read when the panel starts) are not counted.
 func (c *Core) countRefusals(ctx context.Context, r siteRow, rule rpc.SiteRateLimit, now time.Time) {
 	var over []string
+	zone := `by zone "` + nginx.RateZone(r.s.Name) + `"`
 	_ = c.follow.Read(nginx.ErrorLog(r.s.Name), func(line string) {
+		if !strings.Contains(line, zone) {
+			return // refused by the limit of one API, which bans nobody
+		}
 		at, ip, ok := parseRefusal(line, time.Local)
 		if !ok || rule.BanAfter <= 0 || now.Sub(at) > 2*time.Minute {
 			return

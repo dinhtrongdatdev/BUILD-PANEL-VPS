@@ -657,6 +657,22 @@ expect "the limit is switched off"                 '"done":1' "$(papi POST /api/
 refute "and gone from nginx"                       vsh 'grep -q limit_req /etc/nginx/vpanel/site-vpanel-test.conf'
 vsh 'echo probe-ok > /var/lib/vpanel-acme/.well-known/acme-challenge/probe-123'
 expect "ACME challenge files reach the CA"         "probe-ok" "$(vsh "curl -s -m 5 -H 'Host: site.vpanel.test' http://127.0.0.1/.well-known/acme-challenge/probe-123")"
+# Visitors from Cloudflare only. The domain leads to one of its addresses in
+# /etc/hosts; the other machine connects to the VPS directly.
+direct() { att "curl -s -o /dev/null -w '%{http_code}' -m 5 -H 'Host: site.vpanel.test' http://$IP$1"; }
+expect "Cloudflare-only is refused while DNS leads elsewhere" '"done":0' "$(papi POST /api/sites/cloudflare '{"names":["site-vpanel-test"],"on":true}')"
+vsh 'echo "104.16.1.1 site.vpanel.test www.site.vpanel.test" >> /etc/hosts'
+sleep 6   # Go reads /etc/hosts again after five seconds
+expect "it is switched on once DNS leads to Cloudflare" '"done":1' "$(papi POST /api/sites/cloudflare '{"names":["site-vpanel-test"],"on":true}')"
+expect "a direct connection gets no answer"        "000" "$(direct /)"
+expect "nor with a forged Cloudflare header"       "000" "$(att "curl -s -o /dev/null -w '%{http_code}' -m 5 -H 'Host: site.vpanel.test' -H 'CF-Connecting-IP: 104.16.1.1' http://$IP/")"
+expect "nor by a path that looks like the CA's"    "000" "$(att "curl -s --path-as-is -o /dev/null -w '%{http_code}' -m 5 -H 'Host: site.vpanel.test' http://$IP/.well-known/acme-challenge/../../")"
+expect "Let's Encrypt still gets in"               "200" "$(direct /.well-known/acme-challenge/probe-123)"
+expect "and this server itself"                    "200" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: site.vpanel.test' http://127.0.0.1/")"
+expect "the website shows it"                      '"cloudflare_only":true' "$(papi GET /api/sites/site-vpanel-test)"
+expect "it is switched off"                        '"done":1' "$(papi POST /api/sites/cloudflare '{"names":["site-vpanel-test"],"on":false}')"
+expect "and direct visitors are back"              "200" "$(direct /)"
+vsh 'grep -v "104.16.1.1 site.vpanel.test" /etc/hosts > /tmp/hosts; cat /tmp/hosts > /etc/hosts'
 expect "hidden files are not served"               "403" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: site.vpanel.test' http://127.0.0.1/.env")"
 P="$(papi POST /api/sites '{"name":"app","domains":["app.vpanel.test"],"kind":"project","project":"demo","streaming":true}')"
 expect "a Go project gets a domain"                '"target":"http://127.0.0.1:8090"' "$P"
@@ -666,6 +682,36 @@ expect "nor in a folder, however they are written" "403" "$(vsh "curl -s -m 5 -o
 papi POST /api/sites/app '{"domains":["app.vpanel.test"],"kind":"project","project":"demo","streaming":true,"allow_hidden":true}' >/dev/null
 refute "unless the website lets them through"      vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: app.vpanel.test' http://127.0.0.1/.env | grep -q 403"
 papi POST /api/sites/app '{"domains":["app.vpanel.test"],"kind":"project","project":"demo","streaming":true}' >/dev/null
+# Levels of single APIs.
+rule() { papi POST /api/sites/api-rule "{\"name\":\"app\",\"path\":\"$1\",$2}"; }
+apis() { papi GET '/api/traffic/apis?name=app&window=5'; }
+code() { vsh "curl -s -m 9 -o /dev/null -w '%{http_code}' -H 'Host: app.vpanel.test' http://127.0.0.1$1"; }
+papi elevate >/dev/null
+absent "one API is limited for each address"       '"code"' "$(rule '/api/user/*' '"level":"limit","per_min":6')"
+F="$(vsh "for i in \$(seq 1 40); do curl -s -o /dev/null -w '%{http_code} ' -H 'Host: app.vpanel.test' http://127.0.0.1/api/user/\$i; done")"
+expect "it answers at first"                       "200 200" "$F"
+expect "and refuses what comes too fast"           "429 429" "$F"
+expect "however the path is written"               "429" "$(code /API//User/9/)"
+expect "other APIs do not notice"                  "200" "$(code /api/other)"
+for _ in $(seq 1 30); do A="$(apis)"; [[ "$A" == *'"path":"/api/user/*"'* ]] && break; sleep 2; done
+expect "the panel counts it as one API"            '"path":"/api/user/*"' "$A"
+expect "with its level"                            '"level":"limit","per_min":6' "$A"
+rule '/api/user/*' '"level":""' >/dev/null
+rule /slow '"level":"limit","conns":2' >/dev/null
+sleep 2   # nginx's old workers let go of the port
+F="$(vsh "seq 1 6 | xargs -P 6 -I{} curl -s -m 9 -o /dev/null -w '%{http_code}\\n' -H 'Host: app.vpanel.test' http://127.0.0.1/slow | sort | uniq -c | tr -s ' ' | tr '\\n' ';'")"
+expect "two at once are answered"                  " 2 200;" "$F"
+expect "and the other four refused"                " 4 429;" "$F"
+rule /slow '"level":""' >/dev/null
+rule /api/pay '"level":"first","others":3' >/dev/null
+sleep 2
+vsh "for i in 1 2 3; do curl -s -m 9 -o /dev/null -H 'Host: app.vpanel.test' http://127.0.0.1/slow & done; sleep 1
+     for p in api/other api/pay a.css; do curl -s -m 5 -o /dev/null -w \"\$p=%{http_code} \" -H 'Host: app.vpanel.test' http://127.0.0.1/\$p; done; wait" > /tmp/prio.txt
+expect "a busy website holds back the rest"        "api/other=429" "$(cat /tmp/prio.txt)"
+expect "while the API that comes first gets in"    "api/pay=200" "$(cat /tmp/prio.txt)"
+expect "and files are not held back"               "a.css=200" "$(cat /tmp/prio.txt)"
+rule /api/pay '"level":""' >/dev/null
+refute "without levels nothing is left in nginx"   vsh 'grep -qE "limit_(conn|req)" /etc/nginx/vpanel/app.conf'
 expect "a broken upstream is refused"              '"code":"invalid"' "$(papi POST /api/sites '{"domains":["x.vpanel.test"],"kind":"proxy","upstream":"http://a.com;evil"}')"
 expect "a domain can belong to one site only"      '"code":"invalid"' "$(papi POST /api/sites '{"domains":["app.vpanel.test"],"kind":"static"}')"
 
@@ -837,6 +883,26 @@ expect "PHP changes are audited"                   'php.install' "$audit"
 expect "extensions too"                            'php.extension' "$audit"
 
 # ---------------------------------------------------------------------------
+step "A PHP website that gets hacked"
+health_has() { # health_has <text>: wait for the health page to show it (it re-checks every 30-60 s)
+  for _ in $(seq 1 25); do
+    H="$(papi GET /api/health 2>/dev/null)"
+    grep -qF -- "$1" <<<"$H" && return 0
+    sleep 5
+  done
+  return 1
+}
+check  "the shell in its upload folder is reported" health_has "file PHP trong thư mục upload: $DA/uploads/shell.php"
+vsh "echo '<?php // Silence is golden.' > $DA/uploads/index.php; rm $DA/uploads/shell.php"
+papi POST "/api/sites/$A/fix-perms" >/dev/null
+check  "and no more once it is deleted"             health_has "\"key\":\"sec:php:$A\",\"group\":\"security\",\"where\":\"Website php-a.vpanel.test\",\"title\":\"Không có dấu hiệu bất thường\",\"level\":\"ok\""
+vsh "echo '<?php \$s = stream_socket_server(\"tcp://127.0.0.1:5566\"); echo \$s ? \"open\" : \"no\"; for (\$i = 0; \$i < 55; \$i++) sleep(1);' > $DA/door.php; chown web-$A: $DA/door.php"
+vsh "systemd-run --quiet curl -s -m 200 -H 'Host: php-a.vpanel.test' 'http://127.0.0.1/door.php?[1-3]'"
+check  "a port it opens is reported"                health_has "mở port: 5566"
+expect "the incident is in the log"                 "\"key\":\"sec:php:$A\"" "$(papi GET '/api/health/incidents?limit=50')"
+vsh "rm -f $DA/door.php"
+
+# ---------------------------------------------------------------------------
 step "A project that gets hacked"
 # Its own Redis user: only its own keys, no wiping, no listing.
 papi elevate >/dev/null
@@ -858,14 +924,6 @@ expect "the user survives a Redis restart"         "OK" "$(rc SET demo:k 2)"
 absent "its password is not in Redis's config"     "$DPW" "$(vsh 'cat /etc/redis/vpanel.conf /etc/valkey/vpanel.conf 2>/dev/null')"
 
 # What a taken-over project does shows up on the health page.
-health_has() { # health_has <text>: wait for the health page to show it (it re-checks every 30-60 s)
-  for _ in $(seq 1 25); do
-    H="$(papi GET /api/health 2>/dev/null)"
-    grep -qF -- "$1" <<<"$H" && return 0
-    sleep 5
-  done
-  return 1
-}
 check  "a clean project shows no sign"              health_has '"key":"sec:app:demo","group":"security","where":"Project demo","title":"Không có dấu hiệu bất thường","level":"ok"'
 expect "the app starts another program"            "ok" "$(app /spawn)"
 expect "and opens a backdoor port"                 "ok" "$(app '/listen?port=4444')"

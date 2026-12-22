@@ -151,7 +151,7 @@ func TestEveryPrivilegedMethodNeedsASession(t *testing.T) {
 		rpc.MGuardSettings, rpc.MGuardSettingsSet,
 		rpc.MRedisUsers, rpc.MRedisUserSet, rpc.MRedisUserDelete,
 		rpc.MSysUpdates, rpc.MSysUpdatesCheck, rpc.MSysUpgrade, rpc.MSysUpgradeLog, rpc.MSysReboot, rpc.MSysRebootCancel,
-		rpc.MSitesList, rpc.MSitesGet, rpc.MSitesCreate, rpc.MSitesUpdate, rpc.MSitesDelete, rpc.MSitesSSL, rpc.MSitesLogs, rpc.MSitesCheck,
+		rpc.MSitesList, rpc.MSitesGet, rpc.MSitesCreate, rpc.MSitesUpdate, rpc.MSitesDelete, rpc.MSitesSSL, rpc.MSitesLogs, rpc.MSitesCheck, rpc.MSitesCloudflare, rpc.MSitesAPIRule, rpc.MTrafficAPIs,
 		rpc.MServiceLogs, rpc.MServiceConfig, rpc.MServiceConfigSet, rpc.MServiceUninstall,
 		rpc.MPMA, rpc.MPMAInstall, rpc.MPMASettings, rpc.MPMAUninstall,
 		rpc.MTermOpen, rpc.MTermList, rpc.MTermClose,

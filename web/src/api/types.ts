@@ -1515,6 +1515,64 @@ export interface Site extends SiteSettings {
   php_state?: SitePhp | null
   /** set apart from the settings (POST /api/sites/rate-limit) */
   rate_limit: SiteRateLimit
+  /** refuses visitors who do not come through Cloudflare (POST /api/sites/cloudflare) */
+  cloudflare_only: boolean
+}
+
+/** "first": the rest of the website is held back so that this API finds room */
+export type ApiLevel = '' | 'first' | 'limit'
+
+/** One API ("/api/user/*") over the window. `load`: its part (0-1) of the time spent answering;
+ * `at_once`: requests being answered at a time; `s4` leaves out the refused ones (`s429`). */
+export interface TrafficApi {
+  path: string
+  n: number
+  s4: number
+  s5: number
+  s429: number
+  /** -1 = unknown */
+  avg_ms: number
+  load: number
+  at_once: number
+  level: ApiLevel
+  per_min: number
+  conns: number
+}
+
+export interface TrafficApis {
+  window: number
+  apis: TrafficApi[]
+  /** requests to APIs not listed */
+  other: number
+  /** requests at once left to the rest while an API comes first (0 = none does) */
+  others: number
+  others_default: number
+  /** the website has its own nginx file: no level can be set */
+  locked: boolean
+}
+
+/** 0 = not limited; `others` with level "first" only */
+export interface SiteApiReq {
+  name: string
+  path: string
+  level: ApiLevel
+  per_min: number
+  conns: number
+  others: number
+}
+
+/** a domain that does not go through Cloudflare; `addresses` is where it leads ([] = nowhere) */
+export interface CloudflareProblem {
+  site: string
+  domain: string
+  addresses: string[]
+}
+
+/** `problems`: websites left as they were; `skipped`: websites with their own nginx file */
+export interface SiteCloudflareResp {
+  done: number
+  skipped: number
+  problems: CloudflareProblem[]
 }
 
 /** 429 for an address over `rate` requests per second (0 = no limit), `burst` let through at once;

@@ -183,6 +183,8 @@ type Site struct {
 	Kind     string
 	Root     string // static
 	Upstream string // proxy, project: http(s)://host[:port][/path]
+	// CloudflareOnly refuses visitors who connect to this server directly.
+	CloudflareOnly bool
 	// HTTPS: a certificate is in CertDir/<Name>. ForceHTTPS redirects
 	// plain HTTP (except ACME challenges); HSTS adds the header.
 	HTTPS      bool
@@ -212,6 +214,10 @@ type Site struct {
 	// get 429. A page with its images and scripts is many requests.
 	RateLimit int
 	RateBurst int
+	// APIRules limit single APIs or keep room for them (apilimit.go);
+	// OthersMax is how many requests at once the rest gets then.
+	APIRules  []APIRule
+	OthersMax int
 	// Custom are the customers' own names added through the API (served
 	// like Domains, not counted in their limit). One with HasCert gets its
 	// own HTTPS server with the certificate in CustomCertDir(name).
@@ -416,7 +422,7 @@ func (s Site) Normalize() (Site, error) {
 	if !s.HTTPS {
 		s.ForceHTTPS, s.HSTS = false, false
 	}
-	return s, nil
+	return s.checkAPIRules()
 }
 
 // NormalizeNoExec checks the extra folders where PHP must not run
@@ -575,13 +581,25 @@ func RenderSite(s Site, o Options) (string, error) {
 		}
 		w("\t}")
 		w("\t# Static files: cached by browsers for 30 days, not logged.")
-		w("\tlocation ~* \\.(?:css|js|mjs|map|jpe?g|png|gif|webp|avif|ico|svg|woff2?|ttf|otf|eot|mp4|webm|mp3|ogg|pdf|txt|xml)$ {")
+		w("\tlocation ~* \\.(?:%s)$ {", AssetExts)
 		w("\t\texpires 30d;")
 		w("\t\taccess_log off;")
 		w("\t\ttry_files $uri /index.php$is_args$args;")
 		w("\t}")
 	}
+	// direct closes the connection of whoever did not come through
+	// Cloudflare. Server-level, so it goes before every location; the
+	// variable is TrafficConf's.
+	direct := func() {
+		if s.CloudflareOnly {
+			w("\t# Visitors from Cloudflare only: a direct connection gets no answer.")
+			w("\tif ($vpanel_direct) {")
+			w("\t\treturn 444;")
+			w("\t}")
+		}
+	}
 	content := func() {
+		s.apiLimits(w)
 		custom(s.CustomServer, "\t")
 		if s.MaxBodyMB > 0 {
 			w("\tclient_max_body_size %dm;", s.MaxBodyMB)
@@ -644,6 +662,7 @@ func RenderSite(s Site, o Options) (string, error) {
 		// 10 MB holds about 160 000 addresses.
 		w("limit_req_zone $binary_remote_addr zone=%s:10m rate=%dr/s;", RateZone(s.Name), s.RateLimit)
 	}
+	s.apiZones(w)
 	if s.Kind == KindPHP && s.FastCGICache {
 		w("fastcgi_cache_path %s/%s levels=1:2 keys_zone=%s:16m max_size=1024m inactive=%dm use_temp_path=off;",
 			CacheDir, s.Name, zoneName(s.Name), max(60, s.CacheMinutes*2))
@@ -666,6 +685,7 @@ func RenderSite(s Site, o Options) (string, error) {
 	}
 	w("\tserver_name %s;", names80)
 	logs()
+	direct()
 	acme()
 	if s.HTTPS && s.ForceHTTPS {
 		w("\tlocation / {")
@@ -697,6 +717,7 @@ func RenderSite(s Site, o Options) (string, error) {
 			w("\tadd_header Strict-Transport-Security \"max-age=31536000\" always;")
 		}
 		logs()
+		direct()
 		acme()
 		content()
 		w("}")

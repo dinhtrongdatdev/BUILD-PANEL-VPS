@@ -117,6 +117,8 @@ type Snapshot struct {
 	Security    Security
 	// Apps are what each Go project is doing, for signs of a takeover.
 	Apps []AppWatch
+	// PHPSites is the same for each PHP website.
+	PHPSites []PHPWatch
 	// Traffic: the websites that received requests in the last minutes;
 	// nil when nginx is not there.
 	Traffic []TrafficWatch
@@ -124,6 +126,9 @@ type Snapshot struct {
 	SecurityUpdates int
 	// Certs are the websites' certificates.
 	Certs []Cert
+	// Cloudflare: websites that take visitors from Cloudflare only while
+	// some of their domains do not go through it.
+	Cloudflare []CloudflareWatch
 	// Tasks are the enabled scheduled tasks.
 	Tasks []TaskWatch
 	// PanelUpdate is a newer release's tag; PanelUpdateFailed what went
@@ -261,6 +266,99 @@ func appCheck(a AppWatch) rpc.HealthCheck {
 	return c
 }
 
+// PHPWatch is what a PHP website was seen doing.
+type PHPWatch struct {
+	Site        string
+	Domain      string
+	Strangers   []string // programs besides php-fpm running as the website
+	Ports       []string // TCP ports it listens on: php-fpm itself has none
+	Mining      []string // connections to ports mining pools use
+	Outbound    int      // established connections to other machines
+	OutboundIPs int      // distinct addresses among them
+	MailIPs     int      // mail servers it is connected to directly (port 25)
+	Uploads     []string // PHP files in the upload folders, the first ones
+	UploadsAll  int      // how many there are
+	Partial     bool     // too many files: not all were looked at
+}
+
+func phpCheck(p PHPWatch) rpc.HealthCheck {
+	c := rpc.HealthCheck{Key: "sec:php:" + p.Site, Group: "security", Where: "Website " + p.Domain,
+		Title: "Không có dấu hiệu bất thường", Link: "/websites/" + p.Site}
+	var signs []string
+	sign := func(level, text string) {
+		c.Level = maxLevel(c.Level, level)
+		signs = append(signs, text)
+	}
+	if len(p.Strangers) > 0 {
+		sign(Crit, "đang chạy chương trình khác: "+strings.Join(p.Strangers, ", "))
+	}
+	if len(p.Ports) > 0 {
+		sign(Crit, "mở port: "+strings.Join(p.Ports, ", "))
+	}
+	if len(p.Mining) > 0 {
+		sign(Crit, "kết nối tới port của pool đào coin: "+strings.Join(p.Mining, ", "))
+	}
+	if p.MailIPs >= 10 {
+		sign(Warn, fmt.Sprintf("gửi thư thẳng tới %d máy chủ mail", p.MailIPs))
+	}
+	if p.Outbound >= 300 || p.OutboundIPs >= 100 {
+		sign(Warn, fmt.Sprintf("%d kết nối ra ngoài tới %d địa chỉ", p.Outbound, p.OutboundIPs))
+	}
+	running := len(signs) > 0
+	if len(p.Uploads) > 0 {
+		show := p.Uploads
+		if len(show) > 3 {
+			show = show[:3]
+		}
+		text := fmt.Sprintf("%d file PHP trong thư mục upload: %s", max(p.UploadsAll, len(p.Uploads)), strings.Join(show, ", "))
+		if n := max(p.UploadsAll, len(p.Uploads)) - len(show); n > 0 {
+			text += fmt.Sprintf(" và %d file khác", n)
+		}
+		sign(Warn, text)
+	}
+	if len(signs) == 0 {
+		if p.Partial {
+			c.Detail = "Thư mục upload có quá nhiều file nên panel chỉ kiểm tra được một phần."
+		}
+		return c
+	}
+	c.Value = strings.Join(signs, "; ")
+	if !running {
+		c.Title = "Có file PHP lạ trong thư mục upload"
+		c.Detail = "Thư mục upload chỉ nên có ảnh và tài liệu. File PHP ở đây thường do kẻ tấn công tải lên qua lỗ hổng của website hay plugin. nginx không cho các file này chạy, nhưng lỗ hổng vẫn còn và file độc có thể đã nằm ở chỗ khác. Một số plugin cũng để file PHP ở đây."
+		c.Hint = "Mở file bằng trình quản lý file để xem. Nếu không phải của bạn hay plugin: xóa file, cập nhật WordPress, plugin và theme, rồi tìm file PHP lạ ở các thư mục khác."
+		return c
+	}
+	c.Title = "Dấu hiệu website bị chiếm quyền"
+	if c.Level == Warn {
+		c.Title = "Website hoạt động bất thường"
+	}
+	c.Detail = "Có thể là việc website làm có chủ đích, nhưng cũng là dấu hiệu quen thuộc khi một website PHP bị hack: mở shell, đặt cửa hậu, đào coin, gửi thư rác, quét mạng."
+	c.Hint = "Xem Nhật ký của website. Nếu không phải do bạn: khôi phục code từ bản sao lưu sạch (đừng chỉ xóa file lạ), đổi mật khẩu database và các khóa trong code, cập nhật WordPress, plugin và theme."
+	return c
+}
+
+// CloudflareWatch is a website that takes visitors from Cloudflare only;
+// Direct are its domains that lead elsewhere.
+type CloudflareWatch struct {
+	Site   string
+	Domain string
+	Direct []string
+}
+
+func cloudflareCheck(w CloudflareWatch) rpc.HealthCheck {
+	show := w.Direct
+	more := ""
+	if len(show) > 3 {
+		show, more = show[:3], fmt.Sprintf(" và %d tên miền khác", len(w.Direct)-3)
+	}
+	return rpc.HealthCheck{Key: "web:cloudflare:" + w.Site, Group: "web", Where: "Website " + w.Domain, Level: Crit,
+		Link: "/websites/" + w.Site, Title: "Khách không vào được: tên miền không đi qua Cloudflare",
+		Value:  strings.Join(show, ", ") + more,
+		Detail: "Website đang bật “Chỉ nhận từ Cloudflare”, nhưng tên miền này trỏ thẳng về máy chủ nên mọi khách vào bằng nó đều bị chặn.",
+		Hint:   "Vào Cloudflare → DNS, bật đám mây màu cam (Proxied) cho tên miền. Nếu không dùng Cloudflare nữa, tắt “Chỉ nhận từ Cloudflare” trong trang của website."}
+}
+
 // Cert is one website's certificate.
 type Cert struct {
 	Site      string
@@ -377,10 +475,16 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 	for _, a := range s.Apps {
 		add(appCheck(a))
 	}
+	for _, p := range s.PHPSites {
+		add(phpCheck(p))
+	}
 
 	// ---- websites ----
 	for _, c := range s.Certs {
 		add(certCheck(c))
+	}
+	for _, w := range s.Cloudflare {
+		add(cloudflareCheck(w))
 	}
 	if s.Traffic != nil {
 		for _, c := range trafficChecks(s.Traffic) {

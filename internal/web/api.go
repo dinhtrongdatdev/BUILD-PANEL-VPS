@@ -470,6 +470,8 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/sites", post[rpc.SiteSettings](s, rpc.MSitesCreate))
 	mux.Handle("GET /api/sites/check", query(s, rpc.MSitesCheck, func(q url.Values, r *rpc.DomainCheckReq) { r.Domain = q.Get("domain") }))
 	mux.Handle("GET /api/sites/{name}", named[rpc.SiteNameReq](s, rpc.MSitesGet, false))
+	mux.Handle("POST /api/sites/api-rule", post[rpc.SiteAPIReq](s, rpc.MSitesAPIRule))
+	mux.Handle("POST /api/sites/cloudflare", post[rpc.SiteCloudflareReq](s, rpc.MSitesCloudflare))
 	mux.Handle("POST /api/sites/rate-limit", post[rpc.SiteRateReq](s, rpc.MSitesRateLimit))
 	mux.Handle("POST /api/sites/{name}", named[rpc.SiteSettings](s, rpc.MSitesUpdate, true))
 	mux.Handle("POST /api/sites/{name}/delete", named[rpc.SiteDeleteReq](s, rpc.MSitesDelete, true))
@@ -565,6 +567,10 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/projects/{name}/node-install", named[rpc.ProjectNameReq](s, rpc.MProjectsNodeInstall, false))
 	mux.Handle("GET /api/node", get(s, rpc.MNode))
 	mux.Handle("GET /api/traffic", query(s, rpc.MTraffic, func(q url.Values, r *rpc.TrafficReq) { r.Window, _ = strconv.Atoi(q.Get("window")) }))
+	mux.Handle("GET /api/traffic/apis", query(s, rpc.MTrafficAPIs, func(q url.Values, r *rpc.TrafficReq) {
+		r.Name = q.Get("name")
+		r.Window, _ = strconv.Atoi(q.Get("window"))
+	}))
 	mux.Handle("GET /api/traffic/site", query(s, rpc.MTrafficSite, func(q url.Values, r *rpc.TrafficReq) {
 		r.Window, _ = strconv.Atoi(q.Get("window"))
 		r.Name = q.Get("name")

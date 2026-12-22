@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"time"
 )
 
 // version is set at build time so the test can tell releases apart.
@@ -30,6 +31,10 @@ func main() {
 			version, os.Getuid(), wd, os.Getenv("GREETING"), os.Getenv("GOMEMLIMIT"))
 	})
 	// Writing in the working directory (the project's data dir) must work.
+	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(5 * time.Second)
+		fmt.Fprintln(w, "slow")
+	})
 	mux.HandleFunc("/write", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, try(os.WriteFile("probe.txt", []byte("x"), 0o600)))
 	})

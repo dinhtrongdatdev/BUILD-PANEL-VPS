@@ -6,6 +6,7 @@ import { errorMessage, isHandled } from '../api/http'
 import type { ServiceInfo, Site, WebServer } from '../api/types'
 import AlertBox from '../components/ui/AlertBox.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
+import BaseBadge from '../components/ui/BaseBadge.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
@@ -16,6 +17,7 @@ import { toast } from '../state/toast'
 import { appInfo } from './apps/catalog'
 import ServiceInstall from './database/ServiceInstall.vue'
 import { isInstallJob, isRunning } from './database/shared'
+import CloudflareDialog from './websites/CloudflareDialog.vue'
 import { recordType } from './websites/dns'
 import SiteCreateDialog from './websites/SiteCreateDialog.vue'
 import SiteSslBadge from './websites/SiteSslBadge.vue'
@@ -33,6 +35,7 @@ const error = ref('')
 /** a refresh failed after data was already shown: keep it, flag it */
 const stale = ref(false)
 const creating = ref(false)
+const cloudflareOpen = ref(false)
 const now = useNow(60_000)
 const NGINX = appInfo('nginx')
 
@@ -99,6 +102,10 @@ function aliases(s: Site): string {
         <span class="stale-dot" aria-hidden="true" />
         Mất kết nối, đang thử lại…
       </span>
+      <BaseButton v-if="sites?.length && !showInstall" @click="cloudflareOpen = true">
+        <template #icon><AppIcon name="shield" :size="14" /></template>
+        Chỉ nhận từ Cloudflare…
+      </BaseButton>
       <BaseButton v-if="server?.installed && !showInstall" variant="primary" @click="creating = true">
         <template #icon><AppIcon name="plus" :size="14" /></template>
         Thêm website
@@ -215,6 +222,7 @@ function aliases(s: Site): string {
                     <span v-if="aliases(s)" class="cell-sub" :title="s.domains.slice(1).join(', ')">{{
                       aliases(s)
                     }}</span>
+                    <BaseBadge v-if="s.cloudflare_only" class="cf" tone="neutral" title="Chỉ nhận khách đi qua Cloudflare">Cloudflare</BaseBadge>
                   </td>
                   <td role="cell" class="is-nowrap" data-label="Loại">{{ kindText(s) }}</td>
                   <td role="cell" class="is-mono is-target" data-label="Đích">{{ s.target || '–' }}</td>
@@ -251,6 +259,7 @@ function aliases(s: Site): string {
       </section>
     </template>
 
+    <CloudflareDialog :open="cloudflareOpen" :sites="sites ?? []" @close="cloudflareOpen = false" @done="poll.refresh()" />
     <SiteCreateDialog
       :open="creating"
       :server-ips="server?.server_ips ?? []"
@@ -261,6 +270,9 @@ function aliases(s: Site): string {
 </template>
 
 <style scoped>
+.cf {
+  margin-top: 4px;
+}
 .stale {
   display: inline-flex;
   align-items: center;

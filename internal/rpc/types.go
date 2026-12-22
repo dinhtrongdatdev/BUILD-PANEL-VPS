@@ -1830,6 +1830,81 @@ type Site struct {
 	PHPState *SitePHP `json:"php_state,omitempty"`
 	// RateLimit is set with Sites.RateLimit, apart from the settings.
 	RateLimit SiteRateLimit `json:"rate_limit"`
+	// CloudflareOnly is set with Sites.Cloudflare, apart from the settings.
+	CloudflareOnly bool `json:"cloudflare_only"`
+}
+
+const (
+	MSitesAPIRule = "Sites.APIRule" // POST /api/sites/api-rule (2FA re-check)
+	MTrafficAPIs  = "Traffic.APIs"  // GET  /api/traffic/apis?name=&window=
+)
+
+// SiteAPIReq sets the level of one API of a website. Level: "" (none),
+// "first" (the rest of the website gets at most Others requests at once, so
+// that this one always finds room) or "limit" (PerMin requests a minute for
+// each address, Conns at once for everybody; 0 = not limited).
+type SiteAPIReq struct {
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	Level  string `json:"level"`
+	PerMin int    `json:"per_min"`
+	Conns  int    `json:"conns"`
+	Others int    `json:"others"`
+}
+
+// TrafficAPI is one API ("/api/user/*") over the window. S4 leaves out the
+// refused ones (S429). AvgMs: -1 = unknown. Load: its part (0-1) of the time
+// spent answering. AtOnce: requests being answered at a time, on average.
+type TrafficAPI struct {
+	Path   string  `json:"path"`
+	N      int     `json:"n"`
+	S4     int     `json:"s4"`
+	S5     int     `json:"s5"`
+	S429   int     `json:"s429"`
+	AvgMs  int     `json:"avg_ms"`
+	Load   float64 `json:"load"`
+	AtOnce float64 `json:"at_once"`
+	Level  string  `json:"level"`
+	PerMin int     `json:"per_min"`
+	Conns  int     `json:"conns"`
+}
+
+// TrafficAPIs. Other: requests to APIs not listed. Others: the number of
+// SiteAPIReq in force (0 = no API comes first). Locked: the website has its
+// own nginx file, so no level can be set.
+type TrafficAPIs struct {
+	Window        int          `json:"window"`
+	APIs          []TrafficAPI `json:"apis"`
+	Other         int          `json:"other"`
+	Others        int          `json:"others"`
+	OthersDefault int          `json:"others_default"`
+	Locked        bool         `json:"locked"`
+}
+
+const MSitesCloudflare = "Sites.Cloudflare" // POST /api/sites/cloudflare (2FA re-check)
+
+// SiteCloudflareReq has several websites (Names) take visitors from
+// Cloudflare only, or from everywhere again.
+type SiteCloudflareReq struct {
+	Names []string `json:"names"`
+	On    bool     `json:"on"`
+}
+
+// SiteCloudflareResp. Problems: domains that do not go through Cloudflare;
+// their websites were left as they are. Skipped: websites with their own
+// nginx file.
+type SiteCloudflareResp struct {
+	Done     int                 `json:"done"`
+	Skipped  int                 `json:"skipped"`
+	Problems []CloudflareProblem `json:"problems"`
+}
+
+// CloudflareProblem. Addresses is where the domain leads ([] = it does not
+// resolve).
+type CloudflareProblem struct {
+	Site      string   `json:"site"`
+	Domain    string   `json:"domain"`
+	Addresses []string `json:"addresses"`
 }
 
 // SiteRateLimit: nginx answers 429 to an address that makes more than Rate

@@ -142,10 +142,14 @@ type minute struct {
 	uasOver             int
 	distinctOver        int // distinct addresses not kept (at least)
 	compacted           bool
+	apis                map[string]*apiCount
+	apisOver            int
+	apiDur              float64 // of all APIs, the ones not kept too
 }
 
 func newMinute(at int64) *minute {
-	return &minute{at: at, ips: map[string]*ipCount{}, paths: map[string]int{}, uas: map[string]int{}}
+	return &minute{at: at, ips: map[string]*ipCount{}, paths: map[string]int{}, uas: map[string]int{},
+		apis: map[string]*apiCount{}}
 }
 
 func (m *minute) add(e Entry) {
@@ -185,6 +189,7 @@ func (m *minute) add(e Entry) {
 			m.pathsOver++
 		}
 	}
+	m.addAPI(e)
 	if e.UA != "" {
 		if _, ok := m.uas[e.UA]; ok || len(m.uas) < liveUAs {
 			m.uas[e.UA]++
@@ -223,6 +228,7 @@ func (m *minute) compact() {
 	}
 	m.pathsOver += trim(m.paths, keptPaths)
 	m.uasOver += trim(m.uas, keptUAs)
+	m.compactAPIs()
 }
 
 // trim keeps the n largest counts of a map and returns the sum of the rest.

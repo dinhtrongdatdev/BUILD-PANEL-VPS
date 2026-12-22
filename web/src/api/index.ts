@@ -68,7 +68,10 @@ import type {
   PhpExtension,
   PhpInfo,
   NodeInfo,
+  SiteApiReq,
+  SiteCloudflareResp,
   SiteRateLimit,
+  TrafficApis,
   TrafficDetail,
   TrafficResp,
   TrafficSite,
@@ -390,6 +393,7 @@ function site(s: Site): Site {
       ban_after: s.rate_limit?.ban_after || 0,
       ban_hours: s.rate_limit?.ban_hours || 0,
     },
+    cloudflare_only: !!s.cloudflare_only,
   }
 }
 
@@ -762,6 +766,12 @@ export const api = {
     const r = await get<TrafficDetail>('/api/traffic/site', { name, window }, opts)
     return { ...r, ...trafficSite(r), ip_list: list(r.ip_list), paths: list(r.paths), uas: list(r.uas) }
   },
+  trafficApis: async (name: string, window: number, opts?: RequestOptions): Promise<TrafficApis> => {
+    const r = await get<TrafficApis>('/api/traffic/apis', { name, window }, opts)
+    return { ...r, apis: list(r.apis) }
+  },
+  /** The level of one API of a website (needs 2FA). */
+  siteApiRule: (req: SiteApiReq) => post<unknown>('/api/sites/api-rule', req),
   /** Node.js projects: installs the packages (a job), then restarts it. */
   projectNodeInstall: (name: string) => post<JobStartResp>(projectUrl(name, '/node-install')),
   node: async (opts?: RequestOptions): Promise<NodeInfo> => {
@@ -845,6 +855,15 @@ export const api = {
   site: async (name: string, opts?: RequestOptions) => site(await get<Site>(siteUrl(name), undefined, opts)),
   /** An empty `name` is made from the first domain. */
   createSite: async (settings: SiteSettings) => site(await post<Site>('/api/sites', settings)),
+  /** Visitors from Cloudflare only, for several websites (needs 2FA). Looks at their DNS first. */
+  sitesCloudflare: async (names: string[], on: boolean): Promise<SiteCloudflareResp> => {
+    const r = await post<SiteCloudflareResp>('/api/sites/cloudflare', { names, on })
+    return {
+      done: r.done || 0,
+      skipped: r.skipped || 0,
+      problems: list(r.problems).map((p) => ({ ...p, addresses: list(p.addresses) })),
+    }
+  },
   /** One rate limit on several websites (needs 2FA); `rate` 0 switches it off. */
   sitesRateLimit: (names: string[], rule: SiteRateLimit) =>
     post<{ done: number; skipped: number }>('/api/sites/rate-limit', { names, ...rule }),

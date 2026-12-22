@@ -59,8 +59,9 @@ type monitor struct {
 	mu       sync.Mutex
 	last     *rpc.HealthResp
 	restarts map[string][]tick
-	cpu      map[string][]tick // CPUUsageNSec of each project
-	appRes   map[string]appRes // what each project used at the last check
+	cpu      map[string][]tick            // CPUUsageNSec of each project
+	appRes   map[string]appRes            // what each project used at the last check
+	phpProcs map[string]map[int]time.Time // programs seen in each PHP website, by pid
 	oom      []tick
 	victims  []string
 	victimAt time.Time
@@ -97,6 +98,7 @@ func newMonitor() *monitor {
 		restarts: map[string][]tick{},
 		cpu:      map[string][]tick{},
 		appRes:   map[string]appRes{},
+		phpProcs: map[string]map[int]time.Time{},
 		disks:    map[string][]tick{},
 		open:     map[string]openIncident{},
 		okRuns:   map[string]int{},
@@ -261,6 +263,7 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 			s.Certs = append(s.Certs, health.Cert{Site: r.s.Name, Domain: r.s.Domains[0], Auto: r.cert.Mode == "letsencrypt",
 				DaysLeft: float64(r.cert.NotAfter-now.Unix()) / 86400, LastError: r.cert.LastError})
 		}
+		s.Cloudflare = c.cloudflareWatch(sites)
 	}
 	s.Tasks = c.taskWatch(ctx, now)
 
@@ -333,6 +336,7 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 			}
 		}
 		s.Apps = c.watchApps(ctx, now, states, ov.Host.Cores)
+		s.PHPSites = c.watchPHP(ctx, now)
 		s.Traffic = c.trafficWatch(ctx)
 	}
 

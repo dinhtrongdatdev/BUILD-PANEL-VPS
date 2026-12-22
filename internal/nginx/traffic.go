@@ -20,16 +20,6 @@ const siteRevision = 2
 // LogFormat is the access log format of the panel's websites.
 const LogFormat = "vpanel"
 
-// cloudflare are the addresses Cloudflare connects from
-// (cloudflare.com/ips-v4 and ips-v6, as of 2026-12).
-var cloudflare = []string{
-	"173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
-	"108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17",
-	"162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
-	"2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32",
-	"2a06:98c0::/29", "2c0f:f248::/32",
-}
-
 // RenderTraffic is TrafficConf. The log format is nginx's "combined" with
 // the response time and the address that connected added at the end, so
 // tools that read combined logs still read it. A request that comes from
@@ -42,10 +32,19 @@ func RenderTraffic() string {
 	fmt.Fprintf(&b, "# Website files: revision %d.\n", siteRevision)
 	b.WriteString("log_format " + LogFormat + " '$remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent ")
 	b.WriteString("\"$http_referer\" \"$http_user_agent\" $request_time $realip_remote_addr';\n")
-	for _, n := range cloudflare {
+	for _, n := range CloudflareRanges() {
 		b.WriteString("set_real_ip_from " + n + ";\n")
 	}
 	b.WriteString("real_ip_header CF-Connecting-IP;\n")
+	b.WriteString("# 1 for a visitor who came straight to this server, for websites that take Cloudflare's only.\n")
+	b.WriteString("# This server itself and Let's Encrypt's checks always get in.\n")
+	b.WriteString("geo $realip_remote_addr $vpanel_from_cloudflare {\n\tdefault 0;\n\t127.0.0.0/8 1;\n\t::1/128 1;\n")
+	for _, n := range CloudflareRanges() {
+		b.WriteString("\t" + n + " 1;\n")
+	}
+	b.WriteString("}\n")
+	b.WriteString("map \"$vpanel_from_cloudflare:$uri\" $vpanel_direct {\n\tdefault 0;\n")
+	b.WriteString("\t\"~^0:/\\.well-known/acme-challenge/\" 0;\n\t\"~^0:\" 1;\n}\n")
 	return b.String()
 }
 
