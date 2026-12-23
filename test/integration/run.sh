@@ -1005,8 +1005,10 @@ expect "cannot wipe Redis"                         "NOPERM" "$(rc FLUSHALL)"
 expect "cannot list every key"                     "NOPERM" "$(rc KEYS '\*')"
 expect "cannot change Redis's settings"            "NOPERM" "$(rc CONFIG SET maxmemory 1)"
 # Its keys on the panel: found, read, deleted, never another's.
+# Redis was installed anew since: another password.
+RPW="$(papi GET /api/redis | grep -oE '"password":"[^"]+"' | head -1 | cut -d'"' -f4)"
 ra() { vsh "REDISCLI_AUTH='$RPW' $CLI -h 127.0.0.1 $*" 2>&1; }
-ra SET other:1 keep >/dev/null; ra -n 1 SET other:2 keep >/dev/null
+expect "another program writes keys too"           "OK" "$(ra SET other:1 keep)"; ra -n 1 SET other:2 keep >/dev/null
 rc MSET demo:cache:1 a demo:cache:2 b demo:cart:1 c >/dev/null
 rc -n 1 SET demo:cache:3 d >/dev/null
 rc HSET demo:user name An age 3 >/dev/null
