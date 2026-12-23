@@ -40,6 +40,7 @@ func (c *Core) watchTraffic(ctx context.Context) {
 		c.readTraffic(ctx, time.Since(tidied) >= time.Minute)
 		c.learnTraffic(ctx)
 		c.judgeTraffic(ctx)
+		c.watchAttack(ctx)
 		c.applyBlocked(ctx)
 		if time.Since(tidied) >= time.Minute {
 			tidied = time.Now()
@@ -166,12 +167,15 @@ func (c *Core) trafficSummary(ctx context.Context, _ *rpc.Call, req *rpc.Traffic
 	sum := c.traffic.Summary(w)
 	out := &rpc.TrafficResp{Window: w, Since: c.traffic.Since().Unix(), Logging: logging || c.dev,
 		Skipped: c.follow.Skipped, Sites: make([]rpc.TrafficSite, 0, len(all))}
+	view := c.guardView(ctx)
 	for _, r := range all {
 		st, ok := sum[r.s.Name]
 		if !ok {
 			st = c.traffic.Detail(r.s.Name, w).Stats // zeros and an empty series
 		}
-		out.Sites = append(out.Sites, c.withRate(ctx, c.trafficRow(r, st)))
+		t := c.withRate(ctx, c.trafficRow(r, st))
+		view(&t)
+		out.Sites = append(out.Sites, t)
 	}
 	return out, nil
 }
@@ -188,6 +192,7 @@ func (c *Core) trafficSite(ctx context.Context, _ *rpc.Call, req *rpc.TrafficReq
 	d := c.traffic.Detail(r.s.Name, w)
 	out := &rpc.TrafficDetail{TrafficSite: c.withRate(ctx, c.trafficRow(r, d.Stats)), Window: w,
 		IPsOther: d.IPsOther, PathsOther: d.PathsOther, UAsOther: d.UAsOther}
+	c.guardView(ctx)(&out.TrafficSite)
 	banned := c.bannedKeys(ctx)
 	out.IPList = counts(d.IPList, func(ip string) bool { return banned[validate.KeyOf(ip)] })
 	out.Paths, out.UAs = counts(d.Paths, nil), counts(d.UAs, nil)

@@ -107,6 +107,12 @@ func (c *Core) ban(ctx context.Context, ip, reason string, base time.Duration) {
 // banScope is ban with a scope. ScopeAll is only for evidence the core saw
 // itself (the SSH log); an administrator's key is then not banned at all.
 func (c *Core) banScope(ctx context.Context, ip, reason string, scope firewall.Scope, base time.Duration) {
+	c.banWith(ctx, ip, reason, scope, c.banCap, func(count int) time.Duration { return banFor(base, count) })
+}
+
+// banWith is banScope with its own cap on bans per minute and its own say on
+// how long the count-th ban of an address lasts.
+func (c *Core) banWith(ctx context.Context, ip, reason string, scope firewall.Scope, limit *rateCap, long func(count int) time.Duration) (banned bool) {
 	addr, err := validate.IP(ip)
 	if err != nil || addr.IsUnspecified() {
 		return
@@ -121,7 +127,7 @@ func (c *Core) banScope(ctx context.Context, ip, reason string, scope firewall.S
 			return
 		}
 	}
-	if !c.banCap.allow(c.now()) {
+	if !limit.allow(c.now()) {
 		c.log.Warn("ban skipped: too many bans per minute", "ip", addr.String())
 		return
 	}
@@ -132,7 +138,7 @@ func (c *Core) banScope(ctx context.Context, ip, reason string, scope firewall.S
 		return
 	}
 	count++
-	d := banFor(base, count)
+	d := long(count)
 	now := c.now()
 	soft := 0
 	if c.knownAdminKey(ctx, key) {
@@ -175,6 +181,7 @@ func (c *Core) banScope(ctx context.Context, ip, reason string, scope firewall.S
 		c.log.Error("record ban event failed", "err", err)
 	}
 	c.log.Info("address banned", "key", key, "ip", addr.String(), "reason", reason, "for", d.String(), "soft", soft == 1)
+	return true
 }
 
 // restoreBans re-installs unexpired firewall bans after a reboot.

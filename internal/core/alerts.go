@@ -325,6 +325,9 @@ func (c *Core) watchAlerts(ctx context.Context) {
 		if err := c.runAlerts(ctx); err != nil && ctx.Err() == nil {
 			c.log.Warn("alert not sent", "err", err)
 		}
+		if err := c.tellGuard(ctx); err != nil && ctx.Err() == nil {
+			c.log.Warn("alert not sent", "err", err)
+		}
 	}
 }
 

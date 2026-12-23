@@ -810,6 +810,10 @@ export const api = {
   /** Needs 2FA. Replaces the list; bans of addresses on it are lifted. */
   trafficNever: async (items: NeverBan[]): Promise<TrafficSuspectsResp> =>
     trafficSuspects(await post<TrafficSuspectsResp>('/api/traffic/never', { items })),
+  /** Needs 2FA. What websites do by themselves when attacked. */
+  trafficGuard: (names: string[], auto: boolean, attack: boolean) => post<object>('/api/traffic/guard', { names, auto, attack }),
+  /** Needs 2FA. Cloudflare's Under Attack mode, for an hour. */
+  trafficAttack: (name: string, on: boolean) => post<object>('/api/traffic/attack', { name, on }),
   cloudflare: async (opts?: RequestOptions): Promise<CloudflareResp> => cloudflareResp(await get<CloudflareResp>('/api/cloudflare', undefined, opts)),
   /** Needs 2FA. Checks the token with Cloudflare before it is kept. */
   cloudflareConnect: async (token: string): Promise<CloudflareResp> =>

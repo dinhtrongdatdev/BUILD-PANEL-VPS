@@ -11,7 +11,7 @@ import BaseModal from '../../components/ui/BaseModal.vue'
 import SkeletonBlock from '../../components/ui/SkeletonBlock.vue'
 import { usePolling } from '../../composables/usePolling'
 import { toast } from '../../state/toast'
-import { bytes, num, userAgentShort } from '../../utils/format'
+import { bytes, clock, num, userAgentShort } from '../../utils/format'
 import BanManyDialog from '../security/BanManyDialog.vue'
 import TrafficBars from './TrafficBars.vue'
 import { rpm, share } from './traffic'
@@ -19,7 +19,7 @@ import { rpm, share } from './traffic'
 // One website's traffic: requests per minute, and the addresses, paths and
 // browsers that sent the most, with "Chặn" on an address.
 const props = defineProps<{ name: string; window: number }>()
-const emit = defineEmits<{ close: []; limit: [name: string]; banned: [] }>()
+const emit = defineEmits<{ close: []; limit: [name: string]; guard: [name: string]; banned: [] }>()
 
 const detail = shallowRef<TrafficDetail | null>(null)
 const error = ref('')
@@ -63,6 +63,21 @@ const usual = computed(() => {
   const more = s.learned < DAYS * 24 ? ` Mới học ${num(s.learned)} giờ, sau ${DAYS} ngày sẽ chính xác hơn.` : ''
   return `Giờ này thường có ${num(s.usual)} request/phút, khách bận nhất khoảng ${num(s.usual_ip)}.${more}`
 })
+const underAttack = computed(() => !!d.value && d.value.attack_until > 0)
+const switching = ref(false)
+async function setAttack(on: boolean): Promise<void> {
+  if (!d.value) return
+  switching.value = true
+  try {
+    await api.trafficAttack(d.value.name, on)
+    toast.success(on ? 'Cloudflare sẽ kiểm tra mọi khách trong 1 giờ' : 'Đang tắt Under Attack')
+    poll.refresh()
+  } catch (e) {
+    if (!isHandled(e)) toast.error(errorMessage(e))
+  } finally {
+    switching.value = false
+  }
+}
 const over = computed(() => !!d.value && d.value.limit > 0 && d.value.now >= d.value.limit)
 
 // ---- ban ----
@@ -112,6 +127,19 @@ function onBanned(): void {
         <template v-if="d.blocked">Đã từ chối {{ num(d.blocked) }} request của IP bị chặn.</template>
       </p>
 
+      <AlertBox v-if="d.attack_error" tone="danger">Under Attack: {{ d.attack_error }}</AlertBox>
+      <p class="rate">
+        <span>
+          Khi bị tấn công: <strong>{{ d.auto ? 'tự chặn IP' : 'chỉ báo' }}{{ d.attack ? ', tự bật Under Attack' : '' }}</strong>
+        </span>
+        <span class="btns">
+          <BaseButton v-if="underAttack" size="sm" variant="danger" :loading="switching" @click="setAttack(false)">
+            Tắt Under Attack ({{ clock(d.attack_until) }})
+          </BaseButton>
+          <BaseButton v-else-if="d.cloudflare" size="sm" :loading="switching" @click="setAttack(true)">Bật Under Attack 1 giờ</BaseButton>
+          <BaseButton size="sm" @click="emit('guard', d.name)">Đổi</BaseButton>
+        </span>
+      </p>
       <p class="rate">
         <span>Giới hạn tốc độ: <strong>{{ d.rate ? `${num(d.rate)} request/giây mỗi IP` : 'chưa bật' }}</strong></span>
         <BaseButton size="sm" @click="emit('limit', d.name)">
@@ -245,6 +273,11 @@ function onBanned(): void {
   gap: 8px;
   margin: 0;
   font-size: var(--fs-sm);
+}
+.btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .legend {
   display: flex;

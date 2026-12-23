@@ -44,6 +44,7 @@ type cfConn struct {
 	Zones    []cfZone `json:"zones"`
 	Added    int64    `json:"added"`
 	Removing bool     `json:"removing,omitempty"` // its rules are being taken back
+	Levels   bool     `json:"levels"`             // it may change the security level
 }
 
 type cfZone struct {
@@ -264,13 +265,16 @@ func (c *Core) pushCloudflare(ctx context.Context) {
 			}
 		}
 	}
+	c.tidyAttacks(ctx)
+	attacks := c.cfAttacks(ctx)
 	for _, k := range conns {
+		levels := levelsDue(attacks, k, c.now().Unix())
 		c.push.mu.Lock()
 		h := c.push.of(k.ID)
 		wait := c.now().Before(h.pause)
 		tidy := !k.Removing && c.now().Sub(h.tidied) >= cfTidyEvery
 		c.push.mu.Unlock()
-		if wait || len(gone[k.ID])+len(add[k.ID]) == 0 && !tidy && !k.Removing {
+		if wait || len(gone[k.ID])+len(add[k.ID]) == 0 && !tidy && !levels && !k.Removing {
 			continue
 		}
 		cl, err := c.openCF(k)
@@ -287,7 +291,13 @@ func (c *Core) pushCloudflare(ctx context.Context) {
 			return true
 		}
 		left := false
+		if levels {
+			err = c.cfLevels(ctx, cl, k)
+		}
 		for _, r := range gone[k.ID] {
+			if err != nil {
+				break
+			}
 			if r.own {
 				if !more() {
 					left = true
@@ -409,6 +419,9 @@ func (c *Core) cfForget(ctx context.Context, id string) {
 		return
 	}
 	_, _ = c.db.ExecContext(ctx, "DELETE FROM cf_rules WHERE conn = ?", id)
+	_ = c.changeAttacks(ctx, func(l []cfAttack) []cfAttack {
+		return slices.DeleteFunc(l, func(a cfAttack) bool { return a.Conn == id })
+	})
 	c.push.mu.Lock()
 	delete(c.push.health, id)
 	c.push.mu.Unlock()
@@ -455,7 +468,7 @@ func (c *Core) cloudflareGet(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*r
 		}
 	}
 	for _, k := range conns {
-		v := rpc.CloudflareConn{ID: k.ID, Added: k.Added, Removing: k.Removing, Rules: n[k.ID], Zones: []rpc.CloudflareZone{}}
+		v := rpc.CloudflareConn{ID: k.ID, Added: k.Added, Removing: k.Removing, Rules: n[k.ID], Levels: k.Levels, Zones: []rpc.CloudflareZone{}}
 		var names []string
 		for _, z := range k.Zones {
 			if !slices.Contains(names, z.Account) {
@@ -539,6 +552,11 @@ func (c *Core) cloudflareConnect(ctx context.Context, call *rpc.Call, req *rpc.C
 		if err := cl.Unblock(ctx, try, id); err != nil {
 			c.log.Warn("Cloudflare: the check's rule is left for later", "err", err)
 		}
+	}
+
+	// The same way for the security level: it is set to what it is.
+	if level, err := cl.Level(ctx, try); err == nil && level != "" {
+		k.Levels = cl.SetLevel(ctx, try, level) == nil
 	}
 
 	c.push.run.Lock()

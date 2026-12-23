@@ -176,11 +176,14 @@ func (c *Core) judgeTraffic(ctx context.Context) {
 			skip = c.notVisitors(ctx)
 		}
 		rate := c.traffic.Rate(name)
+		// Before a day was learned, what is usual is a guess: only shown.
+		auto := u.Hours >= traffic.LearnedHours && c.siteGuard(ctx, name).Auto
 		for _, h := range heavy[:min(len(heavy), suspectsPerSite)] {
 			key := validate.KeyOf(h.IP)
 			if skip(h.IP) || c.isBanned(ctx, h.IP) || c.knownAdminKey(ctx, key) {
 				continue
 			}
+			doubt := false // it may be a search engine
 			if h.Bot {
 				b, known := c.blocks.bot(h.IP, c.now())
 				if !known {
@@ -193,6 +196,7 @@ func (c *Core) judgeTraffic(ctx context.Context) {
 				if b == botYes {
 					continue
 				}
+				doubt = b == botUnknown
 			}
 			level, reason := judge(h, u, rate, limit, limitIP)
 			now := c.now().Unix()
@@ -209,6 +213,13 @@ func (c *Core) judgeTraffic(ctx context.Context) {
 				name, key, h.IP, h.Proxied, now, h.N, limitIP, level, validate.Clip(reason, 600), suspectsMax, suspectGap); err != nil {
 				c.log.Warn("suspected address not kept", "site", name, "err", err)
 				return
+			}
+			if auto && level == 2 && !doubt && surely(h, limitIP) {
+				domain := ""
+				if len(r.s.Domains) > 0 {
+					domain = r.s.Domains[0]
+				}
+				c.guardBan(ctx, name, domain, h.IP, reason)
 			}
 		}
 	}

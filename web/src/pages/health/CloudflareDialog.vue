@@ -93,6 +93,7 @@ function connect(): void {
           </div>
           <p class="muted">{{ zones(k) }}</p>
           <p v-if="k.error" class="bad">{{ k.error }}</p>
+          <p v-else-if="!k.levels" class="muted">Token thiếu quyền Zone Settings Edit nên không bật được Under Attack.</p>
           <div v-if="removing === k.id" class="acts">
             <span class="muted ask">Gỡ mọi luật panel đã tạo rồi quên token này?</span>
             <BaseButton size="sm" :disabled="busy" @click="removing = ''">Không</BaseButton>

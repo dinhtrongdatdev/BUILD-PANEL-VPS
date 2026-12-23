@@ -550,11 +550,23 @@ type TrafficSite struct {
 	LimitIP int `json:"limit_ip"`
 	Learned int `json:"learned"`
 	Blocked int `json:"blocked"`
+	// What it does by itself when attacked: ban the addresses, have
+	// Cloudflare check every visitor (Under Attack). Cloudflare: a token
+	// manages its domain. AttackUntil: that mode is on until then (0 = off),
+	// AttackError why it could not be switched.
+	Auto        bool   `json:"auto"`
+	Attack      bool   `json:"attack"`
+	Cloudflare  bool   `json:"cloudflare"`
+	AttackUntil int64  `json:"attack_until"`
+	AttackError string `json:"attack_error"`
 }
 
 const (
 	MTrafficSuspects = "Traffic.Suspects" // GET  /api/traffic/suspects
 	MTrafficNever    = "Traffic.Never"    // POST /api/traffic/never (2FA re-check)
+
+	MTrafficGuard  = "Traffic.Guard"  // POST /api/traffic/guard (2FA re-check)
+	MTrafficAttack = "Traffic.Attack" // POST /api/traffic/attack (2FA re-check)
 
 	// Cloudflare accounts that take the bans over.
 	MCloudflareGet     = "Cloudflare.Get"     // GET  /api/cloudflare
@@ -603,6 +615,21 @@ type TrafficNeverReq struct {
 	Items []NeverBan `json:"items"`
 }
 
+// TrafficGuardReq says what websites do by themselves when attacked: ban the
+// addresses, have Cloudflare check every visitor.
+type TrafficGuardReq struct {
+	Names  []string `json:"names"`
+	Auto   bool     `json:"auto"`
+	Attack bool     `json:"attack"`
+}
+
+// TrafficAttackReq switches Cloudflare's Under Attack mode on for an hour,
+// or off.
+type TrafficAttackReq struct {
+	Name string `json:"name"`
+	On   bool   `json:"on"`
+}
+
 // CloudflareZone is a domain a connection manages. Sites: websites here that
 // use it. Active: Cloudflare serves it now.
 type CloudflareZone struct {
@@ -612,7 +639,7 @@ type CloudflareZone struct {
 }
 
 // CloudflareConn is a connected account. Rules: addresses it blocks for this
-// panel. Error: why the last call failed ("" = it did not). Removing: its
+// panel. Levels: the token may switch Under Attack mode. Error: why the last call failed ("" = it did not). Removing: its
 // rules are being taken back.
 type CloudflareConn struct {
 	ID       string           `json:"id"`
@@ -620,6 +647,7 @@ type CloudflareConn struct {
 	Added    int64            `json:"added"`
 	Zones    []CloudflareZone `json:"zones"`
 	Rules    int              `json:"rules"`
+	Levels   bool             `json:"levels"`
 	Error    string           `json:"error"`
 	Removing bool             `json:"removing"`
 }

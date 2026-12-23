@@ -67,7 +67,7 @@ function onNever(r: TrafficSuspectsResp): void {
 </script>
 
 <template>
-  <BaseCard title="IP nghi tấn công" flush subtitle="Gửi vượt xa mức khách bận nhất lúc bình thường. Panel chỉ báo, bạn quyết định chặn">
+  <BaseCard title="IP nghi tấn công" flush subtitle="Gửi vượt xa mức khách bận nhất lúc bình thường. Website đặt Tự chặn thì panel chặn luôn">
     <template #actions>
       <BaseButton size="sm" :disabled="!data" @click="spare('')">
         <template #icon><AppIcon name="shield" :size="14" /></template>

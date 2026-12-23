@@ -16,6 +16,7 @@ import { bytes, duration, fromMB, num } from '../utils/format'
 import HealthTabs from './health/HealthTabs.vue'
 import TrafficBars from './health/TrafficBars.vue'
 import SuspectsCard from './health/SuspectsCard.vue'
+import GuardDialog from './health/GuardDialog.vue'
 import RateLimitDialog from './health/RateLimitDialog.vue'
 import TrafficSiteDialog from './health/TrafficSiteDialog.vue'
 import { rpm, share } from './health/traffic'
@@ -118,6 +119,18 @@ function close(): void {
   void router.replace({ query: q })
 }
 
+// ---- what is done by itself ----
+const guardOpen = ref(false)
+const guardPick = ref<string[]>([])
+function guardOne(name: string): void {
+  guardPick.value = [name]
+  guardOpen.value = true
+}
+function closeGuard(): void {
+  guardOpen.value = false
+  guardPick.value = []
+}
+
 // ---- rate limits ----
 const rateOpen = ref(false)
 const ratePick = ref<string[]>([])
@@ -145,6 +158,10 @@ function projectRoute(s: TrafficSite) {
         <span class="stale-dot" aria-hidden="true" />
         Mất kết nối, đang thử lại…
       </span>
+      <BaseButton :disabled="!data?.sites.length" @click="guardOpen = true">
+        <template #icon><AppIcon name="ban" :size="14" /></template>
+        Tự chặn…
+      </BaseButton>
       <BaseButton :disabled="!data?.sites.length" @click="rateOpen = true">
         <template #icon><AppIcon name="shield" :size="14" /></template>
         Giới hạn tốc độ…
@@ -215,6 +232,8 @@ function projectRoute(s: TrafficSite) {
                     <span class="cell-sub">
                       {{ s.name }}
                       <BaseBadge v-if="s.rate" tone="neutral" :title="`Giới hạn ${s.rate} request/giây mỗi IP`">≤ {{ num(s.rate) }}/giây</BaseBadge>
+                      <BaseBadge v-if="s.attack_until" tone="danger" title="Cloudflare đang kiểm tra mọi khách">Under Attack</BaseBadge>
+                      <BaseBadge v-if="s.auto" tone="neutral">Tự chặn</BaseBadge>
                     </span>
                   </td>
                   <td class="is-num is-strong" :class="{ bad: s.limit > 0 && s.now >= s.limit }">
@@ -266,7 +285,9 @@ function projectRoute(s: TrafficSite) {
       </p>
     </div>
 
-    <TrafficSiteDialog :name="open" :window="win" @close="close" @limit="limitOne" @banned="suspects?.refresh()" />
+    <TrafficSiteDialog :name="open" :window="win" @close="close" @limit="limitOne" @guard="guardOne" @banned="suspects?.refresh()" />
+    <GuardDialog :open="guardOpen" :sites="data?.sites ?? []" :preselect="guardPick" @close="closeGuard"
+      @done="closeGuard(); poll.refresh()" />
     <RateLimitDialog :open="rateOpen" :sites="data?.sites ?? []" :preselect="ratePick" @close="closeRate"
       @done="closeRate(); poll.refresh()" />
   </div>

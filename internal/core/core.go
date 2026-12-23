@@ -86,6 +86,7 @@ type Core struct {
 	usual       usualCache
 	blocks      blockState
 	push        cfPush
+	guard       guardState
 	php         *phprt.Manager
 	pmaFiles    *pma.Manager
 	jobs        *jobs.Manager
@@ -170,6 +171,7 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 	c.traffic, c.follow = traffic.NewTracker(), traffic.NewFollower()
 	c.blocks.kick = make(chan struct{}, 1)
 	c.push.kick = make(chan struct{}, 1)
+	c.guard.cap = rateCap{rate: 2, burst: 60}
 	c.rate.hits = map[string]*rateHit{}
 	c.php = phprt.New(run, dev)
 	c.pmaFiles = pma.New()
@@ -455,6 +457,8 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MTrafficAPIs, rpc.LevelSession, c.trafficAPIs)
 	rpc.Register(s, rpc.MTrafficSuspects, rpc.LevelSession, c.trafficSuspects)
 	rpc.Register(s, rpc.MTrafficNever, rpc.LevelElevated, c.trafficNever)
+	rpc.Register(s, rpc.MTrafficGuard, rpc.LevelElevated, c.trafficGuard)
+	rpc.Register(s, rpc.MTrafficAttack, rpc.LevelElevated, c.trafficAttack)
 	rpc.Register(s, rpc.MCloudflareGet, rpc.LevelSession, c.cloudflareGet)
 	rpc.Register(s, rpc.MCloudflareConnect, rpc.LevelElevated, c.cloudflareConnect)
 	rpc.Register(s, rpc.MCloudflareRemove, rpc.LevelElevated, c.cloudflareRemove)

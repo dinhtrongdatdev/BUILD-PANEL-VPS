@@ -729,6 +729,7 @@ server {
   access_log /var/log/nginx/cf-test.log;
   default_type application/json;
   location = /zones { return 200 "{\"success\":true,\"result\":[{\"id\":\"z1\",\"name\":\"vpanel.test\",\"status\":\"active\",\"account\":{\"name\":\"Test\"}}],\"result_info\":{\"total_count\":1}}"; }
+  location ~ /security_level$ { return 200 "{\"success\":true,\"result\":{\"value\":\"medium\"}}"; }
   location / {
     if ($request_method = GET) { return 200 "{\"success\":true,\"result\":[],\"result_info\":{\"total_count\":0}}"; }
     return 200 "{\"success\":true,\"result\":{\"id\":\"r1\"}}";
@@ -753,6 +754,19 @@ papi POST /api/firewall/unban '{"ip":"203.0.113.50"}' >/dev/null
 for _ in $(seq 1 25); do C="$(papi GET /api/cloudflare)"; [[ "$C" == *'"rules":0'* ]] && break; sleep 2; done
 expect "lifting it takes the rule back"            '"rules":0,"error":""' "$C"
 expect "by its API too"                            '2' "$(vsh 'grep -c "DELETE /zones/z1/firewall/access_rules/rules/r1" /var/log/nginx/cf-test.log')"
+# What a website does by itself when attacked, and Under Attack mode.
+expect "bans by itself is switched on"             '{}' "$(papi POST /api/traffic/guard '{"names":["site-vpanel-test"],"auto":true,"attack":true}')"
+expect "the website shows it"                      '"auto":true,"attack":true,"cloudflare":true,"attack_until":0' "$(papi GET '/api/traffic/site?name=site-vpanel-test')"
+expect "Under Attack is asked for by hand"         '{}' "$(papi POST /api/traffic/attack '{"name":"site-vpanel-test","on":true}')"
+for _ in $(seq 1 25); do [[ "$(vsh 'grep -c "PATCH /zones/z1/settings/security_level" /var/log/nginx/cf-test.log')" == 2 ]] && break; sleep 1; done
+expect "and Cloudflare is told"                    '2' "$(vsh 'grep -c "PATCH /zones/z1/settings/security_level" /var/log/nginx/cf-test.log')"
+T="$(papi GET '/api/traffic/site?name=site-vpanel-test')"
+absent "the website shows until when"              '"attack_until":0' "$T"
+expect "without an error"                          '"attack_error":""' "$T"
+papi POST /api/traffic/attack '{"name":"site-vpanel-test","on":false}' >/dev/null
+for _ in $(seq 1 25); do T="$(papi GET '/api/traffic/site?name=site-vpanel-test')"; [[ "$T" == *'"attack_until":0'* ]] && break; sleep 1; done
+expect "and it is switched off again"              '"attack_until":0' "$T"
+papi POST /api/traffic/guard '{"names":["site-vpanel-test"],"auto":false,"attack":false}' >/dev/null
 papi POST /api/cloudflare/remove "{\"id\":\"$(grep -oE '"id":"[0-9a-f]+' <<<"$C" | head -1 | cut -d'"' -f4)\"}" >/dev/null
 for _ in $(seq 1 15); do C="$(papi GET /api/cloudflare)"; [[ "$C" == *'"conns":[]'* ]] && break; sleep 1; done
 expect "and it is disconnected"                    '"conns":[]' "$C"

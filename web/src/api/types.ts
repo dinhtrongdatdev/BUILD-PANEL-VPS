@@ -917,6 +917,14 @@ export interface TrafficSite {
   learned: number
   /** requests of `req` refused because the address is banned */
   blocked: number
+  /** when attacked: bans the addresses by itself, has Cloudflare check every visitor */
+  auto: boolean
+  attack: boolean
+  /** a Cloudflare token manages its domain */
+  cloudflare: boolean
+  /** Under Attack mode is on until then (0 = off), and why it could not be switched */
+  attack_until: number
+  attack_error: string
 }
 
 /** An address that sent far more than visitors usually do; level 2: with other signs of an attack. */
@@ -944,6 +952,8 @@ export interface CloudflareConn {
   added: number
   zones: { name: string; active: boolean; sites: number }[]
   rules: number
+  /** the token may switch Under Attack mode */
+  levels: boolean
   error: string
   removing: boolean
 }

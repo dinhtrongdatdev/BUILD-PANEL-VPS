@@ -581,7 +581,7 @@ func (c *Core) sitesDelete(ctx context.Context, call *rpc.Call, req *rpc.SiteDel
 // dropSiteState forgets what is kept about a website beside its row. A new
 // one starts with it too: one deleted by 0.31.1 left its Redis prefix behind.
 func (c *Core) dropSiteState(ctx context.Context, name string) {
-	for _, k := range []string{rateKey(name), cloudflareKey(name), apiKey(name), pausedKey(name), siteRedisKey(name)} {
+	for _, k := range []string{rateKey(name), cloudflareKey(name), apiKey(name), pausedKey(name), siteRedisKey(name), guardKey(name)} {
 		if _, err := c.db.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", k); err != nil {
 			c.log.Warn("website's setting not deleted", "key", k, "err", err)
 		}
