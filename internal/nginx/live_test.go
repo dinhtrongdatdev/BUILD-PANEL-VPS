@@ -57,9 +57,12 @@ http {
 	client_body_temp_path %[1]s/tmp/a; proxy_temp_path %[1]s/tmp/b; fastcgi_temp_path %[1]s/tmp/c; uwsgi_temp_path %[1]s/tmp/d; scgi_temp_path %[1]s/tmp/e;
 	server_names_hash_bucket_size 128;
 	map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+	set_real_ip_from 127.0.0.1;
+	real_ip_header CF-Connecting-IP;
+%[3]s
 %[2]s
 }
-`, dir, site)
+`, dir, site, RenderBlocked())
 	if err := os.WriteFile(conf, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -244,5 +247,23 @@ func TestLiveCopies(t *testing.T) {
 			t.Errorf("a visitor moved from copy %s to %s", first, b)
 			break
 		}
+	}
+}
+
+// A banned visitor behind Cloudflare (this machine, here) is refused, by its
+// own address and not by Cloudflare's; an IPv6 one with all of its /64.
+func TestLiveBlocked(t *testing.T) {
+	t.Cleanup(func() { SetBlocked(nil) })
+	SetBlocked([]string{"203.0.113.5", "2001:db8:1:2::/64"})
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "in") }))
+	defer app.Close()
+	addr := startNginx(t, Site{Kind: KindProject, Upstream: app.URL})
+	for ip, in := range map[string]bool{"203.0.113.5": false, "2001:db8:1:2::77": false, "203.0.113.6": true, "2001:db8:1:3::77": true} {
+		if b, _ := ask(t, addr, "GET", "/", "CF-Connecting-IP", ip); (b == "in") != in {
+			t.Errorf("%s: %q", ip, b)
+		}
+	}
+	if b, _ := ask(t, addr, "GET", "/"); b != "in" {
+		t.Errorf("a visitor who is not banned: %q", b)
 	}
 }
