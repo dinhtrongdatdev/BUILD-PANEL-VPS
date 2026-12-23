@@ -11,8 +11,12 @@ import { confirmDialog } from '../../state/confirm'
 import { toast, toastError } from '../../state/toast'
 import { dateTime } from '../../utils/format'
 import JobDialog from '../database/JobDialog.vue'
+import { groupProblems, matches } from './groups'
+import IgnoreButton from './IgnoreButton.vue'
 import { levelMeta, panelRoute, since } from './levels'
 
+// The same problem of several websites is one row that opens. "Bỏ qua" takes
+// a known one out of the list.
 // "Cần xử lý": every check at warn or crit (the server sends them worst
 // first), with what was measured, what to do and a way to the page that fixes it.
 // A check the panel can repair itself carries a fix: its command is shown
@@ -21,7 +25,27 @@ import { levelMeta, panelRoute, since } from './levels'
 const props = defineProps<{ checks: HealthCheck[]; now: number }>()
 const emit = defineEmits<{ changed: [] }>()
 
-const rows = computed(() => props.checks.map((c) => ({ c, meta: levelMeta(c.level), to: panelRoute(c.link, c.key) })))
+const PAGE = 15
+const query = ref('')
+const shown = ref(PAGE)
+
+const all = computed(() => groupProblems(props.checks.filter((c) => matches(c, query.value))))
+/** the text all have in common; each member shows its own when they differ */
+const same = (cs: HealthCheck[], k: 'detail' | 'hint'): string => (cs.every((c) => c[k] === cs[0][k]) ? cs[0][k] : '')
+
+const rows = computed(() =>
+  all.value.slice(0, shown.value).map((g) => ({
+    id: g.id,
+    c: g.first,
+    many: g.checks.length > 1 ? g.checks : null,
+    checks: g.checks,
+    unit: g.first.group === 'web' ? 'website' : 'nơi',
+    detail: same(g.checks, 'detail'),
+    hint: same(g.checks, 'hint'),
+    meta: levelMeta(g.first.level),
+    to: g.checks.length > 1 ? null : panelRoute(g.first.link, g.first.key),
+  })),
+)
 
 const starting = ref('')
 const job = ref<Job | null>(null)
@@ -61,25 +85,44 @@ function closeJob(): void {
     :subtitle="checks.length ? `${checks.length} mục, nghiêm trọng nhất ở trên` : undefined"
     flush
   >
+    <template v-if="checks.length > 8" #actions>
+      <input v-model="query" class="input find" type="search" aria-label="Tìm trong các mục cần xử lý" placeholder="Tìm website, vấn đề…" />
+    </template>
     <ul v-if="rows.length" class="problems">
-      <li v-for="{ c, meta, to } in rows" :key="c.key" class="problem" :class="`is-${meta.tone}`">
+      <li v-for="{ id, c, many, unit, detail, hint, checks: members, meta, to } in rows" :key="id" class="problem" :class="`is-${meta.tone}`">
         <div class="problem-head">
           <BaseBadge :tone="meta.tone">
             <AppIcon :name="meta.icon" :size="13" />
             {{ meta.label }}
           </BaseBadge>
           <h3 class="problem-title">
-            <span class="problem-where">{{ c.where }}</span>
-            <span v-if="c.where && c.title" aria-hidden="true"> · </span>
+            <span class="problem-where">{{ many ? `${many.length} ${unit}` : c.where }}</span>
+            <span v-if="many || (c.where && c.title)" aria-hidden="true"> · </span>
             <span>{{ c.title }}</span>
           </h3>
-          <span v-if="c.value" class="problem-value">{{ c.value }}</span>
+          <span v-if="!many && c.value" class="problem-value">{{ c.value }}</span>
         </div>
-        <p v-if="c.detail" class="problem-detail">{{ c.detail }}</p>
-        <div v-if="c.hint || c.fix" class="problem-hint">
+        <details v-if="many" class="members">
+          <summary>Xem {{ many.length }} {{ unit }}: {{ many.slice(0, 3).map((m) => m.where).join(', ') }}{{ many.length > 3 ? '…' : '' }}</summary>
+          <ul>
+            <li v-for="m in many" :key="m.key">
+              <span class="member-text">
+                <RouterLink v-if="panelRoute(m.link, m.key)" :to="panelRoute(m.link, m.key)!">{{ m.where }}</RouterLink>
+                <strong v-else>{{ m.where }}</strong>
+                <span v-if="m.value" class="member-value">{{ m.value }}</span>
+                <span v-if="m.since" class="problem-time">{{ since(m.since, now) }}</span>
+                <span v-if="!detail && m.detail" class="member-more">{{ m.detail }}</span>
+                <span v-if="!hint && m.hint" class="member-more">{{ m.hint }}</span>
+              </span>
+              <IgnoreButton :checks="[m]" @changed="emit('changed')" />
+            </li>
+          </ul>
+        </details>
+        <p v-if="detail" class="problem-detail">{{ detail }}</p>
+        <div v-if="hint || c.fix" class="problem-hint">
           <AppIcon name="info" :size="14" />
           <div class="problem-hint-body">
-            <span><strong>Cách xử lý:</strong> {{ c.hint }}</span>
+            <span><strong>Cách xử lý:</strong> {{ hint }}</span>
             <div v-if="c.fix" class="problem-fix">
               <code class="problem-cmd">{{ c.fix.command }}</code>
               <BaseButton size="sm" variant="primary" :loading="starting === c.key" :disabled="!!starting && starting !== c.key" @click="runFix(c)">
@@ -90,13 +133,14 @@ function closeJob(): void {
             </div>
           </div>
         </div>
-        <div v-if="c.since || to" class="problem-foot">
-          <span v-if="c.since" class="problem-since">
+        <div class="problem-foot">
+          <span v-if="!many && c.since" class="problem-since">
             <AppIcon name="clock" :size="13" />
             Bắt đầu: {{ since(c.since, now) }}
             <time class="problem-time" :datetime="new Date(c.since * 1000).toISOString()">({{ dateTime(c.since) }})</time>
           </span>
-          <RouterLink v-if="to" class="btn btn-secondary btn-sm problem-go" :to="to">
+          <IgnoreButton class="problem-go" :checks="members" @changed="emit('changed')" />
+          <RouterLink v-if="to" class="btn btn-secondary btn-sm" :to="to">
             <span class="btn-label">Đi tới</span>
             <span class="sr-only">trang xử lý: {{ c.where }}, {{ c.title }}</span>
             <AppIcon name="chevron-right" :size="14" />
@@ -104,9 +148,13 @@ function closeJob(): void {
         </div>
       </li>
     </ul>
+    <p v-else-if="checks.length" class="none">Không có mục nào khớp “{{ query }}”.</p>
     <EmptyState v-else icon="check-circle" title="Không có vấn đề nào">
       Mọi kiểm tra đều bình thường. Trang tự kiểm tra lại mỗi phút.
     </EmptyState>
+    <p v-if="all.length > shown" class="more">
+      <BaseButton size="sm" @click="shown += PAGE">Hiện thêm ({{ all.length - shown }})</BaseButton>
+    </p>
     <JobDialog :job="job" @finished="onFinished" @close="closeJob" />
   </BaseCard>
 </template>
@@ -208,6 +256,53 @@ function closeJob(): void {
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   overflow-wrap: anywhere;
+}
+.find {
+  width: min(260px, 60vw);
+}
+.members {
+  font-size: var(--fs-sm);
+}
+.members summary {
+  color: var(--accent);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.members ul {
+  max-height: 340px;
+  margin: 6px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.members li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 4px 5px 0;
+  border-top: 1px solid var(--border);
+}
+.member-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  overflow-wrap: anywhere;
+}
+.member-value {
+  color: var(--text-2);
+}
+.member-more {
+  flex-basis: 100%;
+  color: var(--text-2);
+}
+.none,
+.more {
+  margin: 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  text-align: center;
 }
 .problem-foot {
   display: flex;

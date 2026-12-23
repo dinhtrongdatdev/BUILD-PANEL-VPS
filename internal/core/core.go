@@ -114,6 +114,7 @@ type Core struct {
 	// uploads is what the last look at each PHP website's upload folders found.
 	uploads uploadScans
 	cf      cfWatch
+	alerts  alertsState
 }
 
 // NewRunner returns the command runner with every program the core may start.
@@ -328,7 +329,9 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	// The daily dump of every database became a task in 0.13.
 	c.ensureDefaultBackupTask(ctx)
 	go c.runTasks(ctx)
+	go c.stopPausedPHP(ctx)
 	go c.watchHealth(ctx)
+	go c.watchAlerts(ctx)
 	go c.watchUploads(ctx)
 	go c.watchClock(ctx)
 	go c.watchUpdates(ctx)
@@ -504,6 +507,12 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MHealthHistory, rpc.LevelSession, c.healthHistory)
 	// The repairs are a fixed list that only puts back what the panel set
 	// up (time sync, the saved firewall); nothing the caller sends runs.
+	rpc.Register(s, rpc.MHealthIgnore, rpc.LevelElevated, c.healthIgnore)
+	rpc.Register(s, rpc.MAlerts, rpc.LevelSession, c.alertsGet)
+	rpc.Register(s, rpc.MAlertsSet, rpc.LevelElevated, c.alertsSet)
+	rpc.Register(s, rpc.MAlertsTest, rpc.LevelElevated, c.alertsTest)
+	rpc.Register(s, rpc.MAlertsChats, rpc.LevelElevated, c.alertsChats)
+	rpc.Register(s, rpc.MSitesPause, rpc.LevelElevated, c.sitesPause)
 	rpc.Register(s, rpc.MHealthFix, rpc.LevelSession, c.healthFix)
 	rpc.Register(s, rpc.MServiceConfig, rpc.LevelSession, c.serviceConfig)
 	rpc.Register(s, rpc.MServiceConfigSet, rpc.LevelElevated, c.serviceConfigSet)

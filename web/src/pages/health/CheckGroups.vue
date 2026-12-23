@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, reactive } from 'vue'
 import type { HealthCheck } from '../../api/types'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseBadge from '../../components/ui/BaseBadge.vue'
@@ -10,11 +10,24 @@ import { GROUPS, groupMeta, levelMeta, panelRoute, type GroupMeta, type LevelTon
 // "Tất cả kiểm tra": every check, one block per group (Hệ thống, Dịch vụ,
 // MariaDB, Redis, Bảo mật), one compact row each. Problems keep the server's
 // worst-first order inside their group. A row that is not "ok" links to the
+// Healthy rows are folded into a count per group.
 // page that deals with it (info rows, e.g. "Cần khởi động lại", appear only here).
 const props = defineProps<{ checks: HealthCheck[] }>()
 
+interface Row {
+  c: HealthCheck
+  label: string
+  icon: GroupMeta['icon']
+  tone: LevelTone
+  to: string | null
+}
+
+const open = reactive(new Set<string>())
+const toggle = (id: string): void => void (open.delete(id) || open.add(id))
+
 interface GroupView extends GroupMeta {
-  rows: { c: HealthCheck; label: string; icon: GroupMeta['icon']; tone: LevelTone; to: string | null }[]
+  rows: Row[]
+  fine: Row[]
   summary: { text: string; tone: LevelTone }
 }
 
@@ -31,20 +44,22 @@ const groups = computed<GroupView[]>(() => {
     .filter((id) => by.has(id))
     .map((id) => {
       const checks = by.get(id)!
-      const crit = checks.filter((c) => c.level === 'crit').length
-      const warn = checks.filter((c) => c.level === 'warn').length
+      const crit = checks.filter((c) => c.level === 'crit' && !c.ignored).length
+      const warn = checks.filter((c) => c.level === 'warn' && !c.ignored).length
       const summary: GroupView['summary'] = crit
         ? { text: `${crit} nghiêm trọng`, tone: 'danger' }
         : warn
           ? { text: `${warn} cảnh báo`, tone: 'warn' }
           : { text: 'Ổn định', tone: 'ok' }
+      const row = (c: HealthCheck): Row => {
+        const m = levelMeta(c.level)
+        return { c, label: m.label, icon: m.icon, tone: m.tone, to: c.level === 'ok' ? null : panelRoute(c.link, c.key) }
+      }
       return {
         ...groupMeta(id),
         summary,
-        rows: checks.map((c) => {
-          const m = levelMeta(c.level)
-          return { c, label: m.label, icon: m.icon, tone: m.tone, to: c.level === 'ok' ? null : panelRoute(c.link, c.key) }
-        }),
+        rows: checks.filter((c) => c.level !== 'ok' && !c.ignored).map(row),
+        fine: checks.filter((c) => c.level === 'ok').map(row),
       }
     })
 })
@@ -60,7 +75,7 @@ const groups = computed<GroupView[]>(() => {
           <BaseBadge class="group-summary" :tone="g.summary.tone">{{ g.summary.text }}</BaseBadge>
         </h3>
         <ul class="rows">
-          <li v-for="r in g.rows" :key="r.c.key" class="row" :class="`is-${r.tone}`" :title="r.c.detail || undefined">
+          <li v-for="r in open.has(g.id) ? [...g.rows, ...g.fine] : g.rows" :key="r.c.key" class="row" :class="`is-${r.tone}`" :title="r.c.detail || undefined">
             <AppIcon class="row-icon" :name="r.icon" :size="15" />
             <span class="sr-only">{{ r.label }}:</span>
             <RouterLink v-if="r.to" class="row-text row-link" :to="r.to">
@@ -74,6 +89,11 @@ const groups = computed<GroupView[]>(() => {
             <span class="row-value">{{ r.c.value || '–' }}</span>
           </li>
         </ul>
+        <button v-if="g.fine.length" type="button" class="fold" :aria-expanded="open.has(g.id)" @click="toggle(g.id)">
+          <AppIcon name="check-circle" :size="15" />
+          {{ g.fine.length }} mục bình thường
+          <span class="fold-act">{{ open.has(g.id) ? 'Thu gọn' : 'Xem' }}</span>
+        </button>
       </section>
     </div>
     <EmptyState v-else icon="info" title="Chưa có kiểm tra nào" />
@@ -120,6 +140,30 @@ const groups = computed<GroupView[]>(() => {
 }
 .row:first-child {
   border-top: 0;
+}
+.group .rows {
+  max-height: 420px;
+  overflow-y: auto;
+}
+.fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.fold .icon {
+  color: var(--ok);
+}
+.fold-act {
+  margin-left: auto;
+  color: var(--accent);
 }
 .row-icon {
   margin-top: 2px;

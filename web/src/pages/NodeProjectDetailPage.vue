@@ -23,14 +23,16 @@ import NodeProjectForm from './node/NodeProjectForm.vue'
 import NodeSetupSteps from './node/NodeSetupSteps.vue'
 import { installRunning, needsInstall, nodeMissing, projectBadge, runLine, setupSteps } from './node/shared'
 import ProjectDomains from './projects/ProjectDomains.vue'
+import ProjectWebsite from './projects/ProjectWebsite.vue'
 import ProjectRedis from './projects/ProjectRedis.vue'
 import { cpuTime, isUp, uptime } from './projects/shared'
 
 // One Node.js project (/projects/node/<name>): its state and actions, installing its
 // packages, settings, its Redis user, and logs.
-type TabId = 'overview' | 'settings' | 'redis' | 'logs'
+type TabId = 'overview' | 'web' | 'settings' | 'redis' | 'logs'
 const TABS: { id: TabId; label: string }[] = [
   { id: 'overview', label: 'Tổng quan' },
+  { id: 'web', label: 'Website' },
   { id: 'settings', label: 'Cài đặt' },
   { id: 'redis', label: 'Redis' },
   { id: 'logs', label: 'Nhật ký' },
@@ -312,6 +314,10 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
             Xóa project
           </BaseButton>
         </BaseCard>
+      </div>
+
+      <div v-if="tab === 'web'">
+        <ProjectWebsite :project="project.name" :port="project.port" />
       </div>
 
       <div v-if="tab === 'settings'">

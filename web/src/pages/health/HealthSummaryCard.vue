@@ -4,6 +4,7 @@ import AppIcon from '../../components/ui/AppIcon.vue'
 import SkeletonBlock from '../../components/ui/SkeletonBlock.vue'
 import { healthCounts, problemText, useHealth } from '../../composables/useHealth'
 import { useNow } from '../../composables/useNow'
+import { groupProblems } from './groups'
 import { levelMeta, isProblem, overall, since } from './levels'
 
 // The dashboard's line about the "Giám sát" page: overall state, the first
@@ -15,7 +16,9 @@ const SHOWN = 3
 const titleId = useId()
 
 const state = computed(() => overall(healthCounts.value.crit, healthCounts.value.warn))
-const problems = computed(() => (health.value?.checks ?? []).filter((c) => isProblem(c.level)))
+const problems = computed(() =>
+  groupProblems((health.value?.checks ?? []).filter((c) => isProblem(c.level) && !c.ignored)).map((g) => ({ c: g.first, n: g.checks.length })),
+)
 const title = computed(() => {
   const { crit, warn } = healthCounts.value
   return crit + warn ? `Giám sát: ${problemText(crit, warn)}` : 'Giám sát: mọi thứ ổn định'
@@ -28,12 +31,12 @@ const title = computed(() => {
     <div class="hs-text">
       <h2 :id="titleId" class="hs-title">{{ title }}</h2>
       <ul v-if="problems.length" class="hs-list">
-        <li v-for="c in problems.slice(0, SHOWN)" :key="c.key" class="hs-item">
+        <li v-for="{ c, n } in problems.slice(0, SHOWN)" :key="c.key" class="hs-item">
           <AppIcon :class="`is-${levelMeta(c.level).tone}`" :name="levelMeta(c.level).icon" :size="13" />
           <span class="sr-only">{{ levelMeta(c.level).label }}:</span>
           <span>
-            <strong>{{ c.where }}</strong> · {{ c.title }}<template v-if="c.value"> ({{ c.value }})</template>
-            <span v-if="c.since" class="hs-since"> – {{ since(c.since, now) }}</span>
+            <strong>{{ n > 1 ? `${n} ${c.group === 'web' ? 'website' : 'nơi'}` : c.where }}</strong> · {{ c.title }}<template v-if="n === 1 && c.value"> ({{ c.value }})</template>
+            <span v-if="n === 1 && c.since" class="hs-since"> – {{ since(c.since, now) }}</span>
           </span>
         </li>
         <li v-if="problems.length > SHOWN" class="hs-more">và {{ problems.length - SHOWN }} mục khác</li>

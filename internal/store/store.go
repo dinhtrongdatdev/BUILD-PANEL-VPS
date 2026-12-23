@@ -427,4 +427,7 @@ CREATE TABLE site_domains (
 ) WITHOUT ROWID;
 CREATE INDEX site_domains_site ON site_domains(site);
 `,
+	// alerted: the level last told to the administrator ("" = none,
+	// "closed" = its end too).
+	`ALTER TABLE incidents ADD COLUMN alerted TEXT NOT NULL DEFAULT '';`,
 }

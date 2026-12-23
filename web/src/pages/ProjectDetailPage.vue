@@ -22,6 +22,7 @@ import ProjectActions from './projects/ProjectActions.vue'
 import ProjectConfig from './projects/ProjectConfig.vue'
 import ProjectDanger from './projects/ProjectDanger.vue'
 import ProjectDomains from './projects/ProjectDomains.vue'
+import ProjectWebsite from './projects/ProjectWebsite.vue'
 import ProjectRedis from './projects/ProjectRedis.vue'
 import ProjectStateBadge from './projects/ProjectStateBadge.vue'
 import { cpuTime, ensureProjectDefaults, isUp, projectDefaults, uptime } from './projects/shared'
@@ -29,9 +30,10 @@ import { cpuTime, ensureProjectDefaults, isUp, projectDefaults, uptime } from '.
 // One Go project (/projects/<name>): tabs Tổng quan, Cấu hình, Redis and
 // Nhật ký (?tab=config|redis|logs), laid out like a website's page.
 
-type TabId = 'overview' | 'config' | 'redis' | 'logs'
+type TabId = 'overview' | 'web' | 'config' | 'redis' | 'logs'
 const TABS: { id: TabId; label: string }[] = [
   { id: 'overview', label: 'Tổng quan' },
+  { id: 'web', label: 'Website' },
   { id: 'config', label: 'Cấu hình' },
   { id: 'redis', label: 'Redis' },
   { id: 'logs', label: 'Nhật ký' },
@@ -458,6 +460,10 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
           />
           <ProjectDanger class="span-4" :name="project.name" :user="project.user" :dir="runDir" @deleted="onDeleted" />
         </div>
+      </div>
+
+      <div v-if="tab === 'web'" id="projpanel-web" role="tabpanel" aria-labelledby="projtab-web">
+        <ProjectWebsite :key="`web-${project.name}`" :project="project.name" :port="project.port" />
       </div>
 
       <div v-if="tab === 'redis'" id="projpanel-redis" role="tabpanel" aria-labelledby="projtab-redis">

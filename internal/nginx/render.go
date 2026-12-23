@@ -185,6 +185,8 @@ type Site struct {
 	Upstream string // proxy, project: http(s)://host[:port][/path]
 	// CloudflareOnly refuses visitors who connect to this server directly.
 	CloudflareOnly bool
+	// Paused answers everybody with a notice and 503.
+	Paused bool
 	// HTTPS: a certificate is in CertDir/<Name>. ForceHTTPS redirects
 	// plain HTTP (except ACME challenges); HSTS adds the header.
 	HTTPS      bool
@@ -473,6 +475,11 @@ const (
 	MaxBurst = 100000
 )
 
+// pausedPage is written inside double quotes: it has none of its own, and no $.
+const pausedPage = `<!doctype html><html lang='vi'><meta charset='utf-8'><meta name='viewport' content='width=device-width'>` +
+	`<title>Website tạm dừng</title><body style='font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;text-align:center'>` +
+	`<div><h1 style='font-size:1.5rem'>Website đang tạm dừng</h1><p>Vui lòng quay lại sau.</p></div></body></html>`
+
 // RenderSite produces the site's file.
 func RenderSite(s Site, o Options) (string, error) {
 	s, err := s.Normalize()
@@ -599,6 +606,16 @@ func RenderSite(s Site, o Options) (string, error) {
 		}
 	}
 	content := func() {
+		if s.Paused {
+			w("\tlocation / {")
+			w("\t\ttypes { }") // or /x.css would be sent as a style sheet
+			w("\t\tdefault_type \"text/html; charset=utf-8\";")
+			w("\t\tadd_header Retry-After 3600 always;")
+			w("\t\tadd_header Cache-Control no-store always;")
+			w("\t\treturn 503 \"%s\";", pausedPage)
+			w("\t}")
+			return
+		}
 		s.apiLimits(w)
 		custom(s.CustomServer, "\t")
 		if s.MaxBodyMB > 0 {

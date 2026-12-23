@@ -20,12 +20,13 @@ import SiteApis from './websites/SiteApis.vue'
 import SiteCloudflare from './websites/SiteCloudflare.vue'
 import SiteDanger from './websites/SiteDanger.vue'
 import SiteNginx from './websites/SiteNginx.vue'
+import SitePause from './websites/SitePause.vue'
 import SitePhpCard from './websites/SitePhpCard.vue'
 import SiteRateLimit from './websites/SiteRateLimit.vue'
 import SiteSettingsCard from './websites/SiteSettingsCard.vue'
 import SiteSsl from './websites/SiteSsl.vue'
 import SiteSslBadge from './websites/SiteSslBadge.vue'
-import { KINDS, siteLink } from './websites/shared'
+import { KINDS, LOG_SOURCES, siteLink } from './websites/shared'
 
 // One website (/websites/<name>): tabs Tổng quan, API, SSL, Tên miền khách, Cấu hình nginx and
 // Nhật ký (?tab=apis|ssl|customers|nginx|logs). ?issue=1 with the SSL tab opens the Let's Encrypt dialog
@@ -182,20 +183,6 @@ const kindLabel = computed(() => KINDS.find((k) => k.value === site.value?.kind)
 
 // ---- logs ----
 
-const LOG_SOURCES: LogSource[] = [
-  {
-    id: 'access',
-    label: 'Truy cập (access.log)',
-    subtitle: 'Mỗi yêu cầu tới website, theo định dạng combined của nginx; trả lỗi 4xx/5xx được tô màu.',
-    empty: 'Chưa có truy cập nào được ghi lại.',
-  },
-  {
-    id: 'error',
-    label: 'Lỗi (error.log)',
-    subtitle: 'Lỗi và cảnh báo của nginx cho website này: không tìm thấy file, ứng dụng không trả lời…',
-    empty: 'Chưa có lỗi nào được ghi lại.',
-  },
-]
 
 const PHP_LOG_SOURCES: LogSource[] = [
   {
@@ -279,6 +266,8 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
         <RouterLink :to="{ name: 'app-detail', params: { name: 'nginx' } }">Cài nginx</RouterLink> để website hoạt động
         trở lại.
       </AlertBox>
+
+      <SitePause v-if="site.paused_at" :site="site" @changed="refresh" />
 
       <div ref="tablist" class="tabs" role="tablist" :aria-label="`Quản lý website ${main}`" @keydown="onKeydown">
         <button
@@ -372,6 +361,7 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
           <SitePhpCard v-if="site.kind === 'php'" :site="site" @changed="refresh" />
           <SiteRateLimit :key="`rate-${site.name}`" :site="site" @changed="refresh" />
           <SiteCloudflare :key="`cf-${site.name}`" :site="site" @changed="refresh" />
+          <SitePause v-if="!site.paused_at" :site="site" @changed="refresh" />
 
           <div class="grid">
             <SiteSettingsCard

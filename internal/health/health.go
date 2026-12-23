@@ -126,6 +126,9 @@ type Snapshot struct {
 	SecurityUpdates int
 	// Certs are the websites' certificates.
 	Certs []Cert
+	// Paused websites; AlertsError is why the last alert was not sent.
+	Paused      []Paused
+	AlertsError string
 	// Cloudflare: websites that take visitors from Cloudflare only while
 	// some of their domains do not go through it.
 	Cloudflare []CloudflareWatch
@@ -338,6 +341,13 @@ func phpCheck(p PHPWatch) rpc.HealthCheck {
 	return c
 }
 
+// Paused is a website its administrator paused, Days ago.
+type Paused struct {
+	Site   string
+	Domain string
+	Days   int
+}
+
 // CloudflareWatch is a website that takes visitors from Cloudflare only;
 // Direct are its domains that lead elsewhere.
 type CloudflareWatch struct {
@@ -459,6 +469,12 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 			Hint:   "Chọn lúc ít người dùng rồi bấm Khởi động lại trong trang Hệ thống."})
 	}
 
+	if s.AlertsError != "" {
+		add(rpc.HealthCheck{Key: "sys:alerts", Group: "system", Where: "Cảnh báo", Level: Warn, Link: "/settings?tab=alerts",
+			Title: "Không gửi được cảnh báo", Value: s.AlertsError,
+			Detail: "Panel không gửi được tin qua một trong các kênh đã bật, nên có thể bạn không được báo khi có sự cố.",
+			Hint:   "Mở Cài đặt → Cảnh báo, sửa theo lỗi trên rồi bấm Gửi thử."})
+	}
 	switch {
 	case s.PanelUpdateFailed != "":
 		add(rpc.HealthCheck{Key: "sys:panel-update", Group: "system", Where: "VPanel", Level: Warn, Link: "/settings#cap-nhat",
@@ -482,6 +498,14 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 	// ---- websites ----
 	for _, c := range s.Certs {
 		add(certCheck(c))
+	}
+	for _, p := range s.Paused {
+		ch := rpc.HealthCheck{Key: "web:paused:" + p.Site, Group: "web", Where: "Website " + p.Domain, Level: Info,
+			Link: "/websites/" + p.Site, Title: "Đang tạm dừng", Hint: "Mở trang của website rồi bấm Cho chạy lại khi đã xử lý xong."}
+		if p.Days > 0 {
+			ch.Value = fmt.Sprintf("%d ngày", p.Days)
+		}
+		add(ch)
 	}
 	for _, w := range s.Cloudflare {
 		add(cloudflareCheck(w))
@@ -527,7 +551,7 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 func WorstLevel(cs []rpc.HealthCheck) string {
 	w := OK
 	for _, c := range cs {
-		if Worse(c.Level, w) {
+		if !c.Ignored && Worse(c.Level, w) {
 			w = c.Level
 		}
 	}

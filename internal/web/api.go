@@ -474,6 +474,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/sites/cloudflare", post[rpc.SiteCloudflareReq](s, rpc.MSitesCloudflare))
 	mux.Handle("POST /api/sites/rate-limit", post[rpc.SiteRateReq](s, rpc.MSitesRateLimit))
 	mux.Handle("POST /api/sites/{name}", named[rpc.SiteSettings](s, rpc.MSitesUpdate, true))
+	mux.Handle("POST /api/sites/{name}/pause", named[rpc.SitePauseReq](s, rpc.MSitesPause, true))
 	mux.Handle("POST /api/sites/{name}/delete", named[rpc.SiteDeleteReq](s, rpc.MSitesDelete, true))
 	mux.Handle("POST /api/sites/{name}/ssl", named[rpc.SiteSSLReq](s, rpc.MSitesSSL, true))
 	mux.Handle("GET /api/sites/{name}/custom-domains", named[rpc.CustomDomainReq](s, rpc.MSitesCustomList, false))
@@ -517,6 +518,11 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/health/history", query(s, rpc.MHealthHistory, func(q url.Values, r *rpc.HealthHistoryReq) {
 		r.Range = q.Get("range")
 	}))
+	mux.Handle("POST /api/health/ignore", post[rpc.HealthIgnoreReq](s, rpc.MHealthIgnore))
+	mux.Handle("GET /api/alerts", get(s, rpc.MAlerts))
+	mux.Handle("POST /api/alerts", post[rpc.AlertsConf](s, rpc.MAlertsSet))
+	mux.Handle("POST /api/alerts/test", post[rpc.AlertsTestReq](s, rpc.MAlertsTest))
+	mux.Handle("POST /api/alerts/telegram-chats", post[rpc.AlertsConf](s, rpc.MAlertsChats))
 	mux.Handle("POST /api/health/fix", post[rpc.HealthFixReq](s, rpc.MHealthFix))
 
 	mux.Handle("GET /api/audit", list(s, rpc.MAuditList))

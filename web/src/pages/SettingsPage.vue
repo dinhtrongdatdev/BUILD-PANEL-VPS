@@ -21,6 +21,7 @@ import { confirmDialog } from '../state/confirm'
 import { refreshSession, session } from '../state/session'
 import { toast, toastError } from '../state/toast'
 import { dateTime, timeAgo, userAgentShort } from '../utils/format'
+import AlertSettings from './settings/AlertSettings.vue'
 import ApiTokens from './settings/ApiTokens.vue'
 import PanelUpdate from './settings/PanelUpdate.vue'
 import RootPassword from './settings/RootPassword.vue'
@@ -32,10 +33,11 @@ const now = useNow()
 // The old anchors still work: /settings#cap-nhat (from "Giám sát") opens the
 // update tab, /settings#mat-khau-root the server tab.
 
-type TabId = 'update' | 'account' | 'sessions' | 'api' | 'server'
+type TabId = 'update' | 'alerts' | 'account' | 'sessions' | 'api' | 'server'
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'update', label: 'Cập nhật' },
+  { id: 'alerts', label: 'Cảnh báo' },
   { id: 'account', label: 'Tài khoản' },
   { id: 'sessions', label: 'Phiên đăng nhập' },
   { id: 'api', label: 'API' },
@@ -281,7 +283,7 @@ onMounted(() => {
   <div class="page">
     <PageHeader
       title="Cài đặt"
-      description="Cập nhật panel, tài khoản quản trị (mật khẩu, mã khôi phục, phiên đăng nhập) và mật khẩu root của máy chủ."
+      description="Cập nhật panel, cảnh báo qua Telegram và email, tài khoản quản trị (mật khẩu, mã khôi phục, phiên đăng nhập) và mật khẩu root của máy chủ."
     />
 
     <div ref="tablist" class="tabs settings-tabs" role="tablist" aria-label="Nhóm cài đặt" @keydown="onTabKeydown">
@@ -304,6 +306,11 @@ onMounted(() => {
     <!-- Panel update (the health page links here: /settings#cap-nhat) -->
     <div v-show="tab === 'update'" id="tabpanel-update" class="tabpanel" role="tabpanel" aria-labelledby="tab-update">
       <PanelUpdate id="cap-nhat" />
+    </div>
+
+    <!-- Problems sent to Telegram or by email -->
+    <div v-if="tab === 'alerts'" id="tabpanel-alerts" class="tabpanel" role="tabpanel" aria-labelledby="tab-alerts">
+      <AlertSettings />
     </div>
 
     <!-- The panel's admin account: password and recovery codes -->

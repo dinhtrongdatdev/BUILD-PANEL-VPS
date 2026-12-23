@@ -118,10 +118,25 @@ func (c *Core) siteTarget(ctx context.Context, s rpc.SiteSettings) (string, erro
 // render makes the site's nginx file: the administrator's own in mode
 // "full", the panel's (with the snippets) otherwise.
 func (c *Core) renderSite(ctx context.Context, r siteRow) (string, error) {
+	if c.sitePaused(ctx, r.s.Name) > 0 {
+		return c.renderPaused(ctx, r)
+	}
 	if r.ng.Mode == nginx.ModeFull && r.ng.Full != "" {
 		return r.ng.Full, nil
 	}
 	return c.renderPanelSite(ctx, r)
+}
+
+// renderPaused is the file of a paused website: its names and certificates,
+// and nothing that depends on what is behind it.
+func (c *Core) renderPaused(ctx context.Context, r siteRow) (string, error) {
+	customs, err := c.customNginx(ctx, r.s.Name)
+	if err != nil {
+		return "", err
+	}
+	return nginx.RenderSite(nginx.Site{Name: r.s.Name, Domains: r.s.Domains, Kind: nginx.KindProxy, Upstream: "http://127.0.0.1:9",
+		Paused: true, HTTPS: r.cert.Mode != "", ForceHTTPS: r.s.ForceHTTPS, HSTS: r.s.HSTS, Custom: customs,
+		CloudflareOnly: c.siteCloudflare(ctx, r.s.Name)}, c.web.HostOptions(ctx))
 }
 
 func (c *Core) renderPanelSite(ctx context.Context, r siteRow) (string, error) {
@@ -303,7 +318,7 @@ func (c *Core) siteView(ctx context.Context, r siteRow) rpc.Site {
 // websites) already read.
 func (c *Core) siteViewWith(ctx context.Context, r siteRow, use unitUse) rpc.Site {
 	v := rpc.Site{SiteSettings: r.s, CreatedAt: r.created, Cert: r.cert, RateLimit: c.siteRate(ctx, r.s.Name),
-		CloudflareOnly: c.siteCloudflare(ctx, r.s.Name)}
+		CloudflareOnly: c.siteCloudflare(ctx, r.s.Name), PausedAt: c.sitePaused(ctx, r.s.Name)}
 	v.Target, _ = c.siteTarget(ctx, r.s)
 	if v.Domains == nil {
 		v.Domains = []string{}
@@ -546,8 +561,8 @@ func (c *Core) sitesDelete(ctx context.Context, call *rpc.Call, req *rpc.SiteDel
 		return nil, err
 	}
 	_, _ = c.db.ExecContext(ctx, "DELETE FROM site_nginx_history WHERE site = ?", r.s.Name)
-	_, _ = c.db.ExecContext(ctx, "DELETE FROM settings WHERE key IN (?, ?, ?)",
-		rateKey(r.s.Name), cloudflareKey(r.s.Name), apiKey(r.s.Name))
+	_, _ = c.db.ExecContext(ctx, "DELETE FROM settings WHERE key IN (?, ?, ?, ?)",
+		rateKey(r.s.Name), cloudflareKey(r.s.Name), apiKey(r.s.Name), pausedKey(r.s.Name))
 	c.cf.set(r.s.Name, nil)
 	detail := "giữ thư mục"
 	if req.DeleteFiles {

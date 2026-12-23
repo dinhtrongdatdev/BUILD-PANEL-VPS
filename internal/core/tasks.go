@@ -1046,7 +1046,28 @@ func urlAccess(s *rpc.TaskSettings, prev *rpc.TaskSettings, call *rpc.Call) erro
 // redirects included, is checked against the address actually dialled, so
 // neither a redirect nor a DNS answer can lead it somewhere it may not go.
 func urlClient(allowLocal bool) *http.Client {
-	d := &net.Dialer{
+	d := guardedDialer(allowLocal)
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:                  nil,
+			DialContext:            d.DialContext,
+			ForceAttemptHTTP2:      true,
+			TLSHandshakeTimeout:    15 * time.Second,
+			MaxResponseHeaderBytes: 64 << 10,
+			DisableKeepAlives:      true,
+		},
+		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("chuyển hướng quá nhiều lần")
+			}
+			return nil
+		},
+	}
+}
+
+// guardedDialer checks the address of every connection it makes.
+func guardedDialer(allowLocal bool) *net.Dialer {
+	return &net.Dialer{
 		Timeout: 15 * time.Second,
 		Control: func(_, address string, _ syscall.RawConn) error {
 			ap, err := netip.ParseAddrPort(address)
@@ -1064,22 +1085,14 @@ func urlClient(allowLocal bool) *http.Client {
 			return nil
 		},
 	}
-	return &http.Client{
-		Transport: &http.Transport{
-			Proxy:                  nil,
-			DialContext:            d.DialContext,
-			ForceAttemptHTTP2:      true,
-			TLSHandshakeTimeout:    15 * time.Second,
-			MaxResponseHeaderBytes: 64 << 10,
-			DisableKeepAlives:      true,
-		},
-		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return errors.New("chuyển hướng quá nhiều lần")
-			}
-			return nil
-		},
-	}
+}
+
+// guardedClient is urlClient for a fixed service on the internet: it does
+// not follow redirects.
+func guardedClient() *http.Client {
+	h := urlClient(false)
+	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return h
 }
 
 func (c *Core) execURL(ctx context.Context, t rpc.Task) (string, error) {

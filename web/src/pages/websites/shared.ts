@@ -1,6 +1,7 @@
 // What the Website pages (list, detail, the project's "Tên miền" card) have
 // in common: how a site's kind and certificate are shown, and its links.
 
+import type { LogSource } from '../../components/LogViewer.vue'
 import type { Site, SiteCert, SiteSettings } from '../../api/types'
 import type { IconName } from '../../components/ui/icons'
 import { dateOnly } from '../../utils/format'
@@ -185,3 +186,18 @@ export function issuerText(c: SiteCert): string {
   if (org && name && org !== name) return `${org} (${name})`
   return org || name || 'Không rõ'
 }
+
+export const LOG_SOURCES: LogSource[] = [
+  {
+    id: 'access',
+    label: 'Truy cập (access.log)',
+    subtitle: 'Mỗi yêu cầu tới website, theo định dạng combined của nginx; trả lỗi 4xx/5xx được tô màu.',
+    empty: 'Chưa có truy cập nào được ghi lại.',
+  },
+  {
+    id: 'error',
+    label: 'Lỗi (error.log)',
+    subtitle: 'Lỗi và cảnh báo của nginx cho website này: không tìm thấy file, ứng dụng không trả lời…',
+    empty: 'Chưa có lỗi nào được ghi lại.',
+  },
+]

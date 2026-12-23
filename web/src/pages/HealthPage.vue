@@ -12,6 +12,7 @@ import CheckGroups from './health/CheckGroups.vue'
 import HistoryCharts from './health/HistoryCharts.vue'
 import { isProblem, overall } from './health/levels'
 import HealthTabs from './health/HealthTabs.vue'
+import IgnoredList from './health/IgnoredList.vue'
 import ProblemList from './health/ProblemList.vue'
 
 // "Giám sát": what is wrong on the VPS right now, where, and what to do;
@@ -24,7 +25,8 @@ const now = useNow(15_000)
 const stateId = useId()
 
 const state = computed(() => overall(healthCounts.value.crit, healthCounts.value.warn))
-const problems = computed(() => (health.value?.checks ?? []).filter((c) => isProblem(c.level)))
+const problems = computed(() => (health.value?.checks ?? []).filter((c) => isProblem(c.level) && !c.ignored))
+const ignored = computed(() => (health.value?.checks ?? []).filter((c) => c.ignored))
 const okCount = computed(() => (health.value?.checks ?? []).filter((c) => c.level === 'ok').length)
 const infoCount = computed(() => (health.value?.checks ?? []).filter((c) => c.level === 'info').length)
 
@@ -46,6 +48,10 @@ const updated = computed(() => {
       title="Giám sát"
       description="Những gì đang bất thường trên VPS, ở đâu và cách xử lý. Panel tự kiểm tra lại mỗi phút."
     >
+      <RouterLink class="btn btn-secondary" :to="{ name: 'settings', query: { tab: 'alerts' } }">
+        <AppIcon name="bell" :size="14" />
+        <span class="btn-label">Gửi cảnh báo</span>
+      </RouterLink>
       <BaseButton :loading="loading && !!health" :disabled="!health && !error" @click="refresh">
         <template #icon><AppIcon name="refresh" :size="14" /></template>
         Làm mới
@@ -106,6 +112,7 @@ const updated = computed(() => {
         </section>
 
         <ProblemList :checks="problems" :now="now" @changed="refresh" />
+        <IgnoredList v-if="ignored.length" :checks="ignored" @changed="refresh" />
         <CheckGroups :checks="health.checks" />
       </template>
 

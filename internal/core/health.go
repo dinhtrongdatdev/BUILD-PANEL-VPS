@@ -54,7 +54,8 @@ type openIncident struct {
 }
 
 type monitor struct {
-	runMu sync.Mutex // one evaluation at a time
+	runMu    sync.Mutex // one evaluation at a time
+	ignoreMu sync.Mutex // one change of the ignored problems at a time
 
 	mu       sync.Mutex
 	last     *rpc.HealthResp
@@ -257,6 +258,9 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 	}
 	if sites, err := c.allSites(ctx); err == nil {
 		for _, r := range sites {
+			if at := c.sitePaused(ctx, r.s.Name); at > 0 {
+				s.Paused = append(s.Paused, health.Paused{Site: r.s.Name, Domain: r.s.Domains[0], Days: int(now.Sub(time.Unix(at, 0)).Hours() / 24)})
+			}
 			if r.cert.Mode == "" || r.cert.NotAfter == 0 {
 				continue
 			}
@@ -266,6 +270,7 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 		s.Cloudflare = c.cloudflareWatch(sites)
 	}
 	s.Tasks = c.taskWatch(ctx, now)
+	s.AlertsError = c.alertsError()
 
 	// The history kept below is only touched here, under runMu; m.mu
 	// guards what other goroutines read (last, open, sshPw, the SSH guard).
@@ -456,6 +461,7 @@ func (c *Core) checkHealth(ctx context.Context, store bool) *rpc.HealthResp {
 	snap, dbConns, redisMem := c.gather(ctx, now)
 	checks := health.Evaluate(snap)
 	c.trackIncidents(ctx, checks, now)
+	c.markIgnored(ctx, checks, now)
 	resp := &rpc.HealthResp{CheckedAt: now.Unix(), Level: health.WorstLevel(checks), Checks: checks}
 	m.mu.Lock()
 	m.last = resp

@@ -151,6 +151,9 @@ func (c *Core) phpInstall(ctx context.Context, call *rpc.Call, req *rpc.PHPVersi
 // configuration or binary changed.
 func (c *Core) phpReloadSites(ctx context.Context, log jobs.Log, minor, action string) {
 	for _, name := range c.phpSites(ctx)[minor] {
+		if c.sitePaused(ctx, name) > 0 {
+			continue
+		}
 		if log != nil {
 			log.Printf("Nạp lại PHP của website %s", name)
 		}
@@ -310,7 +313,7 @@ func (c *Core) reapplyPHPSites(ctx context.Context, minor string) {
 	defer siteMu.Unlock()
 	all, _ := c.allSites(ctx)
 	for _, r := range all {
-		if r.s.Kind == nginx.KindPHP && r.s.PHP == minor {
+		if r.s.Kind == nginx.KindPHP && r.s.PHP == minor && c.sitePaused(ctx, r.s.Name) == 0 {
 			if err := c.php.ApplySite(ctx, c.sitePHP(ctx, r.s)); err != nil {
 				c.log.Warn("php site not updated", "site", r.s.Name, "err", err)
 			}
@@ -377,6 +380,9 @@ func (c *Core) applySitePHP(ctx context.Context, s rpc.SiteSettings, newRoot boo
 		for _, d := range []string{filepath.Dir(nginx.CacheDir), nginx.CacheDir} {
 			_ = os.Chmod(d, 0o755)
 		}
+	}
+	if c.sitePaused(ctx, s.Name) > 0 {
+		return nil // written and started when the website runs again
 	}
 	return c.php.ApplySite(ctx, ps)
 }
@@ -478,6 +484,9 @@ func (c *Core) sitesPHPAction(ctx context.Context, call *rpc.Call, req *rpc.Site
 	}
 	switch req.Action {
 	case "restart":
+		if c.sitePaused(ctx, r.s.Name) > 0 {
+			return nil, rpc.Invalid("Website đang tạm dừng")
+		}
 		err = c.php.Action(ctx, r.s.Name, "restart")
 		c.uploads.again(r.s.Name)
 		c.record(ctx, call, "site.php_restart", r.s.Name, "", err == nil)

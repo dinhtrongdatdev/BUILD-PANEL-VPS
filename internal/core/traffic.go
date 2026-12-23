@@ -222,7 +222,7 @@ func (c *Core) trafficWatch(ctx context.Context) []health.TrafficWatch {
 	out := []health.TrafficWatch{}
 	for _, r := range all {
 		st, ok := sum[r.s.Name]
-		if !ok || st.Req == 0 {
+		if !ok || st.Req == 0 || c.sitePaused(ctx, r.s.Name) > 0 { // paused: every answer is a 503
 			continue
 		}
 		tw := health.TrafficWatch{Site: r.s.Name, Req: st.Req, S5: st.S5, TopIP: st.TopIP, TopIPReq: st.TopIPReq,

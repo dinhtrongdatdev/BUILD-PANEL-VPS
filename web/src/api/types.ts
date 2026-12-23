@@ -186,6 +186,37 @@ export interface HealthCheck {
   fix: HealthFix | null
   /** when the current problem started; 0 when ok */
   since: number
+  /** the administrator chose to ignore it (until; 0 = until it is watched again) */
+  ignored: boolean
+  ignored_until: number
+}
+
+/** Where problems are sent. The secrets only go out (empty = keep the stored one). */
+export interface AlertsConf {
+  telegram_on: boolean
+  telegram_token: string
+  telegram_has_token: boolean
+  telegram_chat: string
+  telegram_chat_name: string
+  email_on: boolean
+  smtp_host: string
+  smtp_port: number
+  smtp_user: string
+  smtp_pass: string
+  smtp_has_pass: boolean
+  /** '' = smtp_user */
+  email_from: string
+  /** separated by commas */
+  email_to: string
+  level: 'warn' | 'crit'
+  resolved: boolean
+  last_sent: number
+  last_error: string
+}
+
+export interface AlertsChat {
+  id: string
+  name: string
 }
 
 /** A repair from the core's fixed list: `id` is sent back, `command` is shown. */
@@ -1517,6 +1548,8 @@ export interface Site extends SiteSettings {
   rate_limit: SiteRateLimit
   /** refuses visitors who do not come through Cloudflare (POST /api/sites/cloudflare) */
   cloudflare_only: boolean
+  /** since when visitors only get a notice (POST /api/sites/{name}/pause); 0 = not paused */
+  paused_at: number
 }
 
 /** "first": the rest of the website is held back so that this API finds room */

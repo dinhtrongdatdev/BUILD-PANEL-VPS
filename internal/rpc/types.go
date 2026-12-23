@@ -1250,7 +1250,60 @@ const (
 	MHealthIncidents = "Health.Incidents" // GET /api/health/incidents?before=&limit=
 	MHealthHistory   = "Health.History"   // GET /api/health/history?range=6h|24h|7d|30d
 	MHealthFix       = "Health.Fix"       // POST /api/health/fix {id}
+	MHealthIgnore    = "Health.Ignore"    // POST /api/health/ignore (2FA re-check)
+	MAlerts          = "Alerts.Get"       // GET  /api/alerts
+	MAlertsSet       = "Alerts.Set"       // POST /api/alerts (2FA re-check)
+	MAlertsTest      = "Alerts.Test"      // POST /api/alerts/test (2FA re-check)
+	MAlertsChats     = "Alerts.Chats"     // POST /api/alerts/telegram-chats (2FA re-check)
 )
+
+// HealthIgnoreReq hides problems (On) for Hours (0 = until they are watched
+// again), or watches them again.
+type HealthIgnoreReq struct {
+	Keys  []string `json:"keys"`
+	On    bool     `json:"on"`
+	Hours int      `json:"hours"`
+}
+
+// AlertsConf is where problems are sent. The token and the password only
+// ever come in (empty = keep the stored one); the Has fields say whether
+// there is one. Level: warn (everything) or crit. Resolved: also tell when
+// a problem is over. LastError: why the last message did not get through.
+type AlertsConf struct {
+	TelegramOn       bool   `json:"telegram_on"`
+	TelegramToken    string `json:"telegram_token,omitempty"`
+	TelegramHasToken bool   `json:"telegram_has_token"`
+	TelegramChat     string `json:"telegram_chat"`
+	TelegramChatName string `json:"telegram_chat_name"`
+	EmailOn          bool   `json:"email_on"`
+	SMTPHost         string `json:"smtp_host"`
+	SMTPPort         int    `json:"smtp_port"`
+	SMTPUser         string `json:"smtp_user"`
+	SMTPPass         string `json:"smtp_pass,omitempty"`
+	SMTPHasPass      bool   `json:"smtp_has_pass"`
+	EmailFrom        string `json:"email_from"` // "" = SMTPUser
+	EmailTo          string `json:"email_to"`   // separated by commas
+	Level            string `json:"level"`
+	Resolved         bool   `json:"resolved"`
+	LastSent         int64  `json:"last_sent"`
+	LastError        string `json:"last_error"`
+}
+
+type AlertsTestReq struct {
+	Channel string `json:"channel"` // telegram, email
+	AlertsConf
+}
+
+// AlertsChatsResp: who wrote to the bot (its name is Bot) lately.
+type AlertsChatsResp struct {
+	Bot   string       `json:"bot"`
+	Chats []AlertsChat `json:"chats"`
+}
+
+type AlertsChat struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
 
 // HealthFix is a repair the panel can run itself for a check: ID names one
 // of a fixed list of actions in the core (never a command line), Command is
@@ -1283,6 +1336,9 @@ type HealthCheck struct {
 	Fix *HealthFix `json:"fix,omitempty"`
 	// Since is when the current problem started (0 when ok).
 	Since int64 `json:"since"`
+	// Ignored: the administrator knows of it (IgnoredUntil: 0 = for good).
+	Ignored      bool  `json:"ignored,omitempty"`
+	IgnoredUntil int64 `json:"ignored_until,omitempty"`
 }
 
 // Attacker is one address that failed to sign in or probed the panel.
@@ -1832,6 +1888,16 @@ type Site struct {
 	RateLimit SiteRateLimit `json:"rate_limit"`
 	// CloudflareOnly is set with Sites.Cloudflare, apart from the settings.
 	CloudflareOnly bool `json:"cloudflare_only"`
+	// PausedAt: since when visitors only get a notice (0 = not paused).
+	PausedAt int64 `json:"paused_at"`
+}
+
+const MSitesPause = "Sites.Pause" // POST /api/sites/{name}/pause (2FA re-check)
+
+// SitePauseReq pauses a website or lets it run again.
+type SitePauseReq struct {
+	Name string `json:"name"`
+	On   bool   `json:"on"`
 }
 
 const (
@@ -1989,6 +2055,7 @@ type SiteDeleteReq struct {
 }
 
 func (r *SiteDeleteReq) SetName(n string) { r.Name = n }
+func (r *SitePauseReq) SetName(n string)  { r.Name = n }
 
 // SiteSSLReq. Mode "letsencrypt" starts a job (needs AgreeTOS: the
 // administrator accepts Let's Encrypt's subscriber agreement; Email is

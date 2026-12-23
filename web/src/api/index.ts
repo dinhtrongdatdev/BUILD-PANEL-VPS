@@ -39,6 +39,8 @@ import type {
   GuardRule,
   GuardSettings,
   GuardSettingsResp,
+  AlertsChat,
+  AlertsConf,
   HealthHistory,
   HealthRange,
   HealthResp,
@@ -394,6 +396,7 @@ function site(s: Site): Site {
       ban_hours: s.rate_limit?.ban_hours || 0,
     },
     cloudflare_only: !!s.cloudflare_only,
+    paused_at: s.paused_at || 0,
   }
 }
 
@@ -405,6 +408,9 @@ function webServer(w: WebServer | null | undefined): WebServer {
     server_ips: list(w?.server_ips),
   }
 }
+
+/** a number field that was emptied holds '' */
+const alertsBody = (c: AlertsConf): AlertsConf => ({ ...c, smtp_port: Number(c.smtp_port) || 0 })
 
 const serviceUrl = (name: string, rest: string): string => `/api/services/${encodeURIComponent(name)}${rest}`
 
@@ -575,6 +581,8 @@ export const api = {
       link: c.link || '',
       fix: c.fix?.id ? c.fix : null,
       since: c.since || 0,
+      ignored: !!c.ignored,
+      ignored_until: c.ignored_until || 0,
     }))
     const a = r.attacks
     r.attacks = {
@@ -587,6 +595,18 @@ export const api = {
       ssh_password_auth: !!a?.ssh_password_auth,
     }
     return r
+  },
+  /** Hides problems for `hours` (0 = until they are watched again), or watches them again (needs 2FA). */
+  healthIgnore: (keys: string[], on: boolean, hours = 0) => post<unknown>('/api/health/ignore', { keys, on, hours }),
+  alerts: () => get<AlertsConf>('/api/alerts'),
+  alertsSet: (c: AlertsConf) => post<AlertsConf>('/api/alerts', alertsBody(c)),
+  /** Sends a message with what is in the form, saved or not. */
+  alertsTest: (channel: 'telegram' | 'email', c: AlertsConf) =>
+    post<unknown>('/api/alerts/test', { channel, ...alertsBody(c) }),
+  /** Who wrote to the bot lately. An empty token = the stored one. */
+  alertsChats: async (token: string): Promise<{ bot: string; chats: AlertsChat[] }> => {
+    const r = await post<{ bot: string; chats: AlertsChat[] }>('/api/alerts/telegram-chats', { telegram_token: token })
+    return { bot: r.bot || '', chats: list(r.chats) }
   },
   /** Runs one of the repairs the core offers on a check (HealthCheck.fix.id). */
   healthFix: async (id: string) => (await post<JobStartResp>('/api/health/fix', { id })).job,
@@ -855,6 +875,8 @@ export const api = {
   site: async (name: string, opts?: RequestOptions) => site(await get<Site>(siteUrl(name), undefined, opts)),
   /** An empty `name` is made from the first domain. */
   createSite: async (settings: SiteSettings) => site(await post<Site>('/api/sites', settings)),
+  /** Shuts one website (visitors get a notice, its PHP stops) or opens it again (needs 2FA). */
+  pauseSite: async (name: string, on: boolean) => site(await post<Site>(`${siteUrl(name)}/pause`, { on })),
   /** Visitors from Cloudflare only, for several websites (needs 2FA). Looks at their DNS first. */
   sitesCloudflare: async (names: string[], on: boolean): Promise<SiteCloudflareResp> => {
     const r = await post<SiteCloudflareResp>('/api/sites/cloudflare', { names, on })

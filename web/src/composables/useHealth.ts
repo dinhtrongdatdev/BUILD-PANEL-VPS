@@ -87,11 +87,12 @@ export function useHealth() {
   return { health, error, stale, loading, refresh: fetchNow }
 }
 
-/** Problems right now: checks at warn or crit. */
+/** Problems right now: checks at warn or crit that are not ignored. */
 export const healthCounts = computed(() => {
   let crit = 0
   let warn = 0
   for (const c of health.value?.checks ?? []) {
+    if (c.ignored) continue
     if (c.level === 'crit') crit++
     else if (c.level === 'warn') warn++
   }

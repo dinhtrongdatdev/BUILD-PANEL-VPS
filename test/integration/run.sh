@@ -857,6 +857,26 @@ vsh "curl -s -m 5 -o /dev/null -H 'Host: php-a.vpanel.test' http://127.0.0.1/war
 expect "PHP errors are in the website's logs"      "vpanel-php-probe" "$(papi GET "/api/sites/$A/logs?source=php&lines=50")"
 expect "a version in use cannot be removed"        "$A" "$(papi POST /api/php/uninstall "{\"version\":\"$PHP_NEW\"}")"
 
+# One website paused: a notice for its visitors, its PHP off, the others as before.
+hit() { vsh "curl -s -m 10 -w ' HTTP%{http_code}' -H 'Host: $1' http://127.0.0.1/index.php"; }
+expect "a website is paused"                       '"paused_at":1' "$(papi POST "/api/sites/$A/pause" '{"on":true}')"
+expect "its visitors get a notice"                 "HTTP503" "$(hit php-a.vpanel.test)"
+refute "its PHP is stopped"                        vps systemctl is-active --quiet "vpanel-php-$A.service"
+refute "and does not start with the server"        vps systemctl is-enabled --quiet "vpanel-php-$A.service"
+expect "it cannot be started on the side"          "tạm dừng" "$(papi POST "/api/sites/$A/php" '{"action":"restart"}')"
+expect "the other website goes on"                 "PHP $PHP_OLD" "$(hit php-b.vpanel.test)"
+expect "it runs again"                             '"paused_at":0' "$(papi POST "/api/sites/$A/pause" '{"on":false}')"
+expect "with PHP and all"                          "PHP $PHP_NEW" "$(hit php-a.vpanel.test)"
+check  "its php-fpm runs again"                    vps systemctl is-active --quiet "vpanel-php-$A.service"
+
+# Alerts: the settings are kept without giving the password back.
+S="$(papi POST /api/alerts '{"email_on":true,"smtp_host":"127.0.0.1","smtp_port":2525,"smtp_user":"a@vpanel.test","smtp_pass":"alert-secret-1","email_to":"b@vpanel.test","level":"warn","resolved":true}')"
+expect "alerts are set up"                         '"smtp_has_pass":true' "$S"
+absent "their password is not given back"          "alert-secret-1" "$S$(papi GET /api/alerts)"
+absent "nor kept in the clear"                     "alert-secret-1" "$(vsh 'cat /var/lib/vpanel/*.db* | grep -a -o alert-secret-1')"
+expect "an unreachable mail server is named"       "127.0.0.1:2525" "$(papi POST /api/alerts/test '{"channel":"email","smtp_host":"127.0.0.1","smtp_port":2525,"smtp_user":"a@vpanel.test","email_to":"b@vpanel.test"}')"
+expect "alerts are switched off"                   '"email_on":false' "$(papi POST /api/alerts '{"level":"warn"}')"
+
 # Extensions, php.ini, changing version, permissions.
 J="$(papi POST /api/php/extensions "{\"version\":\"$PHP_NEW\",\"module\":\"redis\",\"enabled\":true}" | job_id)"
 expect "an extension is installed and switched on" "done" "$(job_wait "$J")"

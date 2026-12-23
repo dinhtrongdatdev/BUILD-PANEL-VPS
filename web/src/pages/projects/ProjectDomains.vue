@@ -6,6 +6,7 @@ import { errorMessage, isHandled } from '../../api/http'
 import type { Site, WebServer } from '../../api/types'
 import AlertBox from '../../components/ui/AlertBox.vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
+import BaseBadge from '../../components/ui/BaseBadge.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import BaseCard from '../../components/ui/BaseCard.vue'
 import SkeletonBlock from '../../components/ui/SkeletonBlock.vue'
@@ -16,10 +17,11 @@ import SiteCreateDialog from '../websites/SiteCreateDialog.vue'
 import SiteSslBadge from '../websites/SiteSslBadge.vue'
 import { siteLink } from '../websites/shared'
 
-// "Tên miền" of a Go project: the websites (nginx) that send their traffic to
+// "Tên miền" of a project: the websites (nginx) that send their traffic to
 // it, and "Gắn tên miền" to add one (the create dialog with the kind and the
 // project chosen already).
 const props = defineProps<{ project: string; port: number }>()
+const emit = defineEmits<{ attached: [] }>()
 
 const router = useRouter()
 const all = shallowRef<Site[] | null>(null)
@@ -48,6 +50,7 @@ function onDone(site: Site, ssl: boolean): void {
   if (ssl) {
     void router.push({ name: 'website-detail', params: { name: site.name }, query: { tab: 'ssl', issue: '1' } })
   } else {
+    emit('attached')
     poll.refresh()
   }
 }
@@ -101,6 +104,7 @@ function onDone(site: Site, ssl: boolean): void {
               +{{ s.domains.length - 1 }} tên miền khác
             </span>
           </div>
+          <BaseBadge v-if="s.paused_at" tone="warn" title="Khách chỉ thấy trang thông báo">Tạm dừng</BaseBadge>
           <SiteSslBadge :site="s" :now="now" />
           <a
             v-if="s.domains[0]"

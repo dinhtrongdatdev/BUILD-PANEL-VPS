@@ -3,7 +3,7 @@ import { computed, ref, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { ApiError, errorMessage, isHandled } from '../api/http'
-import type { Job, Project, ProjectAction, ProjectDefaults, ProjectSettings, Site } from '../api/types'
+import type { Job, Project, ProjectAction, ProjectDefaults, ProjectSettings } from '../api/types'
 import LogViewer, { type LogLoader } from '../components/LogViewer.vue'
 import AlertBox from '../components/ui/AlertBox.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
@@ -18,6 +18,8 @@ import { confirmDialog } from '../state/confirm'
 import { toast, toastError } from '../state/toast'
 import { dateTime, fromMB } from '../utils/format'
 import JobDialog from './database/JobDialog.vue'
+import ProjectDomains from './projects/ProjectDomains.vue'
+import ProjectWebsite from './projects/ProjectWebsite.vue'
 import { cpuTime, isUp, uptime } from './projects/shared'
 import PythonProjectForm from './python/PythonProjectForm.vue'
 import PythonSetupSteps from './python/PythonSetupSteps.vue'
@@ -25,9 +27,10 @@ import { installRunning, projectBadge, runLine, setupSteps, startLabel } from '.
 
 // One Python project (/projects/python/<name>): its state and actions, installing its
 // packages, settings, and logs.
-type TabId = 'overview' | 'settings' | 'logs'
+type TabId = 'overview' | 'web' | 'settings' | 'logs'
 const TABS: { id: TabId; label: string }[] = [
   { id: 'overview', label: 'Tổng quan' },
+  { id: 'web', label: 'Website' },
   { id: 'settings', label: 'Cài đặt' },
   { id: 'logs', label: 'Nhật ký' },
 ]
@@ -37,7 +40,6 @@ const router = useRouter()
 const name = computed(() => String(route.params.name ?? ''))
 const project = shallowRef<Project | null>(null)
 const defaults = shallowRef<ProjectDefaults | null>(null)
-const sites = shallowRef<Site[]>([])
 const error = ref('')
 const missing = ref(false)
 const now = useNow()
@@ -57,7 +59,6 @@ const poll = usePolling(async (signal) => {
 void (async () => {
   try {
     defaults.value = (await api.projects(undefined, 'python')).defaults
-    sites.value = (await api.sites()).sites
   } catch {
     // hints only
   }
@@ -73,7 +74,6 @@ const state = computed(() => (project.value ? projectBadge(project.value) : { la
 // Until the app first runs, the overview leads with the steps to get there.
 const settingUp = computed(() => !!project.value && !setupSteps(project.value).complete)
 const up = computed(() => isUp(status.value?.state ?? ''))
-const mySites = computed(() => sites.value.filter((s) => s.kind === 'project' && s.project === name.value))
 const lastJobFailed = computed(() => project.value?.job?.state === 'failed')
 
 // ---- actions ----
@@ -288,20 +288,7 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
           </dl>
         </BaseCard>
 
-        <BaseCard title="Tên miền">
-          <ul v-if="mySites.length" class="sites">
-            <li v-for="s in mySites" :key="s.name">
-              <RouterLink :to="{ name: 'website-detail', params: { name: s.name } }">{{ s.domains[0] }}</RouterLink>
-              <span v-if="s.cert.mode" class="muted"> · HTTPS</span>
-            </li>
-          </ul>
-          <p v-else class="muted">
-            Chưa có tên miền. Vào
-            <RouterLink :to="{ name: 'websites' }">Website</RouterLink>
-            → Thêm website, chọn loại “Project” và project {{ name }}: nginx sẽ chuyển yêu cầu tới 127.0.0.1:{{ project.port }}
-            và bạn xin được SSL miễn phí.
-          </p>
-        </BaseCard>
+        <ProjectDomains :project="project.name" :port="project.port" />
 
         <BaseCard title="Xóa project">
           <p class="muted">Dịch vụ, user và biến môi trường bị xóa; thư mục code được giữ lại.</p>
@@ -310,6 +297,10 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
             Xóa project
           </BaseButton>
         </BaseCard>
+      </div>
+
+      <div v-if="tab === 'web'">
+        <ProjectWebsite :project="project.name" :port="project.port" />
       </div>
 
       <div v-if="tab === 'settings'">
@@ -376,10 +367,6 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
 .muted {
   color: var(--text-2);
   font-size: var(--fs-sm);
-}
-.sites {
-  margin: 0;
-  padding-left: 18px;
 }
 .tabs {
   margin-bottom: 14px;

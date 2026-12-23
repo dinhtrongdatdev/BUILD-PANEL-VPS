@@ -222,6 +222,7 @@ function aliases(s: Site): string {
                     <span v-if="aliases(s)" class="cell-sub" :title="s.domains.slice(1).join(', ')">{{
                       aliases(s)
                     }}</span>
+                    <BaseBadge v-if="s.paused_at" class="cf" tone="warn" title="Khách chỉ thấy trang thông báo">Tạm dừng</BaseBadge>
                     <BaseBadge v-if="s.cloudflare_only" class="cf" tone="neutral" title="Chỉ nhận khách đi qua Cloudflare">Cloudflare</BaseBadge>
                   </td>
                   <td role="cell" class="is-nowrap" data-label="Loại">{{ kindText(s) }}</td>
