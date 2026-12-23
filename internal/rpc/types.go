@@ -1974,6 +1974,9 @@ type Site struct {
 	CloudflareOnly bool `json:"cloudflare_only"`
 	// PausedAt: since when visitors only get a notice (0 = not paused).
 	PausedAt int64 `json:"paused_at"`
+	// RedisPrefix: what the names of the website's Redis keys start with, as
+	// the administrator set it.
+	RedisPrefix string `json:"redis_prefix"`
 }
 
 const MSitesPause = "Sites.Pause" // POST /api/sites/{name}/pause (2FA re-check)
@@ -2368,6 +2371,130 @@ type RedisUserSetReq struct {
 type RedisUserDeleteReq struct {
 	Name string `json:"name"`
 }
+
+// ---- keys in Redis ----
+
+const (
+	MRedisKeys       = "Redis.Keys"       // POST /api/redis/keys
+	MRedisValue      = "Redis.Value"      // POST /api/redis/value
+	MRedisKeysDelete = "Redis.KeysDelete" // POST /api/redis/keys/delete (2FA re-check)
+	MRedisTTL        = "Redis.TTL"        // POST /api/redis/keys/ttl (2FA re-check)
+	MRedisOverview   = "Redis.Overview"   // GET  /api/redis/overview
+	MRedisFlush      = "Redis.Flush"      // POST /api/redis/flush (2FA re-check)
+	MSitesRedis      = "Sites.Redis"      // POST /api/sites/{name}/redis-prefix (2FA re-check)
+)
+
+// RedisScope is whose keys are meant: those of a project (its Redis
+// user's), of a website (its prefix), or with neither, all.
+type RedisScope struct {
+	Project string `json:"project"`
+	Site    string `json:"site"`
+}
+
+// RedisKeyRef names a key: ID is its name in URL-safe base64, as names need
+// not be text.
+type RedisKeyRef struct {
+	DB int    `json:"db"`
+	ID string `json:"id"`
+}
+
+// RedisKey: TTL in seconds (-1 = never expires).
+type RedisKey struct {
+	RedisKeyRef
+	Name  string `json:"name"`
+	Type  string `json:"type"`
+	TTL   int64  `json:"ttl"`
+	Bytes int64  `json:"bytes"`
+}
+
+// RedisKeysReq: Match is a pattern ("*", "?", "[ab]") that follows the
+// scope's prefix.
+type RedisKeysReq struct {
+	RedisScope
+	Match string `json:"match"`
+}
+
+// RedisKeysResp: Keys are the first of Total; Complete is false when time
+// ran out before all were looked at.
+type RedisKeysResp struct {
+	Prefix   string     `json:"prefix"`
+	Total    int64      `json:"total"`
+	Complete bool       `json:"complete"`
+	Keys     []RedisKey `json:"keys"`
+}
+
+type RedisValueReq struct {
+	RedisScope
+	RedisKeyRef
+}
+
+// RedisItem: Field is a hash's field, a sorted set's score or a stream
+// entry's ID. Cut: Value is only the beginning.
+type RedisItem struct {
+	Field string `json:"field"`
+	Value string `json:"value"`
+	Cut   bool   `json:"cut"`
+}
+
+// RedisValue: Length counts the elements (bytes, for a string); Items are
+// the first of them.
+type RedisValue struct {
+	RedisKey
+	Length int64       `json:"length"`
+	Items  []RedisItem `json:"items"`
+}
+
+// RedisKeysDeleteReq deletes Keys, or every key that matches Match.
+type RedisKeysDeleteReq struct {
+	RedisScope
+	Keys  []RedisKeyRef `json:"keys"`
+	Match string        `json:"match"`
+}
+
+type RedisKeysDeleteResp struct {
+	Deleted  int64 `json:"deleted"`
+	Complete bool  `json:"complete"`
+}
+
+// RedisTTLReq: the key expires in TTL seconds; 0 = never.
+type RedisTTLReq struct {
+	RedisScope
+	RedisKeyRef
+	TTL int64 `json:"ttl"`
+}
+
+// RedisGroup is the keys that begin alike, up to the first ":". Project or
+// Site: whose they are, when known.
+type RedisGroup struct {
+	Prefix  string `json:"prefix"`
+	Keys    int64  `json:"keys"`
+	Bytes   int64  `json:"bytes"`
+	Project string `json:"project"`
+	Site    string `json:"site"`
+}
+
+// RedisOverview: Exact is false when sizes are estimated from a part of the
+// keys. Hits and Misses since Redis started; Evicted: keys dropped for lack
+// of memory.
+type RedisOverview struct {
+	Groups  []RedisGroup `json:"groups"`
+	Keys    int64        `json:"keys"`
+	Exact   bool         `json:"exact"`
+	Hits    int64        `json:"hits"`
+	Misses  int64        `json:"misses"`
+	Evicted int64        `json:"evicted"`
+	Expired int64        `json:"expired"`
+	Clients int64        `json:"clients"`
+	Uptime  int64        `json:"uptime"`
+}
+
+// SiteRedisReq: "" = the website has no keys of its own.
+type SiteRedisReq struct {
+	Name   string `json:"name"`
+	Prefix string `json:"prefix"`
+}
+
+func (r *SiteRedisReq) SetName(n string) { r.Name = n }
 
 // ---- phpMyAdmin ----
 

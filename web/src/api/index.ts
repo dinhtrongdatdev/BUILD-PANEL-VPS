@@ -83,7 +83,12 @@ import type {
   RecoveryCodesResp,
   RedisSettingsReq,
   RedisStatus,
+  RedisKeyRef,
+  RedisKeysResp,
+  RedisOverview,
+  RedisScope,
   RedisUser,
+  RedisValue,
   RedisUserSetReq,
   RedisUsersResp,
   RequestLogResp,
@@ -389,6 +394,7 @@ function site(s: Site): Site {
     php_state: s.php_state ?? null,
     target: s.target || '',
     created_at: s.created_at || 0,
+    redis_prefix: s.redis_prefix || '',
     cert: siteCert(s.cert),
     job: s.job ?? null,
     rate_limit: {
@@ -1102,6 +1108,27 @@ export const api = {
   redisUserSet: async (req: RedisUserSetReq) => redisUser(await post<RedisUser>('/api/redis/users', req)),
   /** Needs 2FA. The keys stay; so do the REDIS_* variables already in the project's environment. */
   redisUserDelete: (name: string) => post<unknown>('/api/redis/users/delete', { name }),
+
+  /** `match` is a pattern that follows the scope's prefix. */
+  redisKeys: async (scope: RedisScope, match: string): Promise<RedisKeysResp> => {
+    const r = await post<RedisKeysResp>('/api/redis/keys', { ...scope, match })
+    return { ...r, keys: list(r.keys) }
+  },
+  redisValue: async (scope: RedisScope, k: RedisKeyRef): Promise<RedisValue> => {
+    const r = await post<RedisValue>('/api/redis/value', { ...scope, db: k.db, id: k.id })
+    return { ...r, items: list(r.items) }
+  },
+  redisKeysDelete: (scope: RedisScope, what: { keys?: RedisKeyRef[]; match?: string }) =>
+    post<{ deleted: number; complete: boolean }>('/api/redis/keys/delete', { ...scope, ...what }),
+  /** 0 = never expires */
+  redisTtl: (scope: RedisScope, k: RedisKeyRef, ttl: number) =>
+    post<unknown>('/api/redis/keys/ttl', { ...scope, db: k.db, id: k.id, ttl }),
+  redisOverview: async (opts?: RequestOptions): Promise<RedisOverview> => {
+    const r = await get<RedisOverview>('/api/redis/overview', undefined, opts)
+    return { ...r, groups: list(r.groups) }
+  },
+  redisFlush: () => post<unknown>('/api/redis/flush'),
+  siteRedisPrefix: (name: string, prefix: string) => post<unknown>(`/api/sites/${encodeURIComponent(name)}/redis-prefix`, { prefix }),
 
   // ---- scheduled tasks (cron) ----
   tasks: async (opts?: RequestOptions): Promise<TasksResp> => {

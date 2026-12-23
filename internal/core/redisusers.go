@@ -71,6 +71,11 @@ func (c *Core) redisUserSet(ctx context.Context, call *rpc.Call, req *rpc.RedisU
 			return nil, rpc.Invalid("Tiền tố " + u.Prefix + " trùng với của user " + o.Name)
 		}
 	}
+	for _, o := range c.redisOwners(ctx, s) {
+		if o.Site != "" && (strings.HasPrefix(o.prefix, u.Prefix) || strings.HasPrefix(u.Prefix, o.prefix)) {
+			return nil, rpc.Invalid("Tiền tố " + u.Prefix + " trùng với của website " + o.Site)
+		}
+	}
 	if idx >= 0 {
 		s.Users[idx] = u
 	} else {

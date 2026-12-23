@@ -21,14 +21,15 @@ import { isInstallJob } from './database/shared'
 
 // One app (/apps/mariadb, /apps/redis, …): tabs Tổng quan, Cấu hình,
 // Nhật ký and, for MariaDB, Database and Truy vấn chậm
-// (?tab=config|logs|database|slow). An app that
+// (?tab=config|logs|database|slow), for Redis its keys (?tab=keys). An app that
 // is not installed shows only its install card.
 
 // The databases and backups UI of "Cơ sở dữ liệu", loaded with its tab.
+const RedisData = defineAsyncComponent(() => import('./apps/RedisData.vue'))
 const SlowQueries = defineAsyncComponent(() => import('./apps/SlowQueries.vue'))
 const MariaDbTab = defineAsyncComponent(() => import('./database/MariaDbTab.vue'))
 
-type TabId = 'overview' | 'config' | 'logs' | 'database' | 'slow'
+type TabId = 'overview' | 'config' | 'logs' | 'database' | 'slow' | 'keys'
 interface TabDef {
   id: TabId
   label: string
@@ -69,6 +70,7 @@ const tabs = computed<TabDef[]>(() => {
   ]
   if (s && s.log_sources.length) list.push({ id: 'logs', label: 'Nhật ký' })
   if (name.value === 'mariadb') list.push({ id: 'database', label: 'Database' }, { id: 'slow', label: 'Truy vấn chậm' })
+  if (name.value === 'redis') list.push({ id: 'keys', label: 'Dữ liệu' })
   return list
 })
 
@@ -258,6 +260,7 @@ function onInstalled(): void {
             :writer="title"
           />
           <SlowQueries v-else-if="tab === 'slow'" :key="`slow-${generation}`" @config="select('config')" />
+          <RedisData v-else-if="tab === 'keys'" :key="`keys-${generation}`" />
           <MariaDbTab
             v-else
             :key="`database-${generation}`"

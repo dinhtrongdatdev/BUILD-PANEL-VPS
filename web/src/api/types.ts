@@ -1348,6 +1348,70 @@ export interface RedisUsersResp {
   users: RedisUser[]
 }
 
+/** Whose keys: a project's, a website's, or with neither, all. */
+export interface RedisScope {
+  project?: string
+  site?: string
+}
+
+/** `id` is the key's name in base64: names need not be text */
+export interface RedisKeyRef {
+  db: number
+  id: string
+}
+
+export interface RedisKey extends RedisKeyRef {
+  name: string
+  type: string
+  /** seconds; -1 = never expires */
+  ttl: number
+  bytes: number
+}
+
+/** `keys` are the first of `total`; not `complete`: time ran out before all were looked at */
+export interface RedisKeysResp {
+  prefix: string
+  total: number
+  complete: boolean
+  keys: RedisKey[]
+}
+
+/** `field`: a hash's field, a sorted set's score, a stream entry's ID; `cut`: only the beginning */
+export interface RedisItem {
+  field: string
+  value: string
+  cut: boolean
+}
+
+export interface RedisValue extends RedisKey {
+  /** elements, or bytes of a string */
+  length: number
+  items: RedisItem[]
+}
+
+/** The keys that begin alike, up to the first ":" ("" = without one). */
+export interface RedisGroup {
+  prefix: string
+  keys: number
+  bytes: number
+  project: string
+  site: string
+}
+
+export interface RedisOverview {
+  groups: RedisGroup[]
+  keys: number
+  /** false: sizes are estimated */
+  exact: boolean
+  hits: number
+  misses: number
+  /** dropped for lack of memory */
+  evicted: number
+  expired: number
+  clients: number
+  uptime: number
+}
+
 /**
  * Creates the user `name` (a project's name) or updates it. An empty prefix
  * means "<name>:", so an update sends the current one to keep it. `rotate`
@@ -1592,6 +1656,8 @@ export interface Site extends SiteSettings {
   cloudflare_only: boolean
   /** since when visitors only get a notice (POST /api/sites/{name}/pause); 0 = not paused */
   paused_at: number
+  /** what its Redis keys start with ("" = not set) */
+  redis_prefix: string
 }
 
 /** "first": the rest of the website is held back so that this API finds room */

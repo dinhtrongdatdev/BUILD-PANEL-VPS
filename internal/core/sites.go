@@ -323,7 +323,7 @@ func (c *Core) siteView(ctx context.Context, r siteRow) rpc.Site {
 // websites) already read.
 func (c *Core) siteViewWith(ctx context.Context, r siteRow, use unitUse) rpc.Site {
 	v := rpc.Site{SiteSettings: r.s, CreatedAt: r.created, Cert: r.cert, RateLimit: c.siteRate(ctx, r.s.Name),
-		CloudflareOnly: c.siteCloudflare(ctx, r.s.Name), PausedAt: c.sitePaused(ctx, r.s.Name)}
+		CloudflareOnly: c.siteCloudflare(ctx, r.s.Name), PausedAt: c.sitePaused(ctx, r.s.Name), RedisPrefix: c.siteRedisPrefix(ctx, r.s.Name)}
 	v.Target, _ = c.siteTarget(ctx, r.s)
 	if v.Domains == nil {
 		v.Domains = []string{}
@@ -568,7 +568,7 @@ func (c *Core) sitesDelete(ctx context.Context, call *rpc.Call, req *rpc.SiteDel
 	}
 	_, _ = c.db.ExecContext(ctx, "DELETE FROM site_nginx_history WHERE site = ?", r.s.Name)
 	_, _ = c.db.ExecContext(ctx, "DELETE FROM settings WHERE key IN (?, ?, ?, ?)",
-		rateKey(r.s.Name), cloudflareKey(r.s.Name), apiKey(r.s.Name), pausedKey(r.s.Name))
+		rateKey(r.s.Name), cloudflareKey(r.s.Name), apiKey(r.s.Name), pausedKey(r.s.Name), siteRedisKey(r.s.Name))
 	c.cf.set(r.s.Name, nil)
 	detail := "giữ thư mục"
 	if req.DeleteFiles {

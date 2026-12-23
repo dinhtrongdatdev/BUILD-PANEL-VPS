@@ -1004,6 +1004,38 @@ expect "not another project's"                     "NOPERM" "$(rc SET shop:k 1)"
 expect "cannot wipe Redis"                         "NOPERM" "$(rc FLUSHALL)"
 expect "cannot list every key"                     "NOPERM" "$(rc KEYS '\*')"
 expect "cannot change Redis's settings"            "NOPERM" "$(rc CONFIG SET maxmemory 1)"
+# Its keys on the panel: found, read, deleted, never another's.
+ra() { vsh "REDISCLI_AUTH='$RPW' $CLI -h 127.0.0.1 $*" 2>&1; }
+ra SET other:1 keep >/dev/null; ra -n 1 SET other:2 keep >/dev/null
+rc MSET demo:cache:1 a demo:cache:2 b demo:cart:1 c >/dev/null
+rc -n 1 SET demo:cache:3 d >/dev/null
+rc HSET demo:user name An age 3 >/dev/null
+RL="$(papi POST /api/redis/keys '{"project":"demo","match":"cache:*"}')"
+expect "the panel finds a project's keys by pattern" '"total":3,"complete":true' "$RL"
+expect "in every database"                         '"name":"demo:cache:3"' "$RL"
+expect "with their size"                           '"type":"string","ttl":-1,"bytes":' "$RL"
+RID() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }
+expect "and reads one"                             '{"field":"name","value":"An","cut":false}' \
+  "$(papi POST /api/redis/value "{\"project\":\"demo\",\"db\":0,\"id\":\"$(RID demo:user)\"}")"
+expect "but not another's through the project"     '"code":"invalid"' \
+  "$(papi POST /api/redis/value "{\"project\":\"demo\",\"db\":0,\"id\":\"$(RID other:1)\"}")"
+papi POST /api/redis/keys/ttl "{\"project\":\"demo\",\"db\":0,\"id\":\"$(RID demo:cart:1)\",\"ttl\":600}" >/dev/null
+expect "a key gets a time to live"                 '"ttl":' "$(papi POST /api/redis/keys '{"project":"demo","match":"cart:1"}')"
+absent "that ends"                                 '"ttl":-1' "$(papi POST /api/redis/keys '{"project":"demo","match":"cart:1"}')"
+expect "deleting by pattern"                       '"deleted":3,"complete":true' "$(papi POST /api/redis/keys/delete '{"project":"demo","match":"cache:*"}')"
+expect "leaves the others"                         "c" "$(rc GET demo:cart:1)"
+expect "the whole server's prefixes are measured"  '"prefix":"other:","keys":2' "$(papi GET /api/redis/overview)"
+expect "clearing a project's cache"                '"deleted":3' "$(papi POST /api/redis/keys/delete '{"project":"demo","match":"*"}')"
+expect "touches nobody else's keys"                "keep" "$(ra -n 1 GET other:2)"
+expect "a project's prefix is not a website's"     '"code":"invalid"' "$(papi POST "/api/sites/php-a-vpanel-test/redis-prefix" '{"prefix":"demo:"}')"
+expect "a website without a prefix has no keys"    '"code":"invalid"' "$(papi POST /api/redis/keys/delete "{\"site\":\"php-a-vpanel-test\",\"match\":\"*\"}")"
+expect "a website gets its prefix"                 '"redis_prefix":"other:"' "$(papi POST "/api/sites/php-a-vpanel-test/redis-prefix" '{"prefix":"other:"}')"
+expect "and its cache is cleared"                  '"deleted":2' "$(papi POST /api/redis/keys/delete "{\"site\":\"php-a-vpanel-test\",\"match\":\"*\"}")"
+papi POST "/api/sites/php-a-vpanel-test/redis-prefix" '{"prefix":""}' >/dev/null
+ra SET other:1 x >/dev/null
+expect "a pattern cannot empty all of Redis"       '"code":"invalid"' "$(papi POST /api/redis/keys/delete '{"match":"*"}')"
+absent "the button for that does"                  '"code"' "$(papi POST /api/redis/flush '{}')"
+expect "Redis is empty"                            "0" "$(ra DBSIZE)"
 expect "its connection is in the project's environment" 'REDIS_URL' "$(papi GET /api/projects/demo)"
 expect "the project restarted with it and answers" "testapp v2" "$(app /)"
 vsh 'systemctl restart redis-server 2>/dev/null || systemctl restart valkey-server'

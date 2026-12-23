@@ -15,6 +15,7 @@ import { confirmDialog } from '../../state/confirm'
 import { toast } from '../../state/toast'
 import { dateTime } from '../../utils/format'
 import { isServiceUp } from '../apps/catalog'
+import RedisKeys from '../redis/RedisKeys.vue'
 import CopyValue from '../database/CopyValue.vue'
 
 // "Redis" of a project: its own Redis (ACL) user, which reads and writes
@@ -278,209 +279,213 @@ async function remove(): Promise<void> {
 </script>
 
 <template>
-  <BaseCard title="Redis" subtitle="User Redis riêng của project: chỉ thấy các khóa của chính nó">
-    <div class="rd">
-      <div v-if="!loaded && loadError" class="rd-error">
-        <p>Không tải được trạng thái Redis: {{ loadError }}</p>
-        <BaseButton size="sm" @click="retry">Thử lại</BaseButton>
-      </div>
+  <div class="stack">
+    <BaseCard title="Redis" subtitle="User Redis riêng của project: chỉ thấy các khóa của chính nó">
+      <div class="rd">
+        <div v-if="!loaded && loadError" class="rd-error">
+          <p>Không tải được trạng thái Redis: {{ loadError }}</p>
+          <BaseButton size="sm" @click="retry">Thử lại</BaseButton>
+        </div>
 
-      <div v-else-if="!loaded" class="skeleton-stack" aria-hidden="true">
-        <SkeletonBlock width="45%" />
-        <SkeletonBlock width="70%" />
-      </div>
+        <div v-else-if="!loaded" class="skeleton-stack" aria-hidden="true">
+          <SkeletonBlock width="45%" />
+          <SkeletonBlock width="70%" />
+        </div>
 
-      <AlertBox v-else-if="!installed" tone="info">
-        Muốn project có user Redis riêng, VPS cần cài Redis.
-        <RouterLink :to="{ name: 'app-detail', params: { name: 'redis' } }">Cài Redis</RouterLink>
-        trong trang Ứng dụng, rồi quay lại đây.
-      </AlertBox>
-
-      <div v-else-if="!users && usersError" class="rd-error">
-        <p>Không tải được danh sách user Redis: {{ usersError }}</p>
-        <BaseButton size="sm" @click="retry">Thử lại</BaseButton>
-      </div>
-
-      <div v-else-if="!users" class="skeleton-stack" aria-hidden="true">
-        <SkeletonBlock width="45%" />
-        <SkeletonBlock width="70%" />
-      </div>
-
-      <template v-else>
-        <AlertBox v-if="!running" tone="warn">
-          Redis đang không chạy: project không kết nối được, và panel không tạo hay đổi được user.
-          <RouterLink :to="{ name: 'app-detail', params: { name: 'redis' } }">Mở Ứng dụng → Redis</RouterLink>
+        <AlertBox v-else-if="!installed" tone="info">
+          Muốn project có user Redis riêng, VPS cần cài Redis.
+          <RouterLink :to="{ name: 'app-detail', params: { name: 'redis' } }">Cài Redis</RouterLink>
+          trong trang Ứng dụng, rồi quay lại đây.
         </AlertBox>
-        <AlertBox v-if="passwordEnabled === false" tone="warn">
-          Redis đang không yêu cầu mật khẩu: mọi chương trình trên VPS vào được bằng user mặc định và thấy mọi khóa, nên
-          user riêng chưa bảo vệ được gì. Bật “Yêu cầu mật khẩu” ở
-          <RouterLink :to="{ name: 'database', query: { tab: 'redis' } }">Cơ sở dữ liệu → Redis</RouterLink>.
-        </AlertBox>
-        <AlertBox v-if="actionError" tone="danger">{{ actionError }}</AlertBox>
 
-        <!-- no user yet -->
-        <form v-if="!user" class="rd-form" novalidate @submit.prevent="create">
-          <div class="rd-intro">
-            <p>
-              Mỗi project dùng một user Redis riêng: chỉ đọc/ghi được khóa bắt đầu bằng
-              <code>{{ shownPrefix }}</code>, không chạy được FLUSHALL, KEYS, CONFIG…
-            </p>
-            <p>Nếu project bị hack, dữ liệu Redis của project khác vẫn an toàn.</p>
-          </div>
+        <div v-else-if="!users && usersError" class="rd-error">
+          <p>Không tải được danh sách user Redis: {{ usersError }}</p>
+          <BaseButton size="sm" @click="retry">Thử lại</BaseButton>
+        </div>
 
-          <FormField
-            v-slot="f"
-            label="Tiền tố khóa"
-            hint="Gồm chữ, số và các ký tự : _ . - (tối đa 64). Không được trùng hay lồng vào tiền tố của project khác."
-            :error="prefixError"
-          >
-            <input
-              :id="f.id"
-              v-model="prefix"
-              class="input is-mono rd-prefix"
-              type="text"
-              autocomplete="off"
-              autocapitalize="none"
-              spellcheck="false"
-              maxlength="64"
-              :placeholder="`${project}:`"
-              :disabled="action === 'create'"
-              :aria-invalid="f.invalid || undefined"
-              :aria-describedby="f.describedby"
-              @input="prefixError = ''"
-            />
-          </FormField>
+        <div v-else-if="!users" class="skeleton-stack" aria-hidden="true">
+          <SkeletonBlock width="45%" />
+          <SkeletonBlock width="70%" />
+        </div>
 
-          <label class="check rd-check">
-            <input v-model="setEnv" type="checkbox" :disabled="action === 'create'" />
-            <span>
-              Đưa thông tin kết nối vào biến môi trường của project ({{ ENV_LIST }}) — project sẽ khởi động lại
-            </span>
-          </label>
-
-          <div>
-            <BaseButton type="submit" variant="primary" :loading="action === 'create'">
-              <template #icon><AppIcon name="key" :size="14" /></template>
-              Tạo user Redis
-            </BaseButton>
-          </div>
-        </form>
-
-        <!-- the project's user -->
         <template v-else>
-          <dl class="rd-facts">
-            <div>
-              <dt>User</dt>
-              <dd class="is-mono">{{ user.name }}</dd>
-            </div>
-            <div>
-              <dt>Tiền tố khóa</dt>
-              <dd class="is-mono">{{ user.prefix }}</dd>
-            </div>
-            <div>
-              <dt>Tạo lúc</dt>
-              <dd>{{ dateTime(user.created) }}</dd>
-            </div>
-          </dl>
-
-          <div class="rd-creds">
-            <CopyValue label="Mật khẩu" :value="user.password" secret />
-            <CopyValue label="URL kết nối" :value="user.url" :display="maskedUrl" secret />
-          </div>
-
-          <p v-if="envState === 'synced'" class="rd-env is-ok">
-            <AppIcon name="check-circle" :size="14" />
-            <span>Đã có trong biến môi trường của project: {{ ENV_LIST }}.</span>
-          </p>
-          <AlertBox v-else-if="envState === 'stale'" tone="warn">
-            Các biến REDIS_… trong biến môi trường của project không khớp với user này (chẳng hạn sau khi đổi mật khẩu):
-            ứng dụng có thể không kết nối được Redis. Bấm “Đưa vào biến môi trường” để cập nhật.
+          <AlertBox v-if="!running" tone="warn">
+            Redis đang không chạy: project không kết nối được, và panel không tạo hay đổi được user.
+            <RouterLink :to="{ name: 'app-detail', params: { name: 'redis' } }">Mở Ứng dụng → Redis</RouterLink>
           </AlertBox>
-          <p v-else class="rd-env">
-            <AppIcon name="info" :size="14" />
-            <span>
-              Chưa có trong biến môi trường của project. Bấm “Đưa vào biến môi trường”, hoặc tự đặt thông tin trên vào
-              cấu hình của ứng dụng.
-            </span>
-          </p>
+          <AlertBox v-if="passwordEnabled === false" tone="warn">
+            Redis đang không yêu cầu mật khẩu: mọi chương trình trên VPS vào được bằng user mặc định và thấy mọi khóa, nên
+            user riêng chưa bảo vệ được gì. Bật “Yêu cầu mật khẩu” ở
+            <RouterLink :to="{ name: 'database', query: { tab: 'redis' } }">Cơ sở dữ liệu → Redis</RouterLink>.
+          </AlertBox>
+          <AlertBox v-if="actionError" tone="danger">{{ actionError }}</AlertBox>
 
-          <div class="rd-actions">
-            <BaseButton
-              size="sm"
-              :variant="envState === 'synced' ? 'secondary' : 'primary'"
-              :loading="action === 'env'"
-              :disabled="!!action && action !== 'env'"
-              @click="pushEnv"
-            >
-              <template #icon><AppIcon name="settings" :size="14" /></template>
-              Đưa vào biến môi trường
-            </BaseButton>
-            <BaseButton size="sm" :disabled="!!action" @click="openRotate">
-              <template #icon><AppIcon name="key" :size="14" /></template>
-              Đổi mật khẩu
-            </BaseButton>
-            <BaseButton
-              size="sm"
-              variant="ghost"
-              class="rd-delete"
-              :loading="action === 'delete'"
-              :disabled="!!action && action !== 'delete'"
-              @click="remove"
-            >
-              <template #icon><AppIcon name="trash" :size="14" /></template>
-              Xóa user
-            </BaseButton>
-          </div>
+          <!-- no user yet -->
+          <form v-if="!user" class="rd-form" novalidate @submit.prevent="create">
+            <div class="rd-intro">
+              <p>
+                Mỗi project dùng một user Redis riêng: chỉ đọc/ghi được khóa bắt đầu bằng
+                <code>{{ shownPrefix }}</code>, không chạy được FLUSHALL, KEYS, CONFIG…
+              </p>
+              <p>Nếu project bị hack, dữ liệu Redis của project khác vẫn an toàn.</p>
+            </div>
 
-          <div class="rd-dev">
-            <p class="rd-dev-title">Cho lập trình viên</p>
-            <ul>
-              <li>
-                Mọi khóa phải bắt đầu bằng tiền tố, ví dụ <code>{{ user.prefix }}session:123</code>; kênh pub/sub cũng
-                vậy. Khóa khác tiền tố bị Redis từ chối (NOPERM).
-              </li>
-              <li>
-                <code>KEYS</code>, <code>FLUSHDB</code>, <code>FLUSHALL</code> bị từ chối: dùng
-                <code>SCAN 0 MATCH {{ user.prefix }}*</code> rồi <code>UNLINK</code> hoặc <code>DEL</code> từng khóa.
-              </li>
-              <li>
-                Go (go-redis): <code>redis.ParseURL(os.Getenv("REDIS_URL"))</code> đã gồm cả user lẫn mật khẩu.
-              </li>
-            </ul>
-          </div>
+            <FormField
+              v-slot="f"
+              label="Tiền tố khóa"
+              hint="Gồm chữ, số và các ký tự : _ . - (tối đa 64). Không được trùng hay lồng vào tiền tố của project khác."
+              :error="prefixError"
+            >
+              <input
+                :id="f.id"
+                v-model="prefix"
+                class="input is-mono rd-prefix"
+                type="text"
+                autocomplete="off"
+                autocapitalize="none"
+                spellcheck="false"
+                maxlength="64"
+                :placeholder="`${project}:`"
+                :disabled="action === 'create'"
+                :aria-invalid="f.invalid || undefined"
+                :aria-describedby="f.describedby"
+                @input="prefixError = ''"
+              />
+            </FormField>
+
+            <label class="check rd-check">
+              <input v-model="setEnv" type="checkbox" :disabled="action === 'create'" />
+              <span>
+                Đưa thông tin kết nối vào biến môi trường của project ({{ ENV_LIST }}) — project sẽ khởi động lại
+              </span>
+            </label>
+
+            <div>
+              <BaseButton type="submit" variant="primary" :loading="action === 'create'">
+                <template #icon><AppIcon name="key" :size="14" /></template>
+                Tạo user Redis
+              </BaseButton>
+            </div>
+          </form>
+
+          <!-- the project's user -->
+          <template v-else>
+            <dl class="rd-facts">
+              <div>
+                <dt>User</dt>
+                <dd class="is-mono">{{ user.name }}</dd>
+              </div>
+              <div>
+                <dt>Tiền tố khóa</dt>
+                <dd class="is-mono">{{ user.prefix }}</dd>
+              </div>
+              <div>
+                <dt>Tạo lúc</dt>
+                <dd>{{ dateTime(user.created) }}</dd>
+              </div>
+            </dl>
+
+            <div class="rd-creds">
+              <CopyValue label="Mật khẩu" :value="user.password" secret />
+              <CopyValue label="URL kết nối" :value="user.url" :display="maskedUrl" secret />
+            </div>
+
+            <p v-if="envState === 'synced'" class="rd-env is-ok">
+              <AppIcon name="check-circle" :size="14" />
+              <span>Đã có trong biến môi trường của project: {{ ENV_LIST }}.</span>
+            </p>
+            <AlertBox v-else-if="envState === 'stale'" tone="warn">
+              Các biến REDIS_… trong biến môi trường của project không khớp với user này (chẳng hạn sau khi đổi mật khẩu):
+              ứng dụng có thể không kết nối được Redis. Bấm “Đưa vào biến môi trường” để cập nhật.
+            </AlertBox>
+            <p v-else class="rd-env">
+              <AppIcon name="info" :size="14" />
+              <span>
+                Chưa có trong biến môi trường của project. Bấm “Đưa vào biến môi trường”, hoặc tự đặt thông tin trên vào
+                cấu hình của ứng dụng.
+              </span>
+            </p>
+
+            <div class="rd-actions">
+              <BaseButton
+                size="sm"
+                :variant="envState === 'synced' ? 'secondary' : 'primary'"
+                :loading="action === 'env'"
+                :disabled="!!action && action !== 'env'"
+                @click="pushEnv"
+              >
+                <template #icon><AppIcon name="settings" :size="14" /></template>
+                Đưa vào biến môi trường
+              </BaseButton>
+              <BaseButton size="sm" :disabled="!!action" @click="openRotate">
+                <template #icon><AppIcon name="key" :size="14" /></template>
+                Đổi mật khẩu
+              </BaseButton>
+              <BaseButton
+                size="sm"
+                variant="ghost"
+                class="rd-delete"
+                :loading="action === 'delete'"
+                :disabled="!!action && action !== 'delete'"
+                @click="remove"
+              >
+                <template #icon><AppIcon name="trash" :size="14" /></template>
+                Xóa user
+              </BaseButton>
+            </div>
+
+            <div class="rd-dev">
+              <p class="rd-dev-title">Cho lập trình viên</p>
+              <ul>
+                <li>
+                  Mọi khóa phải bắt đầu bằng tiền tố, ví dụ <code>{{ user.prefix }}session:123</code>; kênh pub/sub cũng
+                  vậy. Khóa khác tiền tố bị Redis từ chối (NOPERM).
+                </li>
+                <li>
+                  <code>KEYS</code>, <code>FLUSHDB</code>, <code>FLUSHALL</code> bị từ chối: dùng
+                  <code>SCAN 0 MATCH {{ user.prefix }}*</code> rồi <code>UNLINK</code> hoặc <code>DEL</code> từng khóa.
+                </li>
+                <li>
+                  Go (go-redis): <code>redis.ParseURL(os.Getenv("REDIS_URL"))</code> đã gồm cả user lẫn mật khẩu.
+                </li>
+              </ul>
+            </div>
+          </template>
         </template>
-      </template>
-    </div>
+      </div>
 
-    <BaseModal
-      :open="rotateOpen"
-      :title="`Đổi mật khẩu user Redis ${project}?`"
-      size="md"
-      :dismissible="action !== 'rotate'"
-      :close-on-backdrop="false"
-      @close="closeRotate"
-    >
-      <form class="rd-modal" novalidate @submit.prevent="rotate">
-        <p class="modal-text">
-          Panel sinh mật khẩu mới cho user <code>{{ project }}</code> và mật khẩu cũ hết hiệu lực ngay: ứng dụng phải
-          dùng mật khẩu mới thì mới kết nối được Redis.
-        </p>
-        <label class="check rd-check">
-          <input v-model="rotateEnv" type="checkbox" :disabled="action === 'rotate'" />
-          <span>Đưa thông tin kết nối mới vào biến môi trường của project ({{ ENV_LIST }}) — project sẽ khởi động lại</span>
-        </label>
-        <AlertBox v-if="!rotateEnv" tone="warn">
-          Bạn phải tự cập nhật mật khẩu trong cấu hình của ứng dụng rồi khởi động lại nó; cho tới lúc đó ứng dụng không
-          kết nối được Redis.
-        </AlertBox>
-        <AlertBox v-if="rotateError" tone="danger">{{ rotateError }}</AlertBox>
-      </form>
-      <template #footer>
-        <BaseButton :disabled="action === 'rotate'" @click="closeRotate">Huỷ</BaseButton>
-        <BaseButton variant="primary" :loading="action === 'rotate'" @click="rotate">Đổi mật khẩu</BaseButton>
-      </template>
-    </BaseModal>
-  </BaseCard>
+      <BaseModal
+        :open="rotateOpen"
+        :title="`Đổi mật khẩu user Redis ${project}?`"
+        size="md"
+        :dismissible="action !== 'rotate'"
+        :close-on-backdrop="false"
+        @close="closeRotate"
+      >
+        <form class="rd-modal" novalidate @submit.prevent="rotate">
+          <p class="modal-text">
+            Panel sinh mật khẩu mới cho user <code>{{ project }}</code> và mật khẩu cũ hết hiệu lực ngay: ứng dụng phải
+            dùng mật khẩu mới thì mới kết nối được Redis.
+          </p>
+          <label class="check rd-check">
+            <input v-model="rotateEnv" type="checkbox" :disabled="action === 'rotate'" />
+            <span>Đưa thông tin kết nối mới vào biến môi trường của project ({{ ENV_LIST }}) — project sẽ khởi động lại</span>
+          </label>
+          <AlertBox v-if="!rotateEnv" tone="warn">
+            Bạn phải tự cập nhật mật khẩu trong cấu hình của ứng dụng rồi khởi động lại nó; cho tới lúc đó ứng dụng không
+            kết nối được Redis.
+          </AlertBox>
+          <AlertBox v-if="rotateError" tone="danger">{{ rotateError }}</AlertBox>
+        </form>
+        <template #footer>
+          <BaseButton :disabled="action === 'rotate'" @click="closeRotate">Huỷ</BaseButton>
+          <BaseButton variant="primary" :loading="action === 'rotate'" @click="rotate">Đổi mật khẩu</BaseButton>
+        </template>
+      </BaseModal>
+    </BaseCard>
+
+    <RedisKeys v-if="user && running" :key="user.prefix" :scope="{ project }" :prefix="user.prefix" />
+  </div>
 </template>
 
 <style scoped>

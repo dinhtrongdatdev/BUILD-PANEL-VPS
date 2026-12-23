@@ -22,6 +22,7 @@ import SiteDanger from './websites/SiteDanger.vue'
 import SiteNginx from './websites/SiteNginx.vue'
 import SitePause from './websites/SitePause.vue'
 import SitePhpCard from './websites/SitePhpCard.vue'
+import SiteRedis from './websites/SiteRedis.vue'
 import SiteRateLimit from './websites/SiteRateLimit.vue'
 import SiteSettingsCard from './websites/SiteSettingsCard.vue'
 import SiteSsl from './websites/SiteSsl.vue'
@@ -29,15 +30,16 @@ import SiteSslBadge from './websites/SiteSslBadge.vue'
 import { KINDS, LOG_SOURCES, siteLink } from './websites/shared'
 
 // One website (/websites/<name>): tabs Tổng quan, API, SSL, Tên miền khách, Cấu hình nginx and
-// Nhật ký (?tab=apis|ssl|customers|nginx|logs). ?issue=1 with the SSL tab opens the Let's Encrypt dialog
+// Nhật ký (?tab=apis|ssl|customers|redis|nginx|logs). ?issue=1 with the SSL tab opens the Let's Encrypt dialog
 // once (from "Xin SSL miễn phí ngay" after creating the site).
 
-type TabId = 'overview' | 'apis' | 'ssl' | 'customers' | 'nginx' | 'logs'
-const TABS: { id: TabId; label: string }[] = [
+type TabId = 'overview' | 'apis' | 'ssl' | 'customers' | 'redis' | 'nginx' | 'logs'
+const ALL_TABS: { id: TabId; label: string }[] = [
   { id: 'overview', label: 'Tổng quan' },
   { id: 'apis', label: 'API' },
   { id: 'ssl', label: 'SSL' },
   { id: 'customers', label: 'Tên miền khách' },
+  { id: 'redis', label: 'Redis' },
   { id: 'nginx', label: 'Cấu hình nginx' },
   { id: 'logs', label: 'Nhật ký' },
 ]
@@ -48,6 +50,8 @@ const name = computed(() => String(route.params.name ?? ''))
 
 const site = shallowRef<Site | null>(null)
 const server = shallowRef<WebServer | null>(null)
+// a project's website has its project's Redis keys, a static one none
+const TABS = computed(() => ALL_TABS.filter((t) => t.id !== 'redis' || site.value?.kind === 'php' || site.value?.kind === 'proxy'))
 const error = ref('')
 /** the server says there is no such site */
 const missing = ref(false)
@@ -142,7 +146,7 @@ function onDeleted(): void {
 
 const tab = computed<TabId>(() => {
   const q = String(route.query.tab ?? '')
-  return TABS.find((t) => t.id === q)?.id ?? 'overview'
+  return TABS.value.find((t) => t.id === q)?.id ?? 'overview'
 })
 
 async function select(id: TabId): Promise<void> {
@@ -155,16 +159,16 @@ const tablist = ref<HTMLElement | null>(null)
 
 // Arrow keys move between tabs (roving tabindex), as in the ARIA tabs pattern.
 async function onKeydown(e: KeyboardEvent): Promise<void> {
-  const i = TABS.findIndex((t) => t.id === tab.value)
+  const i = TABS.value.findIndex((t) => t.id === tab.value)
   let next = i
-  if (e.key === 'ArrowRight') next = (i + 1) % TABS.length
-  else if (e.key === 'ArrowLeft') next = (i - 1 + TABS.length) % TABS.length
+  if (e.key === 'ArrowRight') next = (i + 1) % TABS.value.length
+  else if (e.key === 'ArrowLeft') next = (i - 1 + TABS.value.length) % TABS.value.length
   else if (e.key === 'Home') next = 0
-  else if (e.key === 'End') next = TABS.length - 1
+  else if (e.key === 'End') next = TABS.value.length - 1
   else return
   e.preventDefault()
   // the tab is only selected once the router has moved on: wait for it, then for the DOM
-  await select(TABS[next].id)
+  await select(TABS.value[next].id)
   await nextTick()
   tablist.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
 }
@@ -395,6 +399,10 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
 
       <div v-if="tab === 'customers'" id="sitepanel-customers" role="tabpanel" aria-labelledby="sitetab-customers">
         <SiteCustomDomains :key="`customers-${site.name}`" :site="site" :now="now" />
+      </div>
+
+      <div v-if="tab === 'redis'" id="sitepanel-redis" role="tabpanel" aria-labelledby="sitetab-redis">
+        <SiteRedis :key="`redis-${site.name}`" :site="site" @changed="refresh" />
       </div>
 
       <div v-if="tab === 'nginx'" id="sitepanel-nginx" role="tabpanel" aria-labelledby="sitetab-nginx">

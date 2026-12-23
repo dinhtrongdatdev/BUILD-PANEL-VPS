@@ -71,8 +71,9 @@ var flavors = []flavor{
 }
 
 type Manager struct {
-	run *execx.Runner
-	pk  *pkgs.Manager
+	run  *execx.Runner
+	pk   *pkgs.Manager
+	addr string // "" = Addr; tests have their own
 }
 
 func NewManager(run *execx.Runner) *Manager { return &Manager{run: run, pk: pkgs.New(run)} }
