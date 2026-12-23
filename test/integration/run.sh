@@ -692,6 +692,35 @@ expect "the website shows it"                      '"cloudflare_only":true' "$(p
 expect "it is switched off"                        '"done":1' "$(papi POST /api/sites/cloudflare '{"names":["site-vpanel-test"],"on":false}')"
 expect "and direct visitors are back"              "200" "$(direct /)"
 vsh 'grep -v "104.16.1.1 site.vpanel.test" /etc/hosts > /tmp/hosts; cat /tmp/hosts > /etc/hosts'
+# Visitors behind Cloudflare: one of its addresses, on this machine for a
+# while, passes on who they are. One of them floods the website.
+vps ip addr add 104.16.1.1/32 dev lo
+cfv() { vsh "curl -s -o /dev/null -w '%{http_code}\n' -m 40 --interface 104.16.1.1 -H 'Host: site.vpanel.test' -H 'CF-Connecting-IP: $1' 'http://127.0.0.1$2' | sort | uniq -c"; }
+cf_until() { for _ in $(seq 1 20); do [[ "$(cfv "$1" /)" == *"$2"* ]] && break; sleep 1; done; cfv "$1" /; }
+expect "a visitor through Cloudflare gets in"      "200" "$(cfv 203.0.113.50 /)"
+expect "it asks for one missing page all the time" "404" "$(cfv 203.0.113.50 '/wp-login.php?[1-1500]')"
+for _ in $(seq 1 25); do T="$(papi GET /api/traffic/suspects)"; [[ "$T" == *203.0.113.50* ]] && break; sleep 2; done
+expect "the panel suspects it"                     '"ip":"203.0.113.50","proxied":true' "$T"
+expect "for more than its requests"                '"level":2' "$T"
+expect "and says why"                              'dồn vào /wp-login.php' "$T"
+absent "nobody else"                               '203.0.113.51' "$T"
+papi elevate >/dev/null
+expect "it is banned"                              '"done":1' "$(papi POST /api/firewall/ban-many '{"ips":["203.0.113.50"],"hours":1,"reason":"test"}')"
+expect "nginx refuses it behind Cloudflare"        "403" "$(cf_until 203.0.113.50 403)"
+expect "other visitors get in"                     "200" "$(cfv 203.0.113.51 /)"
+expect "the panel says how many are refused"       '"blocked":1,"block_error":""' "$(papi GET /api/traffic/suspects)"
+expect "the ban is lifted"                         '{}' "$(papi POST /api/firewall/unban '{"ip":"203.0.113.50"}')"
+expect "and it gets in again"                      "200" "$(cf_until 203.0.113.50 200)"
+papi POST /api/sites/rate-limit '{"names":["site-vpanel-test"],"rate":2,"burst":5,"ban_after":20,"ban_hours":1}' >/dev/null
+expect "a flood through Cloudflare is slowed down" "429" "$(cfv 203.0.113.52 '/?[1-200]')"
+sleep 15
+expect "then refused by the ban"                   "403" "$(cf_until 203.0.113.52 403)"
+papi POST /api/sites/rate-limit '{"names":["site-vpanel-test"],"rate":0}' >/dev/null
+expect "a network that is never banned"            '"ip":"203.0.113.0/24"' "$(papi POST /api/traffic/never '{"items":[{"ip":"203.0.113.0/24","note":"test"}]}')"
+expect "gets in at once"                           "200" "$(cf_until 203.0.113.52 200)"
+expect "and cannot be banned"                      'không bao giờ chặn' "$(papi POST /api/firewall/ban-many '{"ips":["203.0.113.50"],"hours":1,"reason":"test"}')"
+papi POST /api/traffic/never '{"items":[]}' >/dev/null
+vps ip addr del 104.16.1.1/32 dev lo
 expect "hidden files are not served"               "403" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: site.vpanel.test' http://127.0.0.1/.env")"
 P="$(papi POST /api/sites '{"name":"app","domains":["app.vpanel.test"],"kind":"project","project":"demo","streaming":true}')"
 expect "a Go project gets a domain"                '"target":"http://127.0.0.1:8090"' "$P"

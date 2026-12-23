@@ -38,12 +38,17 @@ func (c *Core) watchTraffic(ctx context.Context) {
 			checked = time.Now()
 		}
 		c.readTraffic(ctx, time.Since(tidied) >= time.Minute)
+		c.learnTraffic(ctx)
+		c.judgeTraffic(ctx)
+		c.applyBlocked(ctx)
 		if time.Since(tidied) >= time.Minute {
 			tidied = time.Now()
 		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-c.blocks.kick: // banned or unbanned by hand
+			c.applyBlocked(ctx)
 		case <-tick.C:
 		}
 	}
@@ -86,6 +91,7 @@ func (c *Core) readTraffic(ctx context.Context, tidy bool) {
 		files[p] = true
 		_ = c.follow.Read(p, func(line string) {
 			if e, ok := traffic.Parse(line); ok && !(e.IP == "127.0.0.1" && strings.HasPrefix(e.UA, siteCheckUA)) {
+				e.Blocked = e.Status == 403 && c.blocks.has(e.IP)
 				c.traffic.Add(name, e)
 			}
 		})
@@ -117,7 +123,7 @@ func (c *Core) trafficRow(r siteRow, st traffic.Stats) rpc.TrafficSite {
 	t := rpc.TrafficSite{Name: r.s.Name, Kind: r.s.Kind, Project: r.s.Project,
 		Req: st.Req, S2: st.S2, S3: st.S3, S4: st.S4, S5: st.S5, Bytes: st.Bytes, AvgMs: -1, IPs: st.IPs,
 		TopIP: st.TopIP, TopIPReq: st.TopIPReq, TopProxied: st.TopProxied, Proxied: st.Proxied,
-		Series: st.Series, Err5: st.Err5, ProjectCPU: -1, S429: st.S429}
+		Series: st.Series, Err5: st.Err5, ProjectCPU: -1, S429: st.S429, Blocked: st.Blocked}
 	if len(r.s.Domains) > 0 {
 		t.Domain = r.s.Domains[0]
 	}
@@ -139,6 +145,11 @@ func (c *Core) trafficRow(r siteRow, st traffic.Stats) rpc.TrafficSite {
 
 func (c *Core) withRate(ctx context.Context, t rpc.TrafficSite) rpc.TrafficSite {
 	t.Rate = c.siteRate(ctx, t.Name).Rate
+	u, limit, limitIP := c.siteUsual(ctx, t.Name)
+	t.Now, t.Learned, t.Limit, t.LimitIP, t.Usual, t.UsualIP = c.traffic.Rate(t.Name), u.Hours, limit, limitIP, -1, -1
+	if u.Hours >= traffic.LearnedHours {
+		t.Usual, t.UsualIP = u.Req, u.IP
+	}
 	return t
 }
 
@@ -227,13 +238,23 @@ func (c *Core) trafficWatch(ctx context.Context) []health.TrafficWatch {
 			continue
 		}
 		tw := health.TrafficWatch{Site: r.s.Name, Req: st.Req, S5: st.S5, TopIP: st.TopIP, TopIPReq: st.TopIPReq,
-			TopProxied: st.TopProxied, Baseline: -1}
+			Baseline: -1}
+		if st.Blocked > 0 { // what is refused already is no news
+			tw.Req -= st.Blocked
+			if c.isBanned(ctx, st.TopIP) {
+				tw.TopIPReq = 0
+			}
+		}
 		if len(r.s.Domains) > 0 {
 			tw.Domain = r.s.Domains[0]
 		}
 		if b, ok := c.traffic.Baseline(r.s.Name, health.TrafficRecent, 20); ok {
 			tw.Baseline = b
 		}
+		if u, limit, _ := c.siteUsual(ctx, r.s.Name); u.Hours >= traffic.LearnedHours {
+			tw.Usual, tw.Limit = u.Req, limit
+		}
+		tw.Suspects, tw.SuspectIP, tw.SuspectRPM = c.suspectsNow(ctx, r.s.Name)
 		out = append(out, tw)
 	}
 	return out

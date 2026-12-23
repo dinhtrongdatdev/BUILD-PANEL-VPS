@@ -38,6 +38,7 @@ type Entry struct {
 	UA      string
 	Dur     float64 // seconds; -1 = not in the log
 	Proxied bool    // the address came from a proxy's header (Cloudflare)
+	Blocked bool    // refused because the address is banned
 }
 
 // Parse reads one line of nginx's combined format, optionally followed by
@@ -126,13 +127,42 @@ func clip(s string, n int) string {
 type ipCount struct {
 	n       int
 	proxied bool
+	blocked int  // of n, refused because the address is banned
+	n4      int  // of n, answered 4xx
+	bot     bool // says it is a search engine's
+	// path is the one asked for more than half of the time, if there is one:
+	// each request for it adds a vote, each other takes one (Boyer and
+	// Moore), so a flood from many addresses needs no list per address.
+	path  string
+	votes int
+}
+
+func (c *ipCount) add(e Entry) {
+	c.n++
+	c.proxied = c.proxied || e.Proxied
+	if e.Blocked {
+		c.blocked++
+		return
+	}
+	if e.Status/100 == 4 {
+		c.n4++
+	}
+	c.bot = c.bot || claimsBot(e.UA)
+	switch {
+	case c.votes == 0:
+		c.path, c.votes = strings.Clone(e.Path), 1
+	case c.path == e.Path:
+		c.votes++
+	default:
+		c.votes--
+	}
 }
 
 // minute is what a website received in one minute.
 type minute struct {
 	at                  int64 // Unix minute
 	req, s2, s3, s4, s5 int
-	s429                int
+	s429, blocked       int
 	bytes               int64
 	dur                 float64
 	durN                int
@@ -154,6 +184,9 @@ func newMinute(at int64) *minute {
 
 func (m *minute) add(e Entry) {
 	m.req++
+	if e.Blocked {
+		m.blocked++
+	}
 	switch e.Status / 100 {
 	case 2:
 		m.s2++
@@ -173,10 +206,11 @@ func (m *minute) add(e Entry) {
 		m.durN++
 	}
 	if c, ok := m.ips[e.IP]; ok {
-		c.n++
-		c.proxied = c.proxied || e.Proxied
+		c.add(e)
 	} else if len(m.ips) < liveIPs {
-		m.ips[e.IP] = &ipCount{n: 1, proxied: e.Proxied}
+		c := &ipCount{}
+		c.add(e)
+		m.ips[e.IP] = c
 	} else {
 		// Not kept: counted, but not as a distinct address (it may
 		// repeat), so the number of addresses is a lower bound.
@@ -338,7 +372,7 @@ func (t *Tracker) Tidy(keep func(string) bool) {
 // Stats sums a website's last minutes.
 type Stats struct {
 	Req, S2, S3, S4, S5 int
-	S429                int
+	S429, Blocked       int
 	Bytes               int64
 	AvgDur              float64 // seconds; -1 = unknown
 	IPs                 int     // distinct addresses (at least)
@@ -387,6 +421,7 @@ func (t *Tracker) collect(name string, window int, d *Detail, lists bool) {
 		d.Req += m.req
 		d.S2, d.S3, d.S4, d.S5 = d.S2+m.s2, d.S3+m.s3, d.S4+m.s4, d.S5+m.s5
 		d.S429 += m.s429
+		d.Blocked += m.blocked
 		d.Bytes += m.bytes
 		dur, durN = dur+m.dur, durN+m.durN
 		d.Series[m.at-from] += m.req

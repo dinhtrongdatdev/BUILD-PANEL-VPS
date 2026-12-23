@@ -19,7 +19,7 @@ import { rpm, share } from './traffic'
 // One website's traffic: requests per minute, and the addresses, paths and
 // browsers that sent the most, with "Chặn" on an address.
 const props = defineProps<{ name: string; window: number }>()
-const emit = defineEmits<{ close: []; limit: [name: string] }>()
+const emit = defineEmits<{ close: []; limit: [name: string]; banned: [] }>()
 
 const detail = shallowRef<TrafficDetail | null>(null)
 const error = ref('')
@@ -46,9 +46,24 @@ watch(
 )
 
 const d = computed(() => detail.value)
-const list = computed<TrafficCount[]>(() => (d.value ? (tab.value === 'ips' ? d.value.ip_list : tab.value === 'paths' ? d.value.paths : d.value.uas) : []))
-const other = computed(() => (d.value ? (tab.value === 'ips' ? d.value.ips_other : tab.value === 'paths' ? d.value.paths_other : d.value.uas_other) : 0))
-const anyProxied = computed(() => !!d.value?.ip_list.some((x) => x.proxied))
+type Via = 'all' | 'cf' | 'direct'
+const via = ref<Via>('all')
+const ips = computed(() => (d.value?.ip_list ?? []).filter((x) => via.value === 'all' || x.proxied === (via.value === 'cf')))
+const list = computed<TrafficCount[]>(() => (d.value ? (tab.value === 'ips' ? ips.value : tab.value === 'paths' ? d.value.paths : d.value.uas) : []))
+const other = computed(() => (d.value ? (tab.value === 'ips' ? (via.value === 'all' ? d.value.ips_other : 0) : tab.value === 'paths' ? d.value.paths_other : d.value.uas_other) : 0))
+/** both kinds are there: worth telling apart */
+const mixed = computed(() => new Set(d.value?.ip_list.map((x) => x.proxied)).size > 1)
+
+const DAYS = 7
+/** what is usual, in words */
+const usual = computed(() => {
+  const s = d.value
+  if (!s) return ''
+  if (s.usual < 0) return `Đang học mức bình thường (${num(s.learned)}/24 giờ đầu).`
+  const more = s.learned < DAYS * 24 ? ` Mới học ${num(s.learned)} giờ, sau ${DAYS} ngày sẽ chính xác hơn.` : ''
+  return `Giờ này thường có ${num(s.usual)} request/phút, khách bận nhất khoảng ${num(s.usual_ip)}.${more}`
+})
+const over = computed(() => !!d.value && d.value.limit > 0 && d.value.now >= d.value.limit)
 
 // ---- ban ----
 const banIps = ref<string[]>([])
@@ -60,6 +75,7 @@ function ban(ip: string): void {
 function onBanned(): void {
   banOpen.value = false
   toast.success(`Đã chặn ${banIps.value[0]}`)
+  emit('banned')
   poll.refresh()
 }
 </script>
@@ -87,6 +103,15 @@ function onBanned(): void {
         <TrafficBars :series="d.series" :err5="d.err5" :end="at" large />
       </figure>
 
+      <p class="usual">
+        {{ usual }}
+        <span :class="{ bad: over }">
+          Phút vừa qua: <strong>{{ num(d.now) }}</strong><template v-if="d.limit"> / ngưỡng {{ num(d.limit) }}</template>.
+        </span>
+        Một IP bị nghi khi gửi từ {{ num(d.limit_ip) }} request/phút.
+        <template v-if="d.blocked">Đã từ chối {{ num(d.blocked) }} request của IP bị chặn.</template>
+      </p>
+
       <p class="rate">
         <span>Giới hạn tốc độ: <strong>{{ d.rate ? `${num(d.rate)} request/giây mỗi IP` : 'chưa bật' }}</strong></span>
         <BaseButton size="sm" @click="emit('limit', d.name)">
@@ -95,15 +120,17 @@ function onBanned(): void {
         </BaseButton>
       </p>
 
-      <AlertBox v-if="anyProxied" tone="info">
-        Các địa chỉ có nhãn <strong>Cloudflare</strong> là khách thật đi qua Cloudflare. Chặn ở tường lửa VPS không có tác
-        dụng với chúng, vì máy kết nối tới VPS là của Cloudflare: hãy chặn trong Cloudflare (Security → WAF).
-      </AlertBox>
 
       <div class="tabs" role="tablist" aria-label="Danh sách">
         <button v-for="t in [{ id: 'ips', l: 'Địa chỉ IP' }, { id: 'paths', l: 'Đường dẫn' }, { id: 'uas', l: 'Trình duyệt / bot' }] as const"
           :key="t.id" type="button" class="tab" role="tab" :aria-selected="tab === t.id" @click="tab = t.id">
           {{ t.l }}
+        </button>
+      </div>
+      <div v-if="tab === 'ips' && (mixed || via !== 'all')" class="seg via" role="radiogroup" aria-label="Đường vào">
+        <button v-for="v in [{ id: 'all', l: 'Tất cả' }, { id: 'cf', l: 'Qua Cloudflare' }, { id: 'direct', l: 'Vào thẳng' }] as const"
+          :key="v.id" type="button" class="seg-btn" role="radio" :aria-checked="via === v.id" :aria-pressed="via === v.id" @click="via = v.id">
+          {{ v.l }}
         </button>
       </div>
       <div class="table-wrap">
@@ -112,7 +139,7 @@ function onBanned(): void {
             <tr>
               <th scope="col">{{ tab === 'ips' ? 'Địa chỉ IP' : tab === 'paths' ? 'Đường dẫn (bỏ phần ?…)' : 'Trình duyệt / bot' }}</th>
               <th scope="col" class="is-num">Request</th>
-              <th scope="col" class="is-num">Tỉ lệ</th>
+              <th scope="col" class="is-num share">Tỉ lệ</th>
               <th v-if="tab === 'ips'" scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
             </tr>
           </thead>
@@ -121,13 +148,13 @@ function onBanned(): void {
               <td class="val" :class="{ 'is-mono': tab !== 'uas' }" :title="x.value">
                 {{ tab === 'uas' ? userAgentShort(x.value) || x.value : x.value }}
                 <span v-if="tab === 'uas'" class="cell-sub">{{ x.value }}</span>
-                <BaseBadge v-if="x.proxied" tone="neutral">Cloudflare</BaseBadge>
+                <BaseBadge v-if="tab === 'ips'" tone="neutral">{{ x.proxied ? 'Qua Cloudflare' : 'Vào thẳng' }}</BaseBadge>
               </td>
               <td class="is-num">{{ num(x.n) }}</td>
-              <td class="is-num">{{ share(x.n, d.req) }}</td>
+              <td class="is-num share">{{ share(x.n, d.req) }}</td>
               <td v-if="tab === 'ips'" class="is-action">
                 <BaseBadge v-if="x.banned" tone="danger"><AppIcon name="ban" :size="13" />Đang chặn</BaseBadge>
-                <BaseButton v-else size="sm" :disabled="x.proxied" :title="x.proxied ? 'Chặn trong Cloudflare' : undefined" @click="ban(x.value)">
+                <BaseButton v-else size="sm" @click="ban(x.value)">
                   <template #icon><AppIcon name="ban" :size="14" /></template>
                   Chặn<span class="sr-only"> {{ x.value }}</span>
                 </BaseButton>
@@ -136,7 +163,7 @@ function onBanned(): void {
             <tr v-if="other > 0">
               <td class="muted">Còn lại</td>
               <td class="is-num muted">{{ num(other) }}</td>
-              <td class="is-num muted">{{ share(other, d.req) }}</td>
+              <td class="is-num muted share">{{ share(other, d.req) }}</td>
               <td v-if="tab === 'ips'" />
             </tr>
             <tr v-if="!list.length && !other">
@@ -189,6 +216,26 @@ function onBanned(): void {
 }
 .chart {
   margin: 0;
+}
+.usual {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.usual strong {
+  color: inherit;
+}
+.usual .bad {
+  color: var(--danger);
+}
+.via {
+  justify-self: start;
+}
+/* the button to ban must be in sight on a phone */
+@media (max-width: 720px) {
+  .share {
+    display: none;
+  }
 }
 .rate {
   display: flex;

@@ -44,6 +44,7 @@ const KINDS: Record<AttackerEventKind, { label: string; icon: IconName; tone: To
   rate_limited: { label: 'Gửi quá nhanh', icon: 'clock', tone: 'neutral' },
   ban: { label: 'Bị chặn', icon: 'ban', tone: 'danger' },
   ssh_login: { label: 'Đăng nhập SSH thành công', icon: 'check-circle', tone: 'ok' },
+  ban_spared: { label: 'Không chặn (danh sách loại trừ)', icon: 'shield', tone: 'accent' },
   ssh_spared: { label: 'Không chặn (IP quản trị viên)', icon: 'shield', tone: 'accent' },
 }
 

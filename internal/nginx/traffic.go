@@ -15,8 +15,9 @@ const TrafficConf = "/etc/nginx/conf.d/vpanel-traffic.conf"
 // by an earlier version must get too: TrafficConf then differs from the one
 // on disk, and the core writes every website again when it starts.
 // 2: proxied websites refuse hidden paths. 3: connections to applications
-// are kept. 4: the notice of a paused website.
-const siteRevision = 4
+// are kept. 4: the notice of a paused website. 5: banned addresses behind
+// Cloudflare are refused.
+const siteRevision = 5
 
 // LogFormat is the access log format of the panel's websites.
 const LogFormat = "vpanel"
@@ -52,13 +53,17 @@ func RenderTraffic() string {
 // TrafficCurrent reports whether TrafficConf is as this version writes it.
 func TrafficCurrent() bool {
 	b, err := os.ReadFile(TrafficConf)
-	return err == nil && string(b) == RenderTraffic()
+	if err != nil || string(b) != RenderTraffic() {
+		return false
+	}
+	_, err = os.Stat(BlockedConf)
+	return err == nil
 }
 
 // EnsureTraffic writes TrafficConf together with files (the websites, which
 // use its log format) in one checked change.
 func (m *Manager) EnsureTraffic(ctx context.Context, files map[string]string) error {
-	all := map[string]string{TrafficConf: RenderTraffic()}
+	all := map[string]string{TrafficConf: RenderTraffic(), BlockedConf: RenderBlocked()}
 	for k, v := range files {
 		all[k] = v
 	}

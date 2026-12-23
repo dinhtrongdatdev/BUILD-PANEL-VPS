@@ -188,10 +188,11 @@ func (c *Core) countRefusals(ctx context.Context, r siteRow, rule rpc.SiteRateLi
 		domain = r.s.Domains[0]
 	}
 	for _, ip := range over {
-		if c.traffic.Proxied(r.s.Name, ip) {
-			// The address is Cloudflare's visitor: the firewall only sees
-			// Cloudflare. nginx goes on refusing it.
-			c.recordEvent(ctx, ip, "rate_spared", "không chặn ở tường lửa: đi qua Cloudflare; vượt giới hạn tốc độ của "+domain, 1)
+		if c.isBanned(ctx, ip) {
+			continue // the lines nginx wrote before it knew
+		}
+		if _, bot := c.traffic.Seen(ip); bot && c.searchBot(ctx, ip) != botNo {
+			c.recordEvent(ctx, ip, "ban_spared", "không chặn: máy tìm kiếm; vượt giới hạn tốc độ của "+domain, 1)
 			continue
 		}
 		// The evidence is nginx's own log, which neither the websites' code

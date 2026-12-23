@@ -538,6 +538,62 @@ type TrafficSite struct {
 	// Rate: the website's limit, requests per second (0 = none).
 	S429 int `json:"s429"`
 	Rate int `json:"rate"`
+	// Requests per minute. Usual: what the website receives in an ordinary
+	// minute at this hour of the day, and UsualIP its busiest visitor, both
+	// learned (-1 = not yet); Limit and LimitIP: what is out of the ordinary
+	// (0 = not known yet). Learned: hours learned from; Now: the last minute.
+	// Blocked: requests of Req refused because the address is banned.
+	Now     int `json:"now"`
+	Usual   int `json:"usual"`
+	UsualIP int `json:"usual_ip"`
+	Limit   int `json:"limit"`
+	LimitIP int `json:"limit_ip"`
+	Learned int `json:"learned"`
+	Blocked int `json:"blocked"`
+}
+
+const (
+	MTrafficSuspects = "Traffic.Suspects" // GET  /api/traffic/suspects
+	MTrafficNever    = "Traffic.Never"    // POST /api/traffic/never (2FA re-check)
+)
+
+// TrafficSuspect is an address that sent far more than the website's visitors
+// usually do: Peak requests in one minute, where IPLimit is out of the
+// ordinary. Level 2: there are other signs of an attack too. Proxied: it came
+// through Cloudflare.
+type TrafficSuspect struct {
+	Site    string `json:"site"`
+	Domain  string `json:"domain"`
+	IP      string `json:"ip"`
+	Proxied bool   `json:"proxied"`
+	First   int64  `json:"first"`
+	Last    int64  `json:"last"`
+	Peak    int    `json:"peak"`
+	IPLimit int    `json:"ip_limit"`
+	Level   int    `json:"level"`
+	Reason  string `json:"reason"`
+	Banned  bool   `json:"banned"`
+}
+
+// NeverBan is an address or network that is never banned for what it sends.
+type NeverBan struct {
+	IP   string `json:"ip"`
+	Note string `json:"note"`
+}
+
+// TrafficSuspectsResp: the last week's, the newest first (200). Blocked: how
+// many banned addresses nginx refuses as they come through Cloudflare;
+// BlockError: why nginx did not take the list ("" = it did).
+type TrafficSuspectsResp struct {
+	Items      []TrafficSuspect `json:"items"`
+	Never      []NeverBan       `json:"never"`
+	Blocked    int              `json:"blocked"`
+	BlockError string           `json:"block_error"`
+}
+
+// TrafficNeverReq replaces the list. Bans of addresses on it are lifted.
+type TrafficNeverReq struct {
+	Items []NeverBan `json:"items"`
 }
 
 // TrafficResp. Since: when counting started (the panel's start; it reads
@@ -1829,7 +1885,8 @@ type AttackerDetailReq struct {
 }
 
 // AttackerEvent. Kind: panel_fail (Detail: user name and reason),
-// ssh_fail, entrance_probe, rate_limited, ban, ssh_login, ssh_spared.
+// ssh_fail, entrance_probe, rate_limited, ban, ssh_login, ssh_spared,
+// ban_spared (on the list of who is never banned, or a search engine).
 type AttackerEvent struct {
 	Time   int64  `json:"time"` // unix s
 	Kind   string `json:"kind"`

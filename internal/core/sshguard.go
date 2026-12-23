@@ -189,7 +189,7 @@ func (c *Core) sshJudge(ctx context.Context, fails map[string]*sshBatch) {
 			err := c.db.QueryRowContext(ctx,
 				`SELECT SUM(count) FROM security_events WHERE ipkey = ?1 AND kind = 'ssh_fail' AND ts > ?2
 				   AND id > COALESCE((SELECT cleared_event_id FROM bans WHERE ip = ?1), 0)
-				   AND id > COALESCE((SELECT MAX(id) FROM security_events WHERE ipkey = ?1 AND kind = 'ssh_spared'), 0)`,
+				   AND id > COALESCE((SELECT MAX(id) FROM security_events WHERE ipkey = ?1 AND kind IN ('ssh_spared', 'ban_spared')), 0)`,
 				key, now-int64(r.Window)*60).Scan(&total)
 			return total.Int64, err
 		})

@@ -79,10 +79,12 @@ import type {
   TrafficDetail,
   TrafficResp,
   TrafficSite,
+  TrafficSuspectsResp,
   PythonInfo,
   RecoveryCodesResp,
   RedisSettingsReq,
   RedisStatus,
+  NeverBan,
   RedisKeyRef,
   RedisKeysResp,
   RedisOverview,
@@ -195,6 +197,10 @@ function trafficSite<T extends TrafficSite>(s: T): T {
   s.project = s.project || ''
   s.top_ip = s.top_ip || ''
   return s
+}
+
+function trafficSuspects(r: TrafficSuspectsResp): TrafficSuspectsResp {
+  return { ...r, items: list(r.items), never: list(r.never) }
 }
 
 function redisUser(u: RedisUser): RedisUser {
@@ -794,6 +800,11 @@ export const api = {
     const r = await get<TrafficDetail>('/api/traffic/site', { name, window }, opts)
     return { ...r, ...trafficSite(r), ip_list: list(r.ip_list), paths: list(r.paths), uas: list(r.uas) }
   },
+  trafficSuspects: async (opts?: RequestOptions): Promise<TrafficSuspectsResp> =>
+    trafficSuspects(await get<TrafficSuspectsResp>('/api/traffic/suspects', undefined, opts)),
+  /** Needs 2FA. Replaces the list; bans of addresses on it are lifted. */
+  trafficNever: async (items: NeverBan[]): Promise<TrafficSuspectsResp> =>
+    trafficSuspects(await post<TrafficSuspectsResp>('/api/traffic/never', { items })),
   trafficApis: async (name: string, window: number, opts?: RequestOptions): Promise<TrafficApis> => {
     const r = await get<TrafficApis>('/api/traffic/apis', { name, window }, opts)
     return { ...r, apis: list(r.apis) }

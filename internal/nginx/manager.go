@@ -111,6 +111,7 @@ func (m *Manager) Install(ctx context.Context, log pkgs.Log, t tuner.Nginx) erro
 		filepath.Join(SitesDir, DefaultFile): RenderDefault(m.HostOptions(ctx)),
 		BrotliConf:                           brotliFile(),
 		TrafficConf:                          RenderTraffic(),
+		BlockedConf:                          RenderBlocked(),
 	}); err != nil {
 		return err
 	}
@@ -127,6 +128,7 @@ func (m *Manager) ApplyMain(ctx context.Context, t tuner.Nginx) error {
 		filepath.Join(SitesDir, DefaultFile): RenderDefault(m.HostOptions(ctx)),
 		BrotliConf:                           brotliFile(),
 		TrafficConf:                          RenderTraffic(),
+		BlockedConf:                          RenderBlocked(),
 	})
 }
 

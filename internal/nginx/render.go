@@ -618,7 +618,7 @@ func RenderSite(s Site, o Options) (string, error) {
 		w("\t}")
 	}
 	// direct closes the connection of whoever did not come through
-	// Cloudflare. Server-level, so it goes before every location; the
+	// Cloudflare, and refuses who is banned. Server-level, so it goes before every location; the
 	// variable is TrafficConf's.
 	direct := func() {
 		if s.CloudflareOnly {
@@ -627,6 +627,10 @@ func RenderSite(s Site, o Options) (string, error) {
 			w("\t\treturn 444;")
 			w("\t}")
 		}
+		w("\t# Banned addresses (BlockedConf).")
+		w("\tif ($vpanel_blocked) {")
+		w("\t\treturn 403;")
+		w("\t}")
 	}
 	content := func() {
 		if s.Paused {

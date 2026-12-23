@@ -47,8 +47,8 @@ function preset(i: number): void {
       <label class="check">
         <input v-model="f.ban" type="checkbox" />
         <span>
-          Tự chặn IP bị từ chối liên tục ở tường lửa
-          <span class="check-hint">Chặn mọi cổng của VPS, lần sau tái phạm chặn lâu hơn. IP của quản trị viên (đã đăng nhập panel trong 30 ngày) và IP đi qua Cloudflare không bị chặn. Gỡ chặn ở Bảo mật.</span>
+          Tự chặn IP bị từ chối liên tục
+          <span class="check-hint">Chặn mọi cổng của VPS, lần sau tái phạm chặn lâu hơn. Chặn được cả IP đi qua Cloudflare. Không chặn IP của quản trị viên (đã đăng nhập panel trong 30 ngày), Google, Bing và danh sách không bao giờ chặn. Gỡ chặn ở Bảo mật.</span>
         </span>
       </label>
       <div v-if="f.ban" class="grid2">

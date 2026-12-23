@@ -436,4 +436,36 @@ CREATE INDEX site_domains_site ON site_domains(site);
 ALTER TABLE incidents ADD COLUMN signs TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE incidents ADD COLUMN fresh INTEGER NOT NULL DEFAULT 0;
 `,
+	// bans.web: nginx refuses the address too, as it reaches the websites
+	// through Cloudflare, where the firewall does not see it. site_hours:
+	// each website's traffic hour by hour (traffic.HourStat); attack: an
+	// address was suspected in that hour. traffic_suspects: addresses that
+	// sent far more than visitors usually do.
+	`
+ALTER TABLE bans ADD COLUMN web INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE site_hours (
+  site    TEXT NOT NULL,
+  hour    INTEGER NOT NULL,
+  minutes INTEGER NOT NULL,
+  req_med INTEGER NOT NULL,
+  req_p95 INTEGER NOT NULL,
+  ip_p95  INTEGER NOT NULL,
+  attack  INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site, hour)
+) WITHOUT ROWID;
+CREATE TABLE traffic_suspects (
+  site       TEXT NOT NULL,
+  ipkey      TEXT NOT NULL,
+  ip         TEXT NOT NULL,
+  proxied    INTEGER NOT NULL,
+  first      INTEGER NOT NULL,
+  last       INTEGER NOT NULL,
+  peak       INTEGER NOT NULL,
+  ip_limit   INTEGER NOT NULL,
+  level      INTEGER NOT NULL,
+  reason     TEXT NOT NULL,
+  PRIMARY KEY (site, ipkey)
+) WITHOUT ROWID;
+CREATE INDEX traffic_suspects_last ON traffic_suspects(last);
+`,
 }

@@ -15,6 +15,7 @@ import { usePolling } from '../composables/usePolling'
 import { bytes, duration, fromMB, num } from '../utils/format'
 import HealthTabs from './health/HealthTabs.vue'
 import TrafficBars from './health/TrafficBars.vue'
+import SuspectsCard from './health/SuspectsCard.vue'
 import RateLimitDialog from './health/RateLimitDialog.vue'
 import TrafficSiteDialog from './health/TrafficSiteDialog.vue'
 import { rpm, share } from './health/traffic'
@@ -104,6 +105,8 @@ const partial = computed(() => {
 const errBad = (s: TrafficSite): boolean => s.req >= 20 && s.s5 / s.req >= 0.2
 const topBad = (s: TrafficSite): boolean => s.top_ip_req >= 100 && s.top_ip_req / s.req >= 0.5
 
+const suspects = ref<InstanceType<typeof SuspectsCard> | null>(null)
+
 // ---- detail ----
 const open = computed(() => String(route.query.site ?? ''))
 function show(s: TrafficSite): void {
@@ -166,6 +169,8 @@ function projectRoute(s: TrafficSite) {
         Chưa cài nginx nên chưa có website nào để theo dõi. Cài nginx trong Ứng dụng, rồi thêm website.
       </AlertBox>
 
+      <SuspectsCard ref="suspects" @banned="poll.refresh()" />
+
       <section class="card">
         <div class="bar">
           <div class="seg" role="radiogroup" aria-label="Khoảng thời gian">
@@ -212,7 +217,11 @@ function projectRoute(s: TrafficSite) {
                       <BaseBadge v-if="s.rate" tone="neutral" :title="`Giới hạn ${s.rate} request/giây mỗi IP`">≤ {{ num(s.rate) }}/giây</BaseBadge>
                     </span>
                   </td>
-                  <td class="is-num is-strong">{{ rpm(s.req, data.window) }}</td>
+                  <td class="is-num is-strong" :class="{ bad: s.limit > 0 && s.now >= s.limit }">
+                    {{ rpm(s.req, data.window) }}
+                    <AppIcon v-if="s.limit > 0 && s.now >= s.limit" name="alert" :size="13" />
+                    <span v-if="s.usual >= 0" class="cell-sub">thường {{ num(s.usual) }}</span>
+                  </td>
                   <td class="chart-col"><TrafficBars :series="s.series" :err5="s.err5" :end="at" /></td>
                   <td class="is-num" :class="{ bad: errBad(s) }">
                     {{ share(s.s5, s.req) }}
@@ -257,7 +266,7 @@ function projectRoute(s: TrafficSite) {
       </p>
     </div>
 
-    <TrafficSiteDialog :name="open" :window="win" @close="close" @limit="limitOne" />
+    <TrafficSiteDialog :name="open" :window="win" @close="close" @limit="limitOne" @banned="suspects?.refresh()" />
     <RateLimitDialog :open="rateOpen" :sites="data?.sites ?? []" :preselect="ratePick" @close="closeRate"
       @done="closeRate(); poll.refresh()" />
   </div>

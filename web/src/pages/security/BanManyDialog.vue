@@ -74,7 +74,7 @@ function close(): void {
 <template>
   <BaseModal :open="open" :title="title" size="md" :dismissible="!busy" :close-on-backdrop="false" @close="close">
     <p class="modal-text">
-      Địa chỉ bị chặn không kết nối được tới bất kỳ port nào của máy chủ (website, SSH, panel) cho tới khi hết hạn hoặc
+      Địa chỉ bị chặn không kết nối được tới bất kỳ port nào của máy chủ (website, SSH, panel), kể cả khi vào website qua Cloudflare, cho tới khi hết hạn hoặc
       được gỡ chặn.
     </p>
     <form class="form" novalidate @submit.prevent="submit">

@@ -268,6 +268,19 @@ func TestTrafficChecks(t *testing.T) {
 	if got := get(spike); !strings.Contains(got, "đột biến") {
 		t.Errorf("spike: %q", got)
 	}
+	spike.Usual, spike.Limit = 300, 900 // learned: evenings are like that
+	if got := get(spike); got != "" {
+		t.Errorf("a usual evening: %q", got)
+	}
+	spike.Limit = 500
+	if got := get(spike); !strings.Contains(got, "đột biến") {
+		t.Errorf("spike over the learned limit: %q", got)
+	}
+	spike.Suspects, spike.SuspectIP, spike.SuspectRPM = 1, "203.0.113.9", 700
+	if got := get(spike); !strings.Contains(got, "nghi tấn công") {
+		t.Errorf("suspect: %q", got)
+	}
+	spike.Suspects, spike.Limit = 0, 0
 	spike.Baseline = -1 // not known yet
 	if got := get(spike); got != "" {
 		t.Errorf("spike without a baseline: %q", got)

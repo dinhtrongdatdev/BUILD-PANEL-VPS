@@ -361,6 +361,7 @@ func (c *Core) firewallUnban(ctx context.Context, call *rpc.Call, req *rpc.Unban
 	if err != nil {
 		c.log.Warn("firewall unban failed", "key", key, "err", err)
 	}
+	c.blocks.changed()
 	c.record(ctx, call, "firewall.unban", key, "", true)
 	return &rpc.Empty{}, nil
 }

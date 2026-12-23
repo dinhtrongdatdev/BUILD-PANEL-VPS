@@ -83,6 +83,8 @@ type Core struct {
 	traffic     *traffic.Tracker
 	follow      *traffic.Follower // used by watchTraffic only
 	rate        rateHits
+	usual       usualCache
+	blocks      blockState
 	php         *phprt.Manager
 	pmaFiles    *pma.Manager
 	jobs        *jobs.Manager
@@ -165,6 +167,7 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 	c.py = pyrt.New(run, runtime.GOARCH, dev)
 	c.node = nodert.New(run, runtime.GOARCH, dev)
 	c.traffic, c.follow = traffic.NewTracker(), traffic.NewFollower()
+	c.blocks.kick = make(chan struct{}, 1)
 	c.rate.hits = map[string]*rateHit{}
 	c.php = phprt.New(run, dev)
 	c.pmaFiles = pma.New()
@@ -341,6 +344,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	go c.watchTerms(ctx)
 	go c.renewRedisKey(ctx)
 	c.loadCloudflareRanges(ctx) // before the websites' files are looked at
+	c.loadBlocked(ctx)
 	go c.watchTraffic(ctx)
 	go c.watchCloudflare(ctx)
 	// Projects from 0.2 move to the aaPanel-style layout.
@@ -446,6 +450,8 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MTraffic, rpc.LevelSession, c.trafficSummary)
 	rpc.Register(s, rpc.MTrafficSite, rpc.LevelSession, c.trafficSite)
 	rpc.Register(s, rpc.MTrafficAPIs, rpc.LevelSession, c.trafficAPIs)
+	rpc.Register(s, rpc.MTrafficSuspects, rpc.LevelSession, c.trafficSuspects)
+	rpc.Register(s, rpc.MTrafficNever, rpc.LevelElevated, c.trafficNever)
 	rpc.Register(s, rpc.MNodeInstall, rpc.LevelSession, c.nodeInstall)
 	rpc.Register(s, rpc.MNodeUpgrade, rpc.LevelSession, c.nodeUpgrade)
 	rpc.Register(s, rpc.MNodeUninstall, rpc.LevelElevated, c.nodeUninstall)
@@ -630,6 +636,8 @@ func (c *Core) prune(ctx context.Context) {
 		{"DELETE FROM security_events WHERE ts < ?", []any{now - 30*86400}},
 		// Expired bans are kept a week so repeat offenders get longer bans.
 		{"DELETE FROM bans WHERE until < ?", []any{now - 7*86400}},
+		{"DELETE FROM site_hours WHERE hour < ?", []any{now/3600 - traffic.LearnDays*24}},
+		{"DELETE FROM traffic_suspects WHERE last < ?", []any{now - 7*86400}},
 		{"DELETE FROM metrics WHERE t < ?", []any{now - int64(metricsKeep.Seconds())}},
 		{"DELETE FROM incidents WHERE ended > 0 AND ended < ?", []any{now - int64(incidentsKeep.Seconds())}},
 		{"DELETE FROM incidents WHERE id <= (SELECT MAX(id) FROM incidents) - ?", []any{20000}},

@@ -449,6 +449,7 @@ func (c *Core) sitesCreate(ctx context.Context, call *rpc.Call, req *rpc.SiteSet
 	if _, err := c.loadSite(ctx, s.Name); err == nil {
 		return nil, rpc.Invalid("Đã có website tên " + s.Name)
 	}
+	c.dropSiteState(ctx, s.Name)
 	r := siteRow{s: s, created: c.now().Unix()}
 	conf, err := c.renderSite(ctx, r)
 	if err != nil {
@@ -567,8 +568,7 @@ func (c *Core) sitesDelete(ctx context.Context, call *rpc.Call, req *rpc.SiteDel
 		return nil, err
 	}
 	_, _ = c.db.ExecContext(ctx, "DELETE FROM site_nginx_history WHERE site = ?", r.s.Name)
-	_, _ = c.db.ExecContext(ctx, "DELETE FROM settings WHERE key IN (?, ?, ?, ?)",
-		rateKey(r.s.Name), cloudflareKey(r.s.Name), apiKey(r.s.Name), pausedKey(r.s.Name), siteRedisKey(r.s.Name))
+	c.dropSiteState(ctx, r.s.Name)
 	c.cf.set(r.s.Name, nil)
 	detail := "giữ thư mục"
 	if req.DeleteFiles {
@@ -576,6 +576,22 @@ func (c *Core) sitesDelete(ctx context.Context, call *rpc.Call, req *rpc.SiteDel
 	}
 	c.record(ctx, call, "site.delete", r.s.Name, detail, true)
 	return &rpc.Empty{}, nil
+}
+
+// dropSiteState forgets what is kept about a website beside its row. A new
+// one starts with it too: one deleted by 0.31.1 left its Redis prefix behind.
+func (c *Core) dropSiteState(ctx context.Context, name string) {
+	for _, k := range []string{rateKey(name), cloudflareKey(name), apiKey(name), pausedKey(name), siteRedisKey(name)} {
+		if _, err := c.db.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", k); err != nil {
+			c.log.Warn("website's setting not deleted", "key", k, "err", err)
+		}
+	}
+	for _, t := range []string{"site_hours", "traffic_suspects"} {
+		if _, err := c.db.ExecContext(ctx, "DELETE FROM "+t+" WHERE site = ?", name); err != nil {
+			c.log.Warn("website's traffic not deleted", "table", t, "err", err)
+		}
+	}
+	c.usual.forget(name)
 }
 
 // sitesForProject: sites that send requests to a project.

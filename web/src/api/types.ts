@@ -592,6 +592,7 @@ export type AttackerEventKind =
   | 'ban'
   | 'ssh_login'
   | 'ssh_spared'
+  | 'ban_spared'
 
 export interface AttackerEvent {
   time: number
@@ -904,6 +905,49 @@ export interface TrafficSite {
   s429: number
   /** the website's rate limit, requests per second (0 = none) */
   rate: number
+  /** requests in the last minute */
+  now: number
+  /** per minute: what is usual at this hour, for the website and its busiest visitor (-1 = not learned yet) */
+  usual: number
+  usual_ip: number
+  /** per minute: from where on it is out of the ordinary (0 = not known yet) */
+  limit: number
+  limit_ip: number
+  /** hours learned from */
+  learned: number
+  /** requests of `req` refused because the address is banned */
+  blocked: number
+}
+
+/** An address that sent far more than visitors usually do; level 2: with other signs of an attack. */
+export interface TrafficSuspect {
+  site: string
+  domain: string
+  ip: string
+  proxied: boolean
+  first: number
+  last: number
+  /** the most requests in one minute, and what is out of the ordinary */
+  peak: number
+  ip_limit: number
+  level: number
+  reason: string
+  banned: boolean
+}
+
+export interface NeverBan {
+  /** an address or network */
+  ip: string
+  note: string
+}
+
+export interface TrafficSuspectsResp {
+  items: TrafficSuspect[]
+  never: NeverBan[]
+  /** banned addresses nginx refuses, as they come through Cloudflare */
+  blocked: number
+  /** why nginx did not take the list ("" = it did) */
+  block_error: string
 }
 
 export interface TrafficResp {

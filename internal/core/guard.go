@@ -115,6 +115,12 @@ func (c *Core) banScope(ctx context.Context, ip, reason string, scope firewall.S
 	if key == validate.LoopbackKey {
 		return
 	}
+	if scope == firewall.ScopeAll {
+		if n, ok := c.neverBanned(ctx, addr); ok {
+			c.recordEvent(ctx, addr.String(), "ban_spared", "không chặn: trong danh sách không bao giờ chặn"+n+"; "+reason, 1)
+			return
+		}
+	}
 	if !c.banCap.allow(c.now()) {
 		c.log.Warn("ban skipped: too many bans per minute", "ip", addr.String())
 		return
@@ -157,6 +163,7 @@ func (c *Core) banScope(ctx context.Context, ip, reason string, scope firewall.S
 		if err := c.fw.Ban(ctx, addr, d, scope); err != nil {
 			c.log.Warn("firewall ban failed", "ip", addr.String(), "err", err)
 		}
+		c.blocks.changed()
 	}
 	// Bans are events, not administrator actions: they go to the event table
 	// (which is pruned) rather than the audit chain (which is kept forever

@@ -199,6 +199,9 @@ func (c *Core) manualBan(ctx context.Context, call *rpc.Call, raw string, hours 
 	if c.knownAdminKey(ctx, key) {
 		return rpc.Invalid("IP này của quản trị viên (đã đăng nhập thành công trong 30 ngày qua), không chặn")
 	}
+	if n, ok := c.neverBanned(ctx, addr); ok {
+		return rpc.Invalid("IP này nằm trong danh sách không bao giờ chặn" + n + ": hãy bỏ nó khỏi danh sách trước (Giám sát → Lưu lượng)")
+	}
 	reason = validate.Clip(strings.TrimSpace(reason), 120)
 	if reason == "" {
 		reason = "chặn thủ công"
@@ -216,6 +219,7 @@ func (c *Core) manualBan(ctx context.Context, call *rpc.Call, raw string, hours 
 		key, reason, now.Add(d).Unix(), count+1, now.Unix(), addr.String()); err != nil {
 		return err
 	}
+	c.blocks.changed()
 	if err := c.fw.Ban(ctx, addr, d, firewall.ScopeAll); err != nil {
 		return dbFail(err)
 	}
