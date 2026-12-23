@@ -80,7 +80,8 @@ router.beforeEach(async (to) => {
   return { path: stagePath(stage), replace: true }
 })
 
-router.afterEach((to) => {
+router.afterEach((to, _from, failure) => {
+  if (failure) return // still on the page before
   document.title = to.meta.title ? `${to.meta.title} · VPanel` : 'VPanel'
 })
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import ThemeToggle from '../components/ThemeToggle.vue'
 import UserMenu from '../components/UserMenu.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
@@ -10,7 +10,11 @@ import { navItems, type NavBadge, type NavItem } from '../nav'
 import { session } from '../state/session'
 
 const route = useRoute()
+const router = useRouter()
 const drawerOpen = ref(false)
+/** how far a finger has pushed the drawer out, in px; null = no drag */
+const drag = ref<number | null>(null)
+const scrolled = ref(false)
 const menuButton = ref<HTMLButtonElement | null>(null)
 const sidebar = ref<HTMLElement | null>(null)
 
@@ -46,69 +50,168 @@ function isActive(item: NavItem): boolean {
 async function openDrawer(): Promise<void> {
   drawerOpen.value = true
   await nextTick()
-  sidebar.value?.querySelector<HTMLElement>('.nav-link')?.focus()
+  const links = sidebar.value
+  ;(links?.querySelector<HTMLElement>('.nav-link.is-active') ?? links?.querySelector<HTMLElement>('.nav-link'))?.focus()
 }
 
 function closeDrawer(returnFocus = false): void {
   if (!drawerOpen.value) return
   drawerOpen.value = false
-  if (returnFocus) menuButton.value?.focus()
+  // once the page is no longer inert
+  if (returnFocus) void nextTick(() => menuButton.value?.focus({ preventScroll: true }))
 }
 
 function onKeydown(e: KeyboardEvent): void {
   if (e.key === 'Escape' && drawerOpen.value) closeDrawer(true)
 }
 
+// Pushing the open drawer back to the left closes it, as in phone apps.
+let from: { x: number; y: number; at: number } | null = null
+
+function onTouchStart(e: TouchEvent): void {
+  const t = e.touches[0]
+  from = drawerOpen.value && e.touches.length === 1 ? { x: t.clientX, y: t.clientY, at: e.timeStamp } : null
+}
+
+function onTouchMove(e: TouchEvent): void {
+  if (!from) return
+  const dx = e.touches[0].clientX - from.x
+  if (drag.value === null) {
+    const dy = Math.abs(e.touches[0].clientY - from.y)
+    if (dy > 10 && dy > Math.abs(dx)) from = null // the menu is being scrolled
+    else if (dx < -10) drag.value = 0
+    return
+  }
+  drag.value = Math.min(0, dx)
+}
+
+function onTouchEnd(e: TouchEvent): void {
+  const moved = drag.value
+  const start = from
+  drag.value = null
+  from = null
+  if (moved === null || !start || e.type === 'touchcancel') return
+  const speed = -moved / Math.max(1, e.timeStamp - start.at)
+  if (moved < -(sidebar.value?.offsetWidth ?? 300) / 3 || speed > 0.5) closeDrawer(true)
+}
+
+// The phone's Back closes the open drawer and stays on the page. Back moves
+// the browser's history before the guards run; a link moves it after them.
+const position = (): unknown => window.history.state?.position
+let settled = position()
+const stopGuard = router.beforeEach(() => {
+  if (!drawerOpen.value || position() === settled) return true
+  closeDrawer()
+  return false
+})
+const stopAfter = router.afterEach((_to, _from, failure) => {
+  if (!failure) settled = position()
+})
+
+/** On phones the tabs of a page are one row that scrolls: keep the current one in sight. */
+async function showCurrentTab(): Promise<void> {
+  await nextTick()
+  for (const bar of document.querySelectorAll<HTMLElement>('.content .tabs')) {
+    const tab = bar.querySelector<HTMLElement>('[aria-selected="true"], [aria-current="page"]')
+    if (tab && bar.scrollWidth > bar.clientWidth) {
+      const off = tab.getBoundingClientRect().left - bar.getBoundingClientRect().left
+      bar.scrollLeft += off - (bar.clientWidth - tab.offsetWidth) / 2
+    }
+  }
+}
+
+const wide = window.matchMedia('(min-width: 901px)')
+function onWide(): void {
+  if (wide.matches) closeDrawer()
+}
+function onScroll(): void {
+  scrolled.value = window.scrollY > 4
+}
+
 watch(
   () => route.fullPath,
-  () => closeDrawer(),
+  () => {
+    closeDrawer()
+    void showCurrentTab()
+    window.setTimeout(showCurrentTab, 500) // pages that draw their tabs once loaded
+  },
+  { flush: 'post' },
 )
+// The page behind the drawer does not scroll.
+watch(drawerOpen, (open) => document.documentElement.classList.toggle('drawer-open', open))
 
-onMounted(() => document.addEventListener('keydown', onKeydown))
-onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+onMounted(() => {
+  document.addEventListener('keydown', onKeydown)
+  window.addEventListener('scroll', onScroll, { passive: true })
+  wide.addEventListener('change', onWide)
+  void showCurrentTab()
+  window.setTimeout(showCurrentTab, 500)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('scroll', onScroll)
+  wide.removeEventListener('change', onWide)
+  document.documentElement.classList.remove('drawer-open')
+  stopGuard()
+  stopAfter()
+})
 </script>
 
 <template>
   <div class="shell" :class="{ 'is-drawer-open': drawerOpen }">
     <a class="skip-link" href="#main">Bỏ qua, tới nội dung chính</a>
 
-    <aside id="sidebar" ref="sidebar" class="sidebar">
+    <aside
+      id="sidebar"
+      ref="sidebar"
+      class="sidebar"
+      :class="{ 'is-dragged': drag !== null }"
+      :style="drag !== null ? { transform: `translateX(${drag}px)` } : undefined"
+      @touchstart.passive="onTouchStart"
+      @touchmove.passive="onTouchMove"
+      @touchend="onTouchEnd"
+      @touchcancel="onTouchEnd"
+    >
       <div class="sidebar-brand">
         <BrandMark :size="26" />
-        <span class="sidebar-name">VPanel</span>
+        <span class="sidebar-id">
+          <span class="sidebar-name">VPanel</span>
+          <span class="sidebar-host">{{ hostname }}</span>
+        </span>
         <button type="button" class="icon-btn sidebar-close" aria-label="Đóng menu" @click="closeDrawer(true)">
           <AppIcon name="close" :size="18" />
         </button>
       </div>
       <nav class="nav" aria-label="Điều hướng chính">
-        <RouterLink
-          v-for="item in navItems"
-          :key="item.name"
-          :to="{ name: item.name }"
-          class="nav-link"
-          :class="{ 'is-active': isActive(item) }"
-          :aria-current="isActive(item) ? 'page' : undefined"
-        >
-          <AppIcon :name="item.icon" :size="18" />
-          <span>{{ item.label }}</span>
-          <template v-if="badges[item.name]">
-            <span
-              class="nav-badge"
-              :class="[`is-${badges[item.name]!.tone}`, { 'is-dot': !badges[item.name]!.count }]"
-              :title="badges[item.name]!.label"
-              aria-hidden="true"
-              >{{ badges[item.name]!.count || '' }}</span
-            >
-            <span class="sr-only">({{ badges[item.name]!.label }})</span>
-          </template>
-        </RouterLink>
+        <template v-for="item in navItems" :key="item.name">
+          <p v-if="item.section" class="nav-section">{{ item.section }}</p>
+          <RouterLink
+            :to="{ name: item.name }"
+            class="nav-link"
+            :class="{ 'is-active': isActive(item) }"
+            :aria-current="isActive(item) ? 'page' : undefined"
+          >
+            <AppIcon :name="item.icon" :size="20" />
+            <span class="nav-label">{{ item.label }}</span>
+            <template v-if="badges[item.name]">
+              <span
+                class="nav-badge"
+                :class="[`is-${badges[item.name]!.tone}`, { 'is-dot': !badges[item.name]!.count }]"
+                :title="badges[item.name]!.label"
+                aria-hidden="true"
+                >{{ badges[item.name]!.count || '' }}</span
+              >
+              <span class="sr-only">({{ badges[item.name]!.label }})</span>
+            </template>
+          </RouterLink>
+        </template>
       </nav>
       <p v-if="version" class="sidebar-foot">Phiên bản {{ version }}</p>
     </aside>
     <div class="scrim" aria-hidden="true" @click="closeDrawer()" />
 
-    <div class="main-col">
-      <header class="topbar">
+    <div class="main-col" :inert="drawerOpen">
+      <header class="topbar" :class="{ 'is-scrolled': scrolled }">
         <button
           ref="menuButton"
           type="button"
@@ -118,7 +221,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
           :aria-expanded="drawerOpen"
           @click="openDrawer"
         >
-          <AppIcon name="menu" :size="20" />
+          <AppIcon name="menu" :size="22" />
           <span v-if="menuAlert" class="menu-alert" :class="`is-${menuAlert.tone}`" aria-hidden="true" />
         </button>
         <div class="topbar-host" title="Tên máy chủ">

@@ -8,10 +8,10 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 0 14px;
+  min-height: var(--tap);
+  padding: 0 16px;
   border: 1px solid transparent;
-  border-radius: var(--radius);
+  border-radius: var(--radius-full);
   font-size: var(--fs-sm);
   font-weight: 500;
   line-height: 1.2;
@@ -22,8 +22,8 @@
 }
 
 .btn-sm {
-  min-height: 28px;
-  padding: 0 10px;
+  min-height: var(--tap-sm);
+  padding: 0 12px;
 }
 
 .btn-block {
@@ -103,11 +103,11 @@
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: var(--tap);
+  height: var(--tap);
   padding: 0;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: 50%;
   background: transparent;
   color: var(--text-2);
   transition: background-color 0.12s ease, color 0.12s ease;
@@ -124,8 +124,8 @@
 }
 
 .icon-btn-sm {
-  width: 26px;
-  height: 26px;
+  width: max(26px, calc(var(--tap-sm) - 2px));
+  height: max(26px, calc(var(--tap-sm) - 2px));
 }
 
 .link {
@@ -346,6 +346,7 @@
 
 .card {
   min-width: 0;
+  overflow: clip; /* a table's head stays inside the round corners */
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -798,14 +799,14 @@
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: calc(var(--tap-sm) / 2 + 3px);
   background: var(--surface-2);
 }
 
 .seg-btn {
   padding: 4px 12px;
   border: 0;
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: var(--radius-full);
   background: transparent;
   font-size: var(--fs-sm);
   font-weight: 500;
@@ -844,7 +845,7 @@
   max-width: 420px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-modal);
   box-shadow: var(--shadow-pop);
 }
 
@@ -915,7 +916,7 @@
   padding: 12px 18px;
   border-top: 1px solid var(--border);
   background: var(--surface-2);
-  border-radius: 0 0 10px 10px;
+  border-radius: 0 0 calc(var(--radius-modal) - 1px) calc(var(--radius-modal) - 1px);
 }
 
 .modal-enter-active,
@@ -1057,4 +1058,99 @@
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+/* ---- phones ---- */
+
+@media (max-width: 900px) {
+  .btn {
+    min-height: 42px;
+    padding: 0 14px;
+  }
+
+  .btn-sm {
+    min-height: var(--tap-sm);
+  }
+
+  /* 16px: below that iOS zooms the page when a field gets the focus */
+  .input {
+    min-height: 46px;
+    padding: 8px 14px;
+    font-size: 1rem;
+  }
+
+  .search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .search .input {
+    padding-left: 40px;
+    border-radius: var(--radius-full);
+  }
+
+  .search .icon {
+    left: 15px;
+  }
+
+  .check {
+    min-height: 40px;
+  }
+
+  .check input {
+    width: 20px;
+    height: 20px;
+  }
+
+  .seg-btn {
+    min-height: var(--tap-sm);
+    padding: 4px 14px;
+  }
+
+  /* one row that scrolls sideways, to the edges of the screen */
+  .tabs {
+    margin-right: -12px;
+    margin-left: -12px;
+    padding: 0 12px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab {
+    flex: none;
+    min-height: 48px;
+    margin-bottom: 0;
+    padding: 8px 16px;
+    white-space: nowrap;
+  }
+
+  .tab:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .table th,
+  .table td {
+    padding-top: 11px;
+    padding-bottom: 11px;
+  }
+
+  .modal-backdrop {
+    padding: 12px;
+  }
+
+  .modal-full {
+    height: calc(100vh - 24px);
+    height: calc(100dvh - 24px);
+  }
+
+  .modal .tabs {
+    margin-right: 0;
+    margin-left: 0;
+    padding: 0;
+  }
 }
