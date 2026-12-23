@@ -18,9 +18,15 @@ func TestSiteCheck(t *testing.T) {
 	c, ctx := h.core, context.Background()
 	call := &rpc.Call{Meta: rpc.Meta{ClientIP: "203.0.113.1"}}
 	var status, asked atomic.Int32
+	var last string // one website: asked one at a time
 	status.Store(502)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked.Add(1)
+		if q := r.URL.Query().Get("vpanel-check"); q == "" || q == last {
+			t.Errorf("a page cache may answer %q", r.URL)
+		} else {
+			last = q
+		}
 		if r.Host != "a.example.com" || !strings.HasPrefix(r.UserAgent(), siteCheckUA) {
 			t.Errorf("asked for %q as %q", r.Host, r.UserAgent())
 		}

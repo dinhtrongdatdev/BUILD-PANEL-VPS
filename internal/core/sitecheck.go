@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"strconv"
@@ -87,7 +88,9 @@ var siteAddr = func(https bool) string {
 }
 
 // openSite opens a website's first page; "" = it answers. An answer below
-// 500 (a redirect, a login, even a 404) is an answer.
+// 500 (a redirect, a login, even a 404) is an answer. The query, new each
+// time, keeps the page cache out of it: nginx goes on giving out a stored
+// first page while PHP is dead.
 func openSite(ctx context.Context, domain string, https bool) string {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -95,7 +98,7 @@ func openSite(ctx context.Context, domain string, https bool) string {
 	if https {
 		scheme = "https"
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, scheme+"://"+domain+"/", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, scheme+"://"+domain+"/?vpanel-check="+strconv.FormatUint(rand.Uint64(), 36), nil)
 	if err != nil {
 		return ""
 	}

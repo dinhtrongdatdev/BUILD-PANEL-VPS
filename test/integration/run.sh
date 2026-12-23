@@ -961,6 +961,7 @@ vsh "cp /root/vpanel/testapp-v2 $D/server.new && mv -f $D/server.new $D/server"
 papi POST /api/projects/demo/action '{"action":"restart"}' >/dev/null
 
 # The website whose PHP was stopped above (each is opened every 5 minutes).
+# Its first page is in the page cache, which must not hide that.
 TRIES=90 check "a website that does not answer is reported" health_has "\"key\":\"web:down:$A\""
 expect "with what it answers"                      '"value":"lỗi 502"' "$H"
 vsh "systemctl start vpanel-php-$A"
