@@ -85,6 +85,7 @@ type Core struct {
 	rate        rateHits
 	usual       usualCache
 	blocks      blockState
+	push        cfPush
 	php         *phprt.Manager
 	pmaFiles    *pma.Manager
 	jobs        *jobs.Manager
@@ -168,6 +169,7 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 	c.node = nodert.New(run, runtime.GOARCH, dev)
 	c.traffic, c.follow = traffic.NewTracker(), traffic.NewFollower()
 	c.blocks.kick = make(chan struct{}, 1)
+	c.push.kick = make(chan struct{}, 1)
 	c.rate.hits = map[string]*rateHit{}
 	c.php = phprt.New(run, dev)
 	c.pmaFiles = pma.New()
@@ -347,6 +349,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	c.loadBlocked(ctx)
 	go c.watchTraffic(ctx)
 	go c.watchCloudflare(ctx)
+	go c.watchCFPush(ctx)
 	// Projects from 0.2 move to the aaPanel-style layout.
 	c.migrateProjects(ctx)
 	c.hideProjectSecrets(ctx)
@@ -452,6 +455,9 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MTrafficAPIs, rpc.LevelSession, c.trafficAPIs)
 	rpc.Register(s, rpc.MTrafficSuspects, rpc.LevelSession, c.trafficSuspects)
 	rpc.Register(s, rpc.MTrafficNever, rpc.LevelElevated, c.trafficNever)
+	rpc.Register(s, rpc.MCloudflareGet, rpc.LevelSession, c.cloudflareGet)
+	rpc.Register(s, rpc.MCloudflareConnect, rpc.LevelElevated, c.cloudflareConnect)
+	rpc.Register(s, rpc.MCloudflareRemove, rpc.LevelElevated, c.cloudflareRemove)
 	rpc.Register(s, rpc.MNodeInstall, rpc.LevelSession, c.nodeInstall)
 	rpc.Register(s, rpc.MNodeUpgrade, rpc.LevelSession, c.nodeUpgrade)
 	rpc.Register(s, rpc.MNodeUninstall, rpc.LevelElevated, c.nodeUninstall)

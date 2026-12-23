@@ -140,7 +140,7 @@ func TestHeavy(t *testing.T) {
 	if p, bot := tr.Seen("203.0.113.5"); !p || bot {
 		t.Error(p, bot)
 	}
-	if k := tr.ProxiedKeys(time.Hour, same); len(k) != 1 || !k["203.0.113.5"] {
+	if k := tr.ProxiedSites(time.Hour, same); len(k) != 1 || len(k["203.0.113.5"]) != 1 || k["203.0.113.5"][0] != "a" {
 		t.Error(k)
 	}
 	clock = clock.Add(3 * time.Minute)

@@ -237,21 +237,25 @@ func (t *Tracker) Seen(ip string) (proxied, bot bool) {
 	return proxied, bot
 }
 
-// ProxiedKeys are the addresses (named by key) that came through Cloudflare
-// within the last minutes.
-func (t *Tracker) ProxiedKeys(within time.Duration, key func(ip string) string) map[string]bool {
+// ProxiedSites are the addresses (named by key) that came through Cloudflare
+// within the last minutes, with the websites they came to.
+func (t *Tracker) ProxiedSites(within time.Duration, key func(ip string) string) map[string][]string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	from := t.now().Add(-within).Unix() / 60
-	out := map[string]bool{}
-	for _, s := range t.sites {
+	out := map[string][]string{}
+	for name, s := range t.sites {
 		for _, m := range s.mins {
 			if m.at < from {
 				continue
 			}
 			for ip, c := range m.ips {
-				if c.proxied {
-					out[key(ip)] = true
+				if !c.proxied {
+					continue
+				}
+				k := key(ip)
+				if l := out[k]; len(l) == 0 || l[len(l)-1] != name {
+					out[k] = append(l, name)
 				}
 			}
 		}

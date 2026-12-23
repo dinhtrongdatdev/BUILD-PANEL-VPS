@@ -154,6 +154,8 @@ type Snapshot struct {
 	// Paused websites; AlertsError is why the last alert was not sent.
 	Paused      []Paused
 	AlertsError string
+	// CloudflareError is why Cloudflare does not take the bans.
+	CloudflareError string
 	// Down: websites that do not answer, of the SitesChecked opened lately.
 	Down         []SiteDown
 	SitesChecked int
@@ -590,6 +592,12 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 	}
 	for _, w := range s.Cloudflare {
 		add(cloudflareCheck(w))
+	}
+	if s.CloudflareError != "" {
+		add(rpc.HealthCheck{Key: "web:cloudflare", Group: "web", Where: "Cloudflare", Level: Warn, Link: "/health/traffic",
+			Title: "Không đẩy được IP chặn lên Cloudflare", Value: s.CloudflareError,
+			Detail: "IP bị chặn vẫn bị nginx trên VPS từ chối, nhưng chưa bị chặn ngay từ Cloudflare.",
+			Hint:   "Mở Giám sát → Lưu lượng → Cloudflare để xem lỗi, tạo token mới nếu token đã hết hạn hoặc bị xóa."})
 	}
 	if s.Traffic != nil {
 		for _, c := range trafficChecks(s.Traffic) {

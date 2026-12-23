@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import { api } from '../../api'
 import { errorMessage, isHandled } from '../../api/http'
-import type { TrafficSuspect, TrafficSuspectsResp } from '../../api/types'
+import type { CloudflareResp, TrafficSuspect, TrafficSuspectsResp } from '../../api/types'
 import AlertBox from '../../components/ui/AlertBox.vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseBadge from '../../components/ui/BaseBadge.vue'
@@ -12,6 +12,7 @@ import { useNow } from '../../composables/useNow'
 import { usePolling } from '../../composables/usePolling'
 import { num, timeAgo } from '../../utils/format'
 import BanManyDialog from '../security/BanManyDialog.vue'
+import CloudflareDialog from './CloudflareDialog.vue'
 import NeverBanDialog from './NeverBanDialog.vue'
 
 // "IP nghi tấn công": addresses that sent far more than the website's busiest
@@ -20,13 +21,17 @@ const emit = defineEmits<{ banned: [] }>()
 
 const SHOWN = 5
 const data = shallowRef<TrafficSuspectsResp | null>(null)
+const cf = shallowRef<CloudflareResp | null>(null)
+const cfOpen = ref(false)
 const error = ref('')
 const all = ref(false)
 const now = useNow()
 
 const poll = usePolling(async (signal) => {
   try {
-    data.value = await api.trafficSuspects({ signal })
+    const [s, k] = await Promise.all([api.trafficSuspects({ signal }), api.cloudflare({ signal })])
+    data.value = s
+    cf.value = k
     error.value = ''
   } catch (e) {
     if (!isHandled(e) && !data.value) error.value = errorMessage(e)
@@ -68,6 +73,10 @@ function onNever(r: TrafficSuspectsResp): void {
         <template #icon><AppIcon name="shield" :size="14" /></template>
         Không bao giờ chặn{{ data?.never.length ? ` (${num(data.never.length)})` : '' }}
       </BaseButton>
+      <BaseButton size="sm" :disabled="!cf" @click="cfOpen = true">
+        <template #icon><AppIcon :name="cf?.conns.some((k) => k.error) ? 'alert' : 'globe'" :size="14" /></template>
+        {{ cf?.conns.length ? `Cloudflare: chặn ${num(cf.blocked)} IP` : 'Kết nối Cloudflare' }}
+      </BaseButton>
       <BaseButton v-if="urgent.length > 1" size="sm" variant="danger" @click="banIps = urgent.slice(0, 200)">
         Chặn cả {{ num(Math.min(urgent.length, 200)) }} IP
       </BaseButton>
@@ -88,7 +97,7 @@ function onNever(r: TrafficSuspectsResp): void {
         </div>
         <p class="why">{{ s.reason }}</p>
         <div class="acts">
-          <BaseBadge v-if="s.banned" tone="danger"><AppIcon name="ban" :size="13" />Đang chặn</BaseBadge>
+          <BaseBadge v-if="s.banned" tone="danger"><AppIcon name="ban" :size="13" />{{ s.at_cloudflare ? 'Đang chặn ở Cloudflare' : 'Đang chặn' }}</BaseBadge>
           <template v-else>
             <BaseButton size="sm" variant="ghost" @click="spare(s.ip)">Bỏ qua IP này</BaseButton>
             <BaseButton size="sm" @click="banIps = [s.ip]">
@@ -106,6 +115,7 @@ function onNever(r: TrafficSuspectsResp): void {
     </button>
 
     <BanManyDialog :open="banIps.length > 0" :ips="banIps" @close="banIps = []" @done="onBanned" />
+    <CloudflareDialog :open="cfOpen" :data="cf" @close="cfOpen = false" @changed="(r) => (cf = r)" />
     <NeverBanDialog :open="neverOpen" :items="data?.never ?? []" :add="neverAdd" @close="neverOpen = false" @saved="onNever" />
   </BaseCard>
 </template>

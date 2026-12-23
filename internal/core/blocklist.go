@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"strings"
@@ -89,9 +90,13 @@ func (c *Core) setBlocked(keys []string) {
 		m[k] = true
 	}
 	c.blocks.mu.Lock()
+	same := maps.Equal(m, c.blocks.keys)
 	c.blocks.keys = m
 	c.blocks.mu.Unlock()
 	nginx.SetBlocked(keys)
+	if !same {
+		c.push.changed()
+	}
 }
 
 // blockedKeys are the addresses banned on every port that came through
@@ -134,9 +139,9 @@ func (c *Core) markBlocked(ctx context.Context) {
 	if len(bans) == 0 {
 		return
 	}
-	seen := c.traffic.ProxiedKeys(time.Hour, validate.KeyOf)
+	seen := c.traffic.ProxiedSites(time.Hour, validate.KeyOf)
 	for _, k := range bans {
-		if seen[k] {
+		if len(seen[k]) > 0 {
 			_, _ = c.db.ExecContext(ctx, "UPDATE bans SET web = 1 WHERE ip = ?", k)
 		}
 	}

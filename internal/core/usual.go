@@ -274,7 +274,7 @@ func (c *Core) trafficSuspects(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (
 	}
 	out := &rpc.TrafficSuspectsResp{Items: []rpc.TrafficSuspect{}, Never: c.neverList(ctx)}
 	out.Blocked, out.BlockError = c.blocks.state()
-	banned := c.bannedKeys(ctx)
+	banned, atCF := c.bannedKeys(ctx), c.atCloudflare(ctx)
 	rows, err := c.db.QueryContext(ctx, `SELECT site, ipkey, ip, proxied, first, last, peak, ip_limit, level, reason
 	   FROM traffic_suspects ORDER BY last DESC, peak DESC LIMIT 200`)
 	if err != nil {
@@ -287,7 +287,7 @@ func (c *Core) trafficSuspects(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (
 		if err := rows.Scan(&s.Site, &key, &s.IP, &s.Proxied, &s.First, &s.Last, &s.Peak, &s.IPLimit, &s.Level, &s.Reason); err != nil {
 			return nil, err
 		}
-		s.Domain, s.Banned = domain[s.Site], banned[key]
+		s.Domain, s.Banned, s.AtCloudflare = domain[s.Site], banned[key], atCF[key]
 		out.Items = append(out.Items, s)
 	}
 	return out, rows.Err()

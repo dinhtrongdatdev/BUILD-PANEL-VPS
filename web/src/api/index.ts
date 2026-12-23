@@ -84,6 +84,7 @@ import type {
   RecoveryCodesResp,
   RedisSettingsReq,
   RedisStatus,
+  CloudflareResp,
   NeverBan,
   RedisKeyRef,
   RedisKeysResp,
@@ -201,6 +202,10 @@ function trafficSite<T extends TrafficSite>(s: T): T {
 
 function trafficSuspects(r: TrafficSuspectsResp): TrafficSuspectsResp {
   return { ...r, items: list(r.items), never: list(r.never) }
+}
+
+function cloudflareResp(r: CloudflareResp): CloudflareResp {
+  return { ...r, conns: list(r.conns).map((k) => ({ ...k, zones: list(k.zones) })), missing: list(r.missing) }
 }
 
 function redisUser(u: RedisUser): RedisUser {
@@ -805,6 +810,13 @@ export const api = {
   /** Needs 2FA. Replaces the list; bans of addresses on it are lifted. */
   trafficNever: async (items: NeverBan[]): Promise<TrafficSuspectsResp> =>
     trafficSuspects(await post<TrafficSuspectsResp>('/api/traffic/never', { items })),
+  cloudflare: async (opts?: RequestOptions): Promise<CloudflareResp> => cloudflareResp(await get<CloudflareResp>('/api/cloudflare', undefined, opts)),
+  /** Needs 2FA. Checks the token with Cloudflare before it is kept. */
+  cloudflareConnect: async (token: string): Promise<CloudflareResp> =>
+    cloudflareResp(await post<CloudflareResp>('/api/cloudflare/connect', { token })),
+  /** Needs 2FA. Its rules are taken back in the background. */
+  cloudflareRemove: async (id: string): Promise<CloudflareResp> =>
+    cloudflareResp(await post<CloudflareResp>('/api/cloudflare/remove', { id })),
   trafficApis: async (name: string, window: number, opts?: RequestOptions): Promise<TrafficApis> => {
     const r = await get<TrafficApis>('/api/traffic/apis', { name, window }, opts)
     return { ...r, apis: list(r.apis) }

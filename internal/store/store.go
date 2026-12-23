@@ -468,4 +468,17 @@ CREATE TABLE traffic_suspects (
 ) WITHOUT ROWID;
 CREATE INDEX traffic_suspects_last ON traffic_suspects(last);
 `,
+	// Rules made at Cloudflare for banned addresses; own = 0: there was one
+	// already, or Cloudflare did not take the address.
+	`
+CREATE TABLE cf_rules (
+  conn    TEXT NOT NULL,
+  zone    TEXT NOT NULL,
+  ipkey   TEXT NOT NULL,
+  rule_id TEXT NOT NULL,
+  own     INTEGER NOT NULL,
+  created INTEGER NOT NULL,
+  PRIMARY KEY (zone, ipkey)
+) WITHOUT ROWID;
+`,
 }

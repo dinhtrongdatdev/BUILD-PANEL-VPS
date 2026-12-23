@@ -933,6 +933,27 @@ export interface TrafficSuspect {
   level: number
   reason: string
   banned: boolean
+  /** Cloudflare refuses it, before it reaches the VPS */
+  at_cloudflare: boolean
+}
+
+/** A connected Cloudflare account; `rules`: addresses it blocks for this panel. */
+export interface CloudflareConn {
+  id: string
+  account: string
+  added: number
+  zones: { name: string; active: boolean; sites: number }[]
+  rules: number
+  error: string
+  removing: boolean
+}
+
+export interface CloudflareResp {
+  conns: CloudflareConn[]
+  /** addresses refused at Cloudflare */
+  blocked: number
+  /** domains whose visitors come through Cloudflare and that no connection manages */
+  missing: string[]
 }
 
 export interface NeverBan {

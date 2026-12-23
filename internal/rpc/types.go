@@ -555,6 +555,11 @@ type TrafficSite struct {
 const (
 	MTrafficSuspects = "Traffic.Suspects" // GET  /api/traffic/suspects
 	MTrafficNever    = "Traffic.Never"    // POST /api/traffic/never (2FA re-check)
+
+	// Cloudflare accounts that take the bans over.
+	MCloudflareGet     = "Cloudflare.Get"     // GET  /api/cloudflare
+	MCloudflareConnect = "Cloudflare.Connect" // POST /api/cloudflare/connect (2FA re-check)
+	MCloudflareRemove  = "Cloudflare.Remove"  // POST /api/cloudflare/remove (2FA re-check)
 )
 
 // TrafficSuspect is an address that sent far more than the website's visitors
@@ -573,6 +578,8 @@ type TrafficSuspect struct {
 	Level   int    `json:"level"`
 	Reason  string `json:"reason"`
 	Banned  bool   `json:"banned"`
+	// Cloudflare refuses it, before it reaches the VPS.
+	AtCloudflare bool `json:"at_cloudflare"`
 }
 
 // NeverBan is an address or network that is never banned for what it sends.
@@ -594,6 +601,43 @@ type TrafficSuspectsResp struct {
 // TrafficNeverReq replaces the list. Bans of addresses on it are lifted.
 type TrafficNeverReq struct {
 	Items []NeverBan `json:"items"`
+}
+
+// CloudflareZone is a domain a connection manages. Sites: websites here that
+// use it. Active: Cloudflare serves it now.
+type CloudflareZone struct {
+	Name   string `json:"name"`
+	Active bool   `json:"active"`
+	Sites  int    `json:"sites"`
+}
+
+// CloudflareConn is a connected account. Rules: addresses it blocks for this
+// panel. Error: why the last call failed ("" = it did not). Removing: its
+// rules are being taken back.
+type CloudflareConn struct {
+	ID       string           `json:"id"`
+	Account  string           `json:"account"`
+	Added    int64            `json:"added"`
+	Zones    []CloudflareZone `json:"zones"`
+	Rules    int              `json:"rules"`
+	Error    string           `json:"error"`
+	Removing bool             `json:"removing"`
+}
+
+// CloudflareResp. Blocked: addresses refused at Cloudflare. Missing: domains
+// whose visitors come through Cloudflare and that no connection manages.
+type CloudflareResp struct {
+	Conns   []CloudflareConn `json:"conns"`
+	Blocked int              `json:"blocked"`
+	Missing []string         `json:"missing"`
+}
+
+type CloudflareConnectReq struct {
+	Token string `json:"token"`
+}
+
+type CloudflareRemoveReq struct {
+	ID string `json:"id"`
 }
 
 // TrafficResp. Since: when counting started (the panel's start; it reads

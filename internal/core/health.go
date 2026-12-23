@@ -291,6 +291,7 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 	}
 	s.Tasks = c.taskWatch(ctx, now)
 	s.AlertsError = c.alertsError()
+	s.CloudflareError = c.cloudflareError()
 
 	// The history kept below is only touched here, under runMu; m.mu
 	// guards what other goroutines read (last, open, sshPw, the SSH guard).

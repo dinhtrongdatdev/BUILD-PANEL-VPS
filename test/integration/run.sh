@@ -720,6 +720,43 @@ expect "a network that is never banned"            '"ip":"203.0.113.0/24"' "$(pa
 expect "gets in at once"                           "200" "$(cf_until 203.0.113.52 200)"
 expect "and cannot be banned"                      'không bao giờ chặn' "$(papi POST /api/firewall/ban-many '{"ips":["203.0.113.50"],"hours":1,"reason":"test"}')"
 papi POST /api/traffic/never '{"items":[]}' >/dev/null
+# Bans handed over to Cloudflare. The real API says no to a made-up token;
+# then a stand-in (nginx, on this machine) takes them.
+expect "Cloudflare itself refuses a made-up token" 'Invalid access token' "$(papi POST /api/cloudflare/connect '{"token":"cfut_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')"
+vsh 'cat > /etc/nginx/conf.d/zz-cf-test.conf <<"EOF"
+server {
+  listen 127.0.0.1:8791;
+  access_log /var/log/nginx/cf-test.log;
+  default_type application/json;
+  location = /zones { return 200 "{\"success\":true,\"result\":[{\"id\":\"z1\",\"name\":\"vpanel.test\",\"status\":\"active\",\"account\":{\"name\":\"Test\"}}],\"result_info\":{\"total_count\":1}}"; }
+  location / {
+    if ($request_method = GET) { return 200 "{\"success\":true,\"result\":[],\"result_info\":{\"total_count\":0}}"; }
+    return 200 "{\"success\":true,\"result\":{\"id\":\"r1\"}}";
+  }
+}
+EOF
+  nginx -t && systemctl reload nginx
+  mkdir -p /etc/systemd/system/vpanel-core.service.d
+  printf "[Service]\nEnvironment=VPANEL_CF_API=http://127.0.0.1:8791\n" > /etc/systemd/system/vpanel-core.service.d/80-test-cf.conf
+  systemctl daemon-reload; systemctl restart vpanel-core' >/dev/null 2>&1
+for _ in $(seq 1 30); do papi GET /api/sites 2>/dev/null | grep -q '"sites"' && break; sleep 1; done
+papi elevate >/dev/null
+expect "an account is connected"                   '"account":"Test"' "$(papi POST /api/cloudflare/connect '{"token":"cfut_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')"
+refute "its token is not readable in the database" vsh 'grep -qa cfut_aaaa /var/lib/vpanel/panel.db*'
+cfv 203.0.113.50 / >/dev/null
+papi POST /api/firewall/ban-many '{"ips":["203.0.113.50"],"hours":1,"reason":"test"}' >/dev/null
+for _ in $(seq 1 25); do C="$(papi GET /api/cloudflare)"; [[ "$C" == *'"rules":1'* ]] && break; sleep 2; done
+expect "a ban reaches Cloudflare"                  '"rules":1,"error":""' "$C"
+expect "by its API"                                '2' "$(vsh 'grep -c "POST /zones/z1/firewall/access_rules/rules" /var/log/nginx/cf-test.log')"
+expect "the suspect shows it"                      '"at_cloudflare":true' "$(papi GET /api/traffic/suspects)"
+papi POST /api/firewall/unban '{"ip":"203.0.113.50"}' >/dev/null
+for _ in $(seq 1 25); do C="$(papi GET /api/cloudflare)"; [[ "$C" == *'"rules":0'* ]] && break; sleep 2; done
+expect "lifting it takes the rule back"            '"rules":0,"error":""' "$C"
+expect "by its API too"                            '2' "$(vsh 'grep -c "DELETE /zones/z1/firewall/access_rules/rules/r1" /var/log/nginx/cf-test.log')"
+papi POST /api/cloudflare/remove "{\"id\":\"$(grep -oE '"id":"[0-9a-f]+' <<<"$C" | head -1 | cut -d'"' -f4)\"}" >/dev/null
+for _ in $(seq 1 15); do C="$(papi GET /api/cloudflare)"; [[ "$C" == *'"conns":[]'* ]] && break; sleep 1; done
+expect "and it is disconnected"                    '"conns":[]' "$C"
+vsh 'rm -f /etc/nginx/conf.d/zz-cf-test.conf /etc/systemd/system/vpanel-core.service.d/80-test-cf.conf; systemctl daemon-reload; systemctl reload nginx'
 vps ip addr del 104.16.1.1/32 dev lo
 expect "hidden files are not served"               "403" "$(vsh "curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: site.vpanel.test' http://127.0.0.1/.env")"
 P="$(papi POST /api/sites '{"name":"app","domains":["app.vpanel.test"],"kind":"project","project":"demo","streaming":true}')"
