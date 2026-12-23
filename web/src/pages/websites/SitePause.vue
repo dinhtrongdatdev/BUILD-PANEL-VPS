@@ -24,7 +24,7 @@ async function set(on: boolean): Promise<void> {
     on &&
     !(await confirmDialog({
       title: `Tạm dừng ${main.value}?`,
-      message: `Khách sẽ thấy trang "Website đang tạm dừng"${isPhp.value ? ', PHP của website bị tắt hẳn' : ''}. Các website khác không bị ảnh hưởng, dữ liệu giữ nguyên.`,
+      message: `Khách sẽ thấy "Website đang bảo trì trong ít phút, vui lòng thử lại sau"${isPhp.value ? ', PHP của website bị tắt hẳn' : ''}. Các website khác không bị ảnh hưởng, dữ liệu giữ nguyên.`,
       confirmText: 'Tạm dừng',
       danger: true,
     }))
@@ -47,7 +47,7 @@ async function set(on: boolean): Promise<void> {
   <AlertBox v-if="site.paused_at" tone="warn" class="paused">
     <div class="row">
       <span class="text">
-        <strong>Website đang tạm dừng</strong> từ {{ dateTime(site.paused_at) }}: khách chỉ thấy trang thông báo{{
+        <strong>Website đang tạm dừng</strong> từ {{ dateTime(site.paused_at) }}: khách chỉ thấy thông báo đang bảo trì{{
           isPhp ? ', PHP đã tắt' : ''
         }}. File và database vẫn sửa được bình thường.
       </span>
@@ -65,7 +65,7 @@ async function set(on: boolean): Promise<void> {
       </BaseButton>
     </template>
     <p class="muted">
-      Khách thấy trang thông báo, {{ isPhp ? 'PHP của website bị tắt hẳn nên mã độc ngừng chạy, ' : '' }}các website khác
+      Khách thấy thông báo đang bảo trì, {{ isPhp ? 'PHP của website bị tắt hẳn nên mã độc ngừng chạy, ' : '' }}các website khác
       vẫn chạy bình thường. Không mất dữ liệu, bật lại lúc nào cũng được.
       <template v-if="site.kind === 'project'">
         Project phía sau vẫn chạy: muốn dừng cả nó thì bấm Dừng trong trang project.

@@ -925,6 +925,7 @@ expect "a version in use cannot be removed"        "$A" "$(papi POST /api/php/un
 hit() { vsh "curl -s -m 10 -w ' HTTP%{http_code}' -H 'Host: $1' http://127.0.0.1/index.php"; }
 expect "a website is paused"                       '"paused_at":1' "$(papi POST "/api/sites/$A/pause" '{"on":true}')"
 expect "its visitors get a notice"                 "HTTP503" "$(hit php-a.vpanel.test)"
+expect "that says it is being worked on"           "Website đang bảo trì trong ít phút, vui lòng thử lại sau" "$(hit php-a.vpanel.test)"
 refute "its PHP is stopped"                        vps systemctl is-active --quiet "vpanel-php-$A.service"
 refute "and does not start with the server"        vps systemctl is-enabled --quiet "vpanel-php-$A.service"
 expect "it cannot be started on the side"          "tạm dừng" "$(papi POST "/api/sites/$A/php" '{"action":"restart"}')"

@@ -14,8 +14,9 @@ const TrafficConf = "/etc/nginx/conf.d/vpanel-traffic.conf"
 // siteRevision goes up when RenderSite changes in a way that websites made
 // by an earlier version must get too: TrafficConf then differs from the one
 // on disk, and the core writes every website again when it starts.
-// 2: proxied websites refuse hidden paths.
-const siteRevision = 3
+// 2: proxied websites refuse hidden paths. 3: connections to applications
+// are kept. 4: the notice of a paused website.
+const siteRevision = 4
 
 // LogFormat is the access log format of the panel's websites.
 const LogFormat = "vpanel"

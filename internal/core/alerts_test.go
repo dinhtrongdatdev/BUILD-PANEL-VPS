@@ -236,7 +236,7 @@ func TestSitesPause(t *testing.T) {
 		t.Fatalf("pause: %+v %v", v, err)
 	}
 	f := conf()
-	if !strings.Contains(f, "return 503") || !strings.Contains(f, "acme-challenge") || !strings.Contains(f, "a.example.com") || strings.Contains(f, "/www/wwwroot/") {
+	if !strings.Contains(f, "return 503") || !strings.Contains(f, "Website đang bảo trì trong ít phút, vui lòng thử lại sau") || !strings.Contains(f, "acme-challenge") || !strings.Contains(f, "a.example.com") || strings.Contains(f, "/www/wwwroot/") {
 		t.Fatal(f)
 	}
 	if _, err := c.sitesNginxSet(ctx, call, &rpc.SiteNginxSetReq{Name: s.Name}); err == nil {

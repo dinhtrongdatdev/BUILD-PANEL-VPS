@@ -488,8 +488,8 @@ const (
 
 // pausedPage is written inside double quotes: it has none of its own, and no $.
 const pausedPage = `<!doctype html><html lang='vi'><meta charset='utf-8'><meta name='viewport' content='width=device-width'>` +
-	`<title>Website tạm dừng</title><body style='font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;text-align:center'>` +
-	`<div><h1 style='font-size:1.5rem'>Website đang tạm dừng</h1><p>Vui lòng quay lại sau.</p></div></body></html>`
+	`<title>Website đang bảo trì</title><body style='font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;text-align:center'>` +
+	`<h1 style='font-size:1.4rem;font-weight:600;padding:0 1rem'>Website đang bảo trì trong ít phút, vui lòng thử lại sau</h1></body></html>`
 
 // RenderSite produces the site's file.
 func RenderSite(s Site, o Options) (string, error) {
@@ -633,7 +633,7 @@ func RenderSite(s Site, o Options) (string, error) {
 			w("\tlocation / {")
 			w("\t\ttypes { }") // or /x.css would be sent as a style sheet
 			w("\t\tdefault_type \"text/html; charset=utf-8\";")
-			w("\t\tadd_header Retry-After 3600 always;")
+			w("\t\tadd_header Retry-After 300 always;")
 			w("\t\tadd_header Cache-Control no-store always;")
 			w("\t\treturn 503 \"%s\";", pausedPage)
 			w("\t}")
