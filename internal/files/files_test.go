@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -375,6 +376,16 @@ func TestExtractAndCompress(t *testing.T) {
 	if res.Files != 4 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0], "link") {
 		t.Fatalf("extract: %+v", res)
 	}
+	made := func(kinds ...string) []rpc.FileMade {
+		out := []rpc.FileMade{}
+		for i := 0; i < len(kinds); i += 2 {
+			out = append(out, rpc.FileMade{Path: "/www/wwwroot/app/" + kinds[i], Kind: kinds[i+1]})
+		}
+		return out
+	}
+	if res.Written != 4 || !reflect.DeepEqual(res.Made, made("server", "new", "web", "new", ".env", "new")) {
+		t.Fatalf("what the extraction made: %+v", res)
+	}
 	if get(t, m, "/www/wwwroot/app/web/css/site.css") != "body{}" || get(t, m, "/www/wwwroot/app/.env") != "A=1" {
 		t.Fatal("extracted content")
 	}
@@ -387,9 +398,23 @@ func TestExtractAndCompress(t *testing.T) {
 	if err != nil || len(res.Skipped) != 5 || get(t, m, "/www/wwwroot/app/web/index.html") != "edited" {
 		t.Fatalf("extract without overwrite: %+v %v", res, err)
 	}
+	if res.Written != 0 || len(res.Made) != 0 {
+		t.Fatalf("nothing was written: %+v", res)
+	}
+	// A folder that was there and got a file back is changed, not new.
+	if err := m.Delete(&rpc.FileDeleteReq{Paths: []string{"/www/wwwroot/app/web/css", "/www/wwwroot/app/.env"}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err = m.Extract(&rpc.FileExtractReq{Path: "/www/wwwroot/app/bundle.zip"})
+	if err != nil || res.Written != 2 || !reflect.DeepEqual(res.Made, made("web", "changed", ".env", "new")) {
+		t.Fatalf("what a partial extraction made: %+v %v", res, err)
+	}
 	res, err = m.Extract(&rpc.FileExtractReq{Path: "/www/wwwroot/app/bundle.zip", Overwrite: true})
 	if err != nil || get(t, m, "/www/wwwroot/app/web/index.html") != "<h1>v1</h1>" {
 		t.Fatalf("extract with overwrite: %+v %v", res, err)
+	}
+	if res.Written != 4 || !reflect.DeepEqual(res.Made, made("server", "replaced", "web", "changed", ".env", "replaced")) {
+		t.Fatalf("what an extraction over it made: %+v", res)
 	}
 	// Into a new folder, from a tar.gz.
 	put(t, m, "/www/wwwroot/app", "b.tar.gz", string(mkTarGz(t, ent{name: "./"}, ent{name: "./a/b.txt", data: "b"})))

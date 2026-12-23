@@ -23,6 +23,8 @@ const (
 	// maxFileWrite: a file saved from the editor (up to 2 MB, which JSON
 	// may write out several times longer).
 	maxFileWrite = 16 << 20
+	// maxFileNames: an action on up to 5,000 files, each by its full path.
+	maxFileNames = 4 << 20
 	csrfHeader   = "X-Requested-With"
 	csrfValue    = "vpanel"
 	// gzipMin is the smallest reply worth compressing.
@@ -703,14 +705,14 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/files/write", postMax[rpc.FileWriteReq](s, rpc.MFilesWrite, maxFileWrite))
 	mux.Handle("POST /api/files/mkdir", post[rpc.FilePathReq](s, rpc.MFilesMkdir))
 	mux.Handle("POST /api/files/rename", post[rpc.FileRenameReq](s, rpc.MFilesRename))
-	mux.Handle("POST /api/files/copy", post[rpc.FileTransferReq](s, rpc.MFilesCopy))
-	mux.Handle("POST /api/files/move", post[rpc.FileTransferReq](s, rpc.MFilesMove))
-	mux.Handle("POST /api/files/delete", post[rpc.FileDeleteReq](s, rpc.MFilesDelete))
+	mux.Handle("POST /api/files/copy", postMax[rpc.FileTransferReq](s, rpc.MFilesCopy, maxFileNames))
+	mux.Handle("POST /api/files/move", postMax[rpc.FileTransferReq](s, rpc.MFilesMove, maxFileNames))
+	mux.Handle("POST /api/files/delete", postMax[rpc.FileDeleteReq](s, rpc.MFilesDelete, maxFileNames))
 	mux.Handle("POST /api/files/chmod", post[rpc.FileChmodReq](s, rpc.MFilesChmod))
 	mux.Handle("POST /api/files/chown", post[rpc.FileChownReq](s, rpc.MFilesChown))
 	mux.Handle("POST /api/files/label", post[rpc.FileLabelReq](s, rpc.MFilesLabel))
 	mux.Handle("POST /api/files/extract", post[rpc.FileExtractReq](s, rpc.MFilesExtract))
-	mux.Handle("POST /api/files/compress", post[rpc.FileCompressReq](s, rpc.MFilesCompress))
+	mux.Handle("POST /api/files/compress", postMax[rpc.FileCompressReq](s, rpc.MFilesCompress, maxFileNames))
 	mux.Handle("POST /api/files/trash/restore", post[rpc.TrashIDReq](s, rpc.MFilesRestore))
 	mux.Handle("POST /api/files/trash/purge", post[rpc.TrashIDReq](s, rpc.MFilesPurge))
 

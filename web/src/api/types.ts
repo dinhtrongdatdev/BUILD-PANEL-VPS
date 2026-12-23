@@ -1169,9 +1169,20 @@ export interface FileWriteReq {
 }
 
 export interface FileExtractResp {
+  /** in the archive */
   files: number
+  /** of them, how many were written */
+  written: number
   /** existing files that were kept (no overwrite) */
   skipped: string[]
+  /** what that did to the entries right in the target folder (at most 5000) */
+  made: FileMade[]
+}
+
+/** new; replaced: a file that was there; changed: a folder that was there, with something new or replaced in it */
+export interface FileMade {
+  path: string
+  kind: 'new' | 'replaced' | 'changed'
 }
 
 export interface FileSearchResp {

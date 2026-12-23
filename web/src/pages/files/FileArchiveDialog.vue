@@ -2,11 +2,12 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { api } from '../../api'
 import { errorMessage, isHandled } from '../../api/http'
-import type { FileEntry, FileExtractResp } from '../../api/types'
+import type { FileEntry, FileExtractResp, FileMade } from '../../api/types'
 import AlertBox from '../../components/ui/AlertBox.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import BaseModal from '../../components/ui/BaseModal.vue'
 import FormField from '../../components/ui/FormField.vue'
+import { num } from '../../utils/format'
 import FilePicker from './FilePicker.vue'
 import { baseName, cleanPath, FILE_ROOT, isInRoot, joinPath, nameError, shownPath } from './paths'
 
@@ -20,7 +21,7 @@ const props = defineProps<{
   /** the folder being shown: where a new archive goes, default target of an extraction */
   dir: string
 }>()
-const emit = defineEmits<{ close: []; done: [message: string] }>()
+const emit = defineEmits<{ close: []; done: [message: string, dir: string, made: FileMade[]] }>()
 
 const FORMATS = ['.zip', '.tar.gz']
 
@@ -32,6 +33,8 @@ const busy = ref(false)
 const error = ref('')
 const fieldError = ref('')
 const picking = ref(false)
+/** extract: where to */
+const into = ref('')
 /** extract: the outcome, shown when some files were left alone */
 const result = ref<FileExtractResp | null>(null)
 const form = ref<HTMLFormElement | null>(null)
@@ -76,7 +79,7 @@ async function submit(): Promise<void> {
         props.entries.map((e) => e.path),
         joinPath(props.dir, stem + format.value),
       )
-      emit('done', `Đã tạo ${made.name}`)
+      emit('done', `Đã tạo ${made.name}`, props.dir, [{ path: made.path, kind: 'new' }])
     } catch (e) {
       if (!isHandled(e)) error.value = errorMessage(e)
     } finally {
@@ -90,8 +93,9 @@ async function submit(): Promise<void> {
   busy.value = true
   try {
     const r = await api.fileExtract(archive.value?.path ?? '', target, overwrite.value)
+    into.value = target
     if (r.skipped.length) result.value = r
-    else emit('done', `Đã giải nén ${r.files} tệp vào ${shownPath(target)}`)
+    else emit('done', `Đã giải nén ${num(r.written)} tệp vào ${shownPath(target)}`, target, r.made)
   } catch (e) {
     if (!isHandled(e)) error.value = errorMessage(e)
   } finally {
@@ -102,7 +106,8 @@ async function submit(): Promise<void> {
 function close(): void {
   if (busy.value) return
   // the skipped list is the result of a finished extraction: the listing must refresh
-  if (result.value) emit('done', `Đã giải nén ${result.value.files} tệp, bỏ qua ${result.value.skipped.length} tệp đã có`)
+  const r = result.value
+  if (r) emit('done', `Đã giải nén ${num(r.written)} tệp, bỏ qua ${num(r.files - r.written || r.skipped.length)} tệp`, into.value, r.made)
   else emit('close')
 }
 
@@ -124,7 +129,7 @@ function onPick(path: string): void {
     <!-- extraction finished, some files were kept -->
     <div v-if="result" class="skipped">
       <AlertBox tone="warn">
-        Đã giải nén {{ result.files }} tệp. {{ result.skipped.length }} tệp đã có sẵn nên được giữ nguyên (không ghi
+        Đã giải nén {{ num(result.written) }} tệp. {{ num(result.skipped.length) }} tệp đã có sẵn nên được giữ nguyên (không ghi
         đè):
       </AlertBox>
       <ul class="skipped-list" aria-label="Các tệp bị bỏ qua">

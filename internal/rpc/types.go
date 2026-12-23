@@ -1058,9 +1058,22 @@ type FileExtractReq struct {
 	Overwrite bool   `json:"overwrite"`
 }
 
+// FileExtractResp: Files is how many files the archive holds, Written how
+// many of them were written; Made says what that did to the entries right in
+// Dest (at most 5000).
 type FileExtractResp struct {
-	Files   int      `json:"files"`
-	Skipped []string `json:"skipped"`
+	Files   int        `json:"files"`
+	Written int        `json:"written"`
+	Skipped []string   `json:"skipped"`
+	Made    []FileMade `json:"made"`
+}
+
+// FileMade is an entry an extraction wrote. Kind is "new", "replaced" (a file
+// that was there) or "changed" (a directory that was there, with something
+// new or replaced below it).
+type FileMade struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
 }
 
 // FileCompressReq packs Paths into the new archive Dest, whose name must end

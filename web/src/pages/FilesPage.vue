@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, re
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { ApiError, errorMessage, isHandled } from '../api/http'
-import type { FileEntry, Project } from '../api/types'
+import type { FileEntry, FileMade, Project } from '../api/types'
 import AlertBox from '../components/ui/AlertBox.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
@@ -11,18 +11,22 @@ import ContextMenu, { type MenuAt } from '../components/ui/ContextMenu.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import SkeletonRows from '../components/ui/SkeletonRows.vue'
+import { useNow } from '../composables/useNow'
 import { confirmDialog } from '../state/confirm'
 import { toast, toastError } from '../state/toast'
 import { copyText } from '../utils/clipboard'
-import { bytes, dateTime, num } from '../utils/format'
+import { bytes, dateTime, nowSec, num } from '../utils/format'
 import { clearClipboard, clipboard, setClipboard } from './files/clipboard'
 import FileArchiveDialog from './files/FileArchiveDialog.vue'
 import FileDeleteDialog from './files/FileDeleteDialog.vue'
 import FileEditor from './files/FileEditor.vue'
+import FileGrid from './files/FileGrid.vue'
 import FileNameDialog, { type NameKind } from './files/FileNameDialog.vue'
 import FileLabelDialog from './files/FileLabelDialog.vue'
 import FilePermDialog from './files/FilePermDialog.vue'
 import FileTrashDialog from './files/FileTrashDialog.vue'
+import { clearFresh, expireFresh, type FreshKind, freshKind, markFresh, moveFresh } from './files/fresh'
+import FreshBadge from './files/FreshBadge.vue'
 import {
   entryMenu,
   type FileAction,
@@ -39,6 +43,7 @@ import {
   isArchive,
   isImage,
   isInRoot,
+  joinPath,
   parentDir,
   shownPath,
   TRASH_DAYS,
@@ -48,8 +53,10 @@ import {
 import { useLabel } from './files/labels'
 import FileIcon from './files/FileIcon.vue'
 import ImageViewer from './files/ImageViewer.vue'
+import { shortTime } from './files/times'
 import UploadQueue from './files/UploadQueue.vue'
 import { enqueue, uploadDone } from './files/uploads'
+import { fileView, PAGE_SIZES, pageSize, VIEWS } from './files/view'
 import { ensureProjectDefaults, projectDefaults } from './projects/shared'
 
 // Only needed for "Tạo Go project từ file này".
@@ -120,6 +127,9 @@ const loading = ref(false)
 /** sizes asked for with "Dung lượng", by path */
 const dirSizes = ref<Record<string, string>>({})
 let generation = 0
+const now = useNow()
+/** once `dir` has been listed: tick these, or go to the page this one is on */
+let afterLoad: { dir: string; select?: string[]; reveal?: string } | null = null
 
 async function load(): Promise<void> {
   const mine = ++generation
@@ -135,6 +145,14 @@ async function load(): Promise<void> {
     // keep only what is still there
     const present = new Set(r.entries.map((e) => e.path))
     for (const p of selected.value) if (!present.has(p)) selected.value.delete(p)
+    now.value = nowSec()
+    expireFresh()
+    const next = afterLoad
+    if (next && next.dir === dir && !q) {
+      if (next.select) selected.value = new Set(next.select.filter((p) => present.has(p)))
+      if (next.reveal) reveal(next.reveal)
+    }
+    afterLoad = null
   } catch (e) {
     if (mine !== generation || isHandled(e)) return
     if (entries.value) toastError(e)
@@ -157,15 +175,45 @@ function sortBy(key: SortKey): void {
     // names and modes read best ascending, sizes and dates largest/newest first
     sort.asc = key === 'name' || key === 'mode'
   }
+  setPage(0)
 }
+const SORTS: { key: SortKey; label: string }[] = [
+  { key: 'name', label: 'Tên' },
+  { key: 'mtime', label: 'Sửa lúc' },
+  { key: 'size', label: 'Kích thước' },
+  { key: 'mode', label: 'Quyền' },
+]
 
 function ariaSort(key: SortKey): 'ascending' | 'descending' | 'none' {
   return sort.key !== key ? 'none' : sort.asc ? 'ascending' : 'descending'
 }
 
+/** what was just uploaded, extracted or pasted here */
+const freshHere = computed(() => (entries.value ?? []).filter((e) => freshKind(e.path)))
+const freshText = computed(() => {
+  const n: Record<FreshKind, number> = { new: 0, replaced: 0, changed: 0 }
+  for (const e of freshHere.value) {
+    const k = freshKind(e.path)
+    if (k) n[k]++
+  }
+  const parts = []
+  if (n.new) parts.push(`${num(n.new)} mục mới`)
+  if (n.replaced) parts.push(`${num(n.replaced)} tệp đã ghi đè`)
+  if (n.changed) parts.push(`${num(n.changed)} thư mục có file mới`)
+  return parts.join(' · ')
+})
+
+/** not the folders that were there before: they hold other things too */
+const freshOwn = computed(() => freshHere.value.filter((e) => freshKind(e.path) !== 'changed'))
+function selectFresh(): void {
+  for (const e of freshOwn.value) selected.value.add(e.path)
+}
+
 const sorted = computed(() => {
   const list = [...(entries.value ?? [])]
-  const dirFirst = (e: FileEntry): number => (e.type === 'dir' ? 0 : 1)
+  // what was just added or replaced comes before the rest of its folder
+  const fresh = new Set(query.value ? [] : freshHere.value.map((e) => e.path))
+  const dirFirst = (e: FileEntry): number => (fresh.has(e.path) ? 0 : 2) + (e.type === 'dir' ? 0 : 1)
   const sign = sort.asc ? 1 : -1
   return list.sort((a, b) => {
     const d = dirFirst(a) - dirFirst(b)
@@ -178,6 +226,55 @@ const sorted = computed(() => {
   })
 })
 
+// ---- pages: ?page= (from 1), so "back" returns to the page one left ----
+
+const pageCount = computed(() => Math.max(1, Math.ceil(sorted.value.length / pageSize.value)))
+const page = computed(() => {
+  const n = Number(route.query.page)
+  return Number.isInteger(n) && n > 1 ? Math.min(n, pageCount.value) - 1 : 0
+})
+const pageStart = computed(() => page.value * pageSize.value)
+/** the entries of the page shown; null while the folder loads */
+const rows = computed(() => (entries.value ? sorted.value.slice(pageStart.value, pageStart.value + pageSize.value) : null))
+
+function setPage(n: number): void {
+  if (n === page.value || route.name !== 'files') return
+  const q = { ...route.query }
+  if (n > 0) q.page = String(n + 1)
+  else delete q.page
+  void router.replace({ name: 'files', query: q })
+}
+
+/** From the pager: also back up to the top of the list. */
+function turnPage(n: number): void {
+  if (n < 0 || n >= pageCount.value) return
+  closeMenu(false)
+  setPage(n)
+  void nextTick(() => {
+    const top = listEl.value?.getBoundingClientRect().top ?? 0
+    if (top < 0) window.scrollBy(0, top - 120)
+  })
+}
+
+function setPageSize(n: number): void {
+  const first = pageStart.value
+  pageSize.value = n
+  setPage(Math.floor(first / n))
+}
+
+function reveal(p: string): void {
+  const i = sorted.value.findIndex((e) => e.path === p)
+  if (i >= 0) setPage(Math.floor(i / pageSize.value))
+}
+
+const countText = computed(() => {
+  const all = entries.value
+  if (!all) return 'Đang tải…'
+  const dirs = all.filter((e) => e.type === 'dir').length
+  if (!dirs || dirs === all.length) return dirs ? `${num(dirs)} thư mục` : `${num(all.length)} tệp`
+  return `${num(dirs)} thư mục, ${num(all.length - dirs)} tệp`
+})
+
 // ---- selection ----
 
 const selected = ref(new Set<string>())
@@ -185,15 +282,21 @@ const selected = ref(new Set<string>())
 let anchorIndex = -1
 
 const chosen = computed(() => sorted.value.filter((e) => selected.value.has(e.path)))
-const allSelected = computed(() => sorted.value.length > 0 && chosen.value.length === sorted.value.length)
+/** how many of the ticked are on the page shown */
+const chosenHere = computed(() => (rows.value ?? []).filter((e) => selected.value.has(e.path)).length)
+const pageSelected = computed(() => !!rows.value?.length && chosenHere.value === rows.value.length)
 
 function selectAll(): void {
   for (const e of sorted.value) selected.value.add(e.path)
 }
 
-function toggleAll(): void {
-  if (allSelected.value) selected.value.clear()
-  else selectAll()
+/** the box over the list: the page shown (the bar then offers the whole folder) */
+function togglePage(): void {
+  const on = !pageSelected.value
+  for (const e of rows.value ?? []) {
+    if (on) selected.value.add(e.path)
+    else selected.value.delete(e.path)
+  }
 }
 
 function toggle(index: number, ev: MouseEvent): void {
@@ -260,6 +363,12 @@ function startNaming(kind: NameKind, entry: FileEntry | null = null): void {
 
 function onNamed(entry: FileEntry, kind: NameKind): void {
   naming.open = false
+  // on the first page with a mark, or, renamed, wherever its new name puts it
+  if (kind !== 'rename') {
+    markFresh([{ path: entry.path, kind: 'new' }])
+    setPage(0)
+  } else if (naming.entry) moveFresh(naming.entry.path, entry.path)
+  afterLoad = { dir: path.value, reveal: entry.path }
   toast.success(kind === 'mkdir' ? `Đã tạo thư mục ${entry.name}` : kind === 'newfile' ? `Đã tạo ${entry.name}` : `Đã đổi tên thành ${entry.name}`)
   void load()
   // a new file is there to be written
@@ -282,10 +391,21 @@ function startArchive(mode: 'compress' | 'extract', list: FileEntry[]): void {
   if (list.length) Object.assign(archiving, { open: true, mode, entries: list })
 }
 
-function onArchived(message: string): void {
+/** Shows what an extraction wrote, ticked, in the folder it went to (or the new archive). */
+function onArchived(message: string, dir: string, made: FileMade[]): void {
+  const extracted = archiving.mode === 'extract'
   archiving.open = false
   toast.success(message)
   selected.value.clear()
+  markFresh(made)
+  // a folder that was there before is marked, never ticked (see freshOwn),
+  // so that the next click cannot delete or move those
+  afterLoad = extracted ? { dir, select: made.filter((m) => m.kind !== 'changed').map((m) => m.path) } : null
+  if (extracted && (dir !== path.value || query.value)) {
+    void router.push(folderRoute(dir))
+    return
+  }
+  setPage(0)
   void load()
 }
 
@@ -332,6 +452,7 @@ const pasting = ref(false)
 async function paste(dest: string = path.value): Promise<void> {
   if (pasting.value || !clipboard.paths.length) return
   const { mode, paths } = clipboard
+  let there = new Set<string>()
   const run = (overwrite: boolean): Promise<unknown> =>
     mode === 'cut' ? api.fileMove(paths, dest, overwrite) : api.fileCopy(paths, dest, overwrite)
   pasting.value = true
@@ -347,10 +468,13 @@ async function paste(dest: string = path.value): Promise<void> {
         danger: true,
       })
       if (!ok) return
+      there = new Set((await api.files(dest)).entries.map((x) => x.name))
       await run(true)
     }
     toast.success(`${mode === 'cut' ? 'Đã chuyển' : 'Đã sao chép'} ${paths.length} mục vào ${shownPath(dest)}`)
+    markFresh(paths.map((p) => ({ path: joinPath(dest, baseName(p)), kind: there.has(baseName(p)) ? 'replaced' : 'new' })))
     if (mode === 'cut') clearClipboard()
+    if (dest === path.value) setPage(0)
     void load()
   } catch (e) {
     toastError(e)
@@ -363,7 +487,15 @@ const cutPaths = computed(() => new Set(clipboard.mode === 'cut' ? clipboard.pat
 
 // ---- download: plain link navigation, the browser sends the session cookie ----
 
+/** more than this: one archive instead of a flood of downloads */
+const MAX_DOWNLOADS = 20
+
 function download(list: FileEntry[]): void {
+  if (list.length > MAX_DOWNLOADS) {
+    toast.info(`Đang chọn ${num(list.length)} mục: hãy nén thành một gói rồi tải gói đó.`)
+    startArchive('compress', list)
+    return
+  }
   list.forEach((e, i) => {
     window.setTimeout(() => {
       const a = document.createElement('a')
@@ -385,6 +517,7 @@ let dragDepth = 0
 
 function onPicked(e: Event): void {
   const el = e.target as HTMLInputElement
+  setPage(0) // where what was uploaded comes up
   enqueue(path.value, Array.from(el.files ?? []))
   el.value = ''
 }
@@ -422,15 +555,28 @@ function onDrop(e: DragEvent): void {
     if (file) files.push(file)
   }
   if (folders) toast.info('Chưa tải được cả thư mục: hãy nén thành .zip, tải lên rồi “Giải nén”.')
+  if (files.length) setPage(0)
   enqueue(path.value, files)
 }
 
+// Hundreds of small files finish within seconds: list the folder again at
+// most about once a second, and never while the last answer is on its way.
+let uploadTimer = 0
+function listUploaded(): void {
+  if (uploadTimer) return
+  uploadTimer = window.setTimeout(() => {
+    uploadTimer = 0
+    if (loading.value) listUploaded()
+    else if (!query.value) void load()
+  }, 700)
+}
 watch(
   () => uploadDone.tick,
   () => {
-    if (uploadDone.dir === path.value && !query.value) void load()
+    if (uploadDone.dir === path.value && !query.value) listUploaded()
   },
 )
+onBeforeUnmount(() => window.clearTimeout(uploadTimer))
 
 // ---- the menu: right-click, long press, Shift+F10 / the menu key, the "⋮" of a row ----
 
@@ -515,7 +661,7 @@ function pointAt(x: number, y: number): MenuAt {
 
 /** The row an event happened in. */
 function rowOf(target: EventTarget | null): { entry: FileEntry; el: HTMLElement; index: number } | null {
-  const el = target instanceof Element ? target.closest<HTMLElement>('tr[data-path]') : null
+  const el = target instanceof Element ? target.closest<HTMLElement>('[data-path]') : null
   if (!el) return null
   const index = sorted.value.findIndex((e) => e.path === el.dataset.path)
   return index < 0 ? null : { entry: sorted.value[index], el, index }
@@ -907,7 +1053,13 @@ watch(
       <div class="toolbar" :class="{ 'is-selecting': chosen.length }">
         <input ref="picker" class="sr-only" type="file" multiple tabindex="-1" aria-hidden="true" @change="onPicked" />
         <div v-if="chosen.length" class="tools" role="group" aria-label="Thao tác với các mục đã chọn">
-          <span class="selbar-count">Đã chọn {{ chosen.length }} mục</span>
+          <span class="selbar-count">
+            Đã chọn {{ num(chosen.length) }} mục
+            <span v-if="chosen.length > chosenHere" class="selbar-off">({{ num(chosen.length - chosenHere) }} ở trang khác)</span>
+          </span>
+          <BaseButton v-if="pageSelected && chosen.length < sorted.length" @click="selectAll">
+            Chọn cả {{ num(sorted.length) }} mục
+          </BaseButton>
           <BaseButton @click="pickUp('copy')">
             <template #icon><AppIcon name="copy" :size="14" /></template>
             Sao chép
@@ -992,6 +1144,64 @@ watch(
         }}
       </AlertBox>
 
+      <div v-if="freshHere.length && !query" class="notice is-fresh" role="status">
+        <span><strong>Vừa thêm vào đây:</strong> {{ freshText }}. Đang xếp ở đầu danh sách.</span>
+        <span class="notice-acts">
+          <BaseButton v-if="freshOwn.length" size="sm" @click="selectFresh">Chọn các mục mới</BaseButton>
+          <BaseButton size="sm" variant="ghost" @click="clearFresh(freshHere.map((e) => e.path))">Bỏ đánh dấu</BaseButton>
+        </span>
+      </div>
+      <!-- how the folder is shown -->
+      <div v-if="entries ? entries.length : !error" class="viewbar">
+        <label v-if="fileView !== 'list'" class="vpage">
+          <input
+            type="checkbox"
+            :checked="pageSelected"
+            :indeterminate.prop="chosenHere > 0 && !pageSelected"
+            :disabled="!entries"
+            @change="togglePage"
+          />
+          Chọn cả trang
+        </label>
+        <span class="vcount">{{ countText }}</span>
+        <span class="vtools">
+          <span class="vsort" :class="{ 'is-list': fileView === 'list' }">
+            <label class="sr-only" for="file-sort">Sắp xếp theo</label>
+            <select
+              id="file-sort"
+              class="input"
+              :value="sort.key"
+              @change="sortBy(($event.target as HTMLSelectElement).value as SortKey)"
+            >
+              <option v-for="s in SORTS" :key="s.key" :value="s.key">{{ s.label }}</option>
+            </select>
+            <button
+              type="button"
+              class="icon-btn icon-btn-sm"
+              :aria-label="sort.asc ? 'Đang xếp tăng dần, bấm để đảo lại' : 'Đang xếp giảm dần, bấm để đảo lại'"
+              :title="sort.asc ? 'Tăng dần' : 'Giảm dần'"
+              @click="sortBy(sort.key)"
+            >
+              <AppIcon :name="sort.asc ? 'arrow-up' : 'arrow-down'" :size="14" />
+            </button>
+          </span>
+          <span class="seg" role="group" aria-label="Kiểu hiển thị">
+            <button
+              v-for="v in VIEWS"
+              :key="v.id"
+              type="button"
+              class="seg-btn vbtn"
+              :aria-pressed="fileView === v.id"
+              :aria-label="v.label"
+              :title="v.label"
+              @click="fileView = v.id"
+            >
+              <AppIcon :name="v.icon" :size="14" />
+              <span class="vlabel">{{ v.label }}</span>
+            </button>
+          </span>
+        </span>
+      </div>
       <EmptyState v-if="!entries && error" icon="alert" title="Không mở được thư mục">
         {{ error }}
         <template #actions>
@@ -1032,6 +1242,24 @@ watch(
           }}
         </EmptyState>
 
+        <FileGrid
+          v-else-if="fileView !== 'list'"
+          :class="{ 'is-refreshing': loading && !!entries }"
+          :aria-busy="loading"
+          :items="rows"
+          :view="fileView"
+          :start="pageStart"
+          :selected="selected"
+          :cut="cutPaths"
+          :menu-path="menu?.trigger ? (menu.entries[0]?.path ?? '') : ''"
+          :with-dir="!!query"
+          :now="now"
+          :folder-route="folderRoute"
+          :size-of="sizeOf"
+          @toggle="toggle"
+          @open="openEntry"
+          @menu="toggleMenu"
+        />
         <div v-else class="table-wrap" :class="{ 'is-refreshing': loading && !!entries }" :aria-busy="loading">
           <table class="table ftable">
             <thead>
@@ -1039,11 +1267,11 @@ watch(
                 <th scope="col" class="col-check">
                   <input
                     type="checkbox"
-                    aria-label="Chọn tất cả"
-                    :checked="allSelected"
-                    :indeterminate.prop="chosen.length > 0 && !allSelected"
+                    aria-label="Chọn cả trang"
+                    :checked="pageSelected"
+                    :indeterminate.prop="chosenHere > 0 && !pageSelected"
                     :disabled="!entries"
-                    @change="toggleAll"
+                    @change="togglePage"
                   />
                 </th>
                 <th scope="col" :aria-sort="ariaSort('name')">
@@ -1074,9 +1302,9 @@ watch(
               </tr>
             </thead>
             <tbody>
-              <template v-if="entries">
+              <template v-if="rows">
                 <tr
-                  v-for="(e, i) in sorted"
+                  v-for="(e, i) in rows"
                   :key="e.path"
                   :data-path="e.path"
                   tabindex="-1"
@@ -1084,6 +1312,7 @@ watch(
                     'is-selected': selected.has(e.path),
                     'is-cut': cutPaths.has(e.path),
                     'is-menu': menuButtonOf(e.path),
+                    'is-fresh': freshKind(e.path),
                   }"
                 >
                   <td class="col-check">
@@ -1091,7 +1320,7 @@ watch(
                       type="checkbox"
                       :aria-label="`Chọn ${e.name}`"
                       :checked="selected.has(e.path)"
-                      @click="toggle(i, $event)"
+                      @click="toggle(pageStart + i, $event)"
                     />
                   </td>
                   <td class="col-name">
@@ -1103,6 +1332,7 @@ watch(
                         {{ e.name }}
                       </button>
                       <span v-else class="fname is-plain">{{ e.name }}</span>
+                      <FreshBadge :path="e.path" />
                       <!-- tags and note take what is left of the row and never widen the table -->
                       <span v-if="e.uses?.length || e.tags?.length || e.note" class="fextra">
                         <span v-if="e.uses?.length || e.tags?.length" class="ftags">
@@ -1127,7 +1357,9 @@ watch(
                     <span class="fperm">{{ octal(e.mode) }}</span>
                     <span class="cell-sub">{{ e.owner }}:{{ e.group }}</span>
                   </td>
-                  <td class="col-time is-nowrap is-num-left">{{ dateTime(e.mtime) }}</td>
+                  <td class="col-time is-nowrap is-num-left" :title="dateTime(e.mtime)">
+                    <span :class="{ 'is-recent': shortTime(e.mtime, now).recent }">{{ shortTime(e.mtime, now).text }}</span>
+                  </td>
                   <td class="is-action">
                     <button
                       type="button"
@@ -1147,6 +1379,36 @@ watch(
           </table>
         </div>
       </div>
+
+      <nav v-if="sorted.length > PAGE_SIZES[0]" class="pager" aria-label="Phân trang">
+        <span class="pager-range">
+          {{ num(pageStart + 1) }}–{{ num(pageStart + (rows?.length ?? 0)) }} / {{ num(sorted.length) }}
+        </span>
+        <span class="pager-size">
+          <label class="sr-only" for="file-page-size">Số mục mỗi trang</label>
+          <select
+            id="file-page-size"
+            class="input"
+            :value="pageSize"
+            @change="setPageSize(Number(($event.target as HTMLSelectElement).value))"
+          >
+            <option v-for="n in PAGE_SIZES" :key="n" :value="n">{{ n }} mục/trang</option>
+          </select>
+        </span>
+        <span v-if="pageCount > 1" class="pager-nav">
+          <BaseButton size="sm" :disabled="page === 0" @click="turnPage(page - 1)">Trước</BaseButton>
+          <label class="sr-only" for="file-page">Trang</label>
+          <select
+            id="file-page"
+            class="input"
+            :value="page"
+            @change="turnPage(Number(($event.target as HTMLSelectElement).value))"
+          >
+            <option v-for="n in pageCount" :key="n" :value="n - 1">Trang {{ n }}/{{ pageCount }}</option>
+          </select>
+          <BaseButton size="sm" :disabled="page >= pageCount - 1" @click="turnPage(page + 1)">Sau</BaseButton>
+        </span>
+      </nav>
 
       <div v-if="dropping" class="drop-veil" aria-hidden="true">
         <AppIcon name="upload" :size="24" />
@@ -1385,8 +1647,99 @@ nav.crumbs {
 .notice strong {
   color: var(--text);
 }
+.notice.is-fresh {
+  background: var(--ok-soft);
+}
+.notice-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .notice-alert {
   margin: 12px 16px;
+}
+.selbar-off {
+  color: var(--text-2);
+  font-weight: 400;
+}
+
+.viewbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.vpage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.vpage input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent-solid);
+}
+.vcount {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.vtools,
+.vsort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.vtools {
+  gap: 10px;
+  margin-left: auto;
+}
+/* the table's own head sorts */
+.vsort.is-list {
+  display: none;
+}
+.vsort .input,
+.pager .input {
+  width: auto;
+  min-height: 32px;
+  padding: 3px 8px;
+  font-size: var(--fs-sm);
+}
+.vbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.flist > .is-refreshing {
+  opacity: 0.55;
+}
+
+/* stays in sight at the bottom of the window while the list scrolls */
+.pager {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+}
+.pager-range {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.pager-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
 }
 
 .ftable .col-check {
@@ -1413,6 +1766,16 @@ nav.crumbs {
 }
 .sort:hover {
   color: var(--text);
+}
+.ftable tr.is-fresh td {
+  background: color-mix(in srgb, var(--ok-soft) 55%, transparent);
+}
+.ftable tr.is-fresh td:first-child {
+  box-shadow: inset 3px 0 var(--ok);
+}
+.is-recent {
+  color: var(--ok);
+  font-weight: 600;
 }
 .ftable tr.is-selected td {
   background: var(--accent-soft);
@@ -1519,6 +1882,28 @@ button.fname:hover {
 @container page (max-width: 520px) {
   .col-time {
     display: none;
+  }
+  /* no time column to sort by then */
+  .vsort.is-list {
+    display: inline-flex;
+  }
+  .vlabel,
+  .pager-size {
+    display: none;
+  }
+  /* the mark goes under the name, which keeps its width */
+  .ftable tr.is-fresh .fname-row {
+    flex-wrap: wrap;
+  }
+  .ftable tr.is-fresh .fname {
+    flex: 1 1 calc(100% - 26px);
+  }
+  .ftable tr.is-fresh .fresh {
+    margin-left: 26px;
+  }
+  .viewbar,
+  .pager {
+    padding-inline: 12px;
   }
 }
 </style>

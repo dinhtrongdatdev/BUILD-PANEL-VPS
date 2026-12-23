@@ -1029,6 +1029,7 @@ export const api = {
   fileExtract: async (path: string, dest: string, overwrite: boolean): Promise<FileExtractResp> => {
     const r = await post<FileExtractResp>('/api/files/extract', { path, dest, overwrite })
     r.skipped = list(r.skipped)
+    r.made = list(r.made)
     return r
   },
   /** `dest` is the new archive; its name ends in .zip or .tar.gz. */

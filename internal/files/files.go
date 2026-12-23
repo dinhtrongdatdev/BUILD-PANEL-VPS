@@ -41,6 +41,9 @@ const (
 	maxName      = 255
 )
 
+// errCount: one action takes at most what one listing shows.
+var errCount = rpc.Invalid("Chọn từ 1 đến 5.000 mục")
+
 // Manager performs file operations under one base directory.
 type Manager struct {
 	base string   // physical directory holding wwwroot/ and .recycle/
@@ -518,8 +521,8 @@ type transfer struct{ src, dst string }
 
 // plan resolves a copy/move request and checks it before anything happens.
 func (m *Manager) plan(req *rpc.FileTransferReq) ([]transfer, error) {
-	if len(req.Sources) == 0 || len(req.Sources) > 1000 {
-		return nil, rpc.Invalid("Chọn từ 1 đến 1000 mục")
+	if len(req.Sources) == 0 || len(req.Sources) > maxList {
+		return nil, errCount
 	}
 	dest, err := m.rel(req.Dest)
 	if err != nil {
@@ -708,8 +711,8 @@ func (m *Manager) Move(req *rpc.FileTransferReq) error {
 
 // Delete moves entries to the recycle bin, or removes them for good.
 func (m *Manager) Delete(req *rpc.FileDeleteReq) error {
-	if len(req.Paths) == 0 || len(req.Paths) > 1000 {
-		return rpc.Invalid("Chọn từ 1 đến 1000 mục")
+	if len(req.Paths) == 0 || len(req.Paths) > maxList {
+		return errCount
 	}
 	rels := make([]string, 0, len(req.Paths))
 	for _, p := range req.Paths {

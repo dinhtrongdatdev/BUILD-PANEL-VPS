@@ -6,6 +6,7 @@ import { markRaw, reactive } from 'vue'
 import { api } from '../../api'
 import { ApiError, errorMessage, isAbort, isHandled } from '../../api/http'
 import { bytes } from '../../utils/format'
+import { markFresh } from './fresh'
 import { MAX_UPLOAD_BYTES } from './paths'
 
 export type UploadStatus = 'queued' | 'uploading' | 'done' | 'exists' | 'error' | 'cancelled'
@@ -75,7 +76,7 @@ async function send(item: UploadItem): Promise<void> {
   item.sent = 0
   item.error = ''
   try {
-    await api.fileUpload(item.dir, item.name, item.file, item.overwrite, {
+    const made = await api.fileUpload(item.dir, item.name, item.file, item.overwrite, {
       signal: controller.signal,
       onProgress(sent, total) {
         item.sent = sent
@@ -84,6 +85,7 @@ async function send(item: UploadItem): Promise<void> {
     })
     item.sent = item.total
     item.status = 'done'
+    markFresh([{ path: made.path, kind: item.overwrite ? 'replaced' : 'new' }])
     uploadDone.dir = item.dir
     uploadDone.tick++
   } catch (e) {

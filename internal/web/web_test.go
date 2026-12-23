@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -689,6 +690,24 @@ func TestProjectAndFileRoutesAreWiredAndGuarded(t *testing.T) {
 	}
 	if r := s.post("/api/files/mkdir", map[string]any{"path": "/www/wwwroot/d", "pad": strings.Repeat("x", 100<<10)}); r.status != 400 {
 		t.Errorf("ordinary requests stay small: %d", r.status)
+	}
+	// A thousand files and more in one action: refused for what they are
+	// (not there), not for the length of the request.
+	many := make([]string, 2000)
+	for i := range many {
+		many[i] = fmt.Sprintf("/www/wwwroot/shop/storage/uploads/anh-san-pham-%04d.jpg", i)
+	}
+	for _, action := range []string{"delete", "copy", "move", "compress"} {
+		body := map[string]any{"paths": many}
+		switch action {
+		case "copy", "move":
+			body = map[string]any{"sources": many, "dest": "/www/wwwroot"}
+		case "compress":
+			body["dest"] = "/www/wwwroot/many.zip"
+		}
+		if r := s.post("/api/files/"+action, body); r.status != 404 {
+			t.Errorf("%s of 2,000 files: %d %.200s", action, r.status, r.body)
+		}
 	}
 	if r := s.get("/api/files?path=/www/wwwroot"); r.status != 200 || !strings.Contains(r.body, `"name":"hello.txt"`) {
 		t.Fatalf("list: %d %s", r.status, r.body)

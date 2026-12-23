@@ -107,7 +107,36 @@ type extractor struct {
 	own      bool
 	files    int
 	bytes    int64
+	written  int
 	skipped  []string
+	// tops: what happened to each entry right in dest, in archive order.
+	tops map[string]string
+	made []string
+}
+
+// Kinds of rpc.FileMade.
+const (
+	madeNew      = "new"
+	madeReplaced = "replaced"
+	madeChanged  = "changed"
+)
+
+// top notes that the archive wrote name as kind. Something written deeper
+// only makes a directory that was there already a changed one; the first
+// thing noted about an entry stays.
+func (x *extractor) top(name, kind string) {
+	first, _, deep := strings.Cut(name, "/")
+	if _, seen := x.tops[first]; seen || len(x.made) >= maxList {
+		return
+	}
+	if deep {
+		kind = madeChanged
+	}
+	if x.tops == nil {
+		x.tops = map[string]string{}
+	}
+	x.tops[first] = kind
+	x.made = append(x.made, first)
 }
 
 func (x *extractor) skip(name, why string) {
@@ -132,6 +161,7 @@ func (x *extractor) mkdirs(name string) error {
 		case err == nil:
 			_ = x.dest.Chmod(osPath(p), 0o755)
 			x.chown(p)
+			x.top(p, madeNew)
 		case errors.Is(err, fs.ErrExist):
 			if fi, serr := x.dest.Lstat(osPath(p)); serr != nil || !fi.IsDir() {
 				return fmt.Errorf("%q đã tồn tại và không phải thư mục", clip(p))
@@ -153,7 +183,7 @@ func (x *extractor) file(name string, r io.Reader, executable bool) error {
 			return err
 		}
 	}
-	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	flags, kind := os.O_WRONLY|os.O_CREATE|os.O_EXCL, madeNew
 	if fi, err := x.dest.Lstat(osPath(name)); err == nil {
 		if !x.overwrite {
 			x.skip(name, "")
@@ -163,7 +193,7 @@ func (x *extractor) file(name string, r io.Reader, executable bool) error {
 			x.skip(name, " (đã có thư mục hoặc liên kết cùng tên)")
 			return nil
 		}
-		flags = os.O_WRONLY | os.O_TRUNC
+		flags, kind = os.O_WRONLY|os.O_TRUNC, madeReplaced
 	}
 	mode := fs.FileMode(0o644)
 	if executable {
@@ -190,6 +220,8 @@ func (x *extractor) file(name string, r io.Reader, executable bool) error {
 	}
 	_ = x.dest.Chmod(osPath(name), mode)
 	x.chown(name)
+	x.written++
+	x.top(name, kind)
 	return nil
 }
 
@@ -336,7 +368,11 @@ func (m *Manager) extractFile(f *os.File, size int64, destAbs string, overwrite 
 	if skipped == nil {
 		skipped = []string{}
 	}
-	return &rpc.FileExtractResp{Files: x.files, Skipped: skipped}, nil
+	made := make([]rpc.FileMade, 0, len(x.made))
+	for _, name := range x.made {
+		made = append(made, rpc.FileMade{Path: Abs(dest) + "/" + name, Kind: x.tops[name]})
+	}
+	return &rpc.FileExtractResp{Files: x.files, Written: x.written, Skipped: skipped, Made: made}, nil
 }
 
 // writeZip writes the given entries (relative paths) to w as a zip. Names
@@ -467,8 +503,8 @@ func (m *Manager) writeTarGzFiltered(w io.Writer, rels []string, skip func(n nod
 
 // Compress packs entries into a new .zip or .tar.gz.
 func (m *Manager) Compress(req *rpc.FileCompressReq) (rpc.FileEntry, error) {
-	if len(req.Paths) == 0 || len(req.Paths) > 1000 {
-		return rpc.FileEntry{}, rpc.Invalid("Chọn từ 1 đến 1000 mục")
+	if len(req.Paths) == 0 || len(req.Paths) > maxList {
+		return rpc.FileEntry{}, errCount
 	}
 	dest, err := m.relChild(req.Dest)
 	if err != nil {
