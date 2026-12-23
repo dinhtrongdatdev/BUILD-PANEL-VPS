@@ -711,6 +711,15 @@ expect "other visitors get in"                     "200" "$(cfv 203.0.113.51 /)"
 expect "the panel says how many are refused"       '"blocked":1,"block_error":""' "$(papi GET /api/traffic/suspects)"
 expect "the ban is lifted"                         '{}' "$(papi POST /api/firewall/unban '{"ip":"203.0.113.50"}')"
 expect "and it gets in again"                      "200" "$(cf_until 203.0.113.50 200)"
+expect "the list is filtered"                      '"items":[],"total":0,' "$(papi GET '/api/traffic/suspects?via=direct&q=203.0.113.50')"
+# All a filter finds, at once; twice in one list is no trouble for nftables.
+expect "everything a filter finds is banned"       '"done":1,"failed":0' "$(papi POST /api/traffic/suspects/ban '{"state":"open","via":"cf","q":"203.0.113.50","hours":2,"reason":"test"}')"
+expect "nftables has it, with its time"            'timeout 2h' "$(vsh 'nft list set inet vpanel_ban ban4 | grep -o "203.0.113.50 timeout [0-9a-z]*"')"
+expect "a ban again, for longer"                   '"done":3' "$(papi POST /api/firewall/ban-many '{"ips":["203.0.113.50","203.0.113.50","2001:db8::50"],"hours":3,"reason":"test"}')"
+expect "takes the new time"                        'timeout 3h' "$(vsh 'nft list set inet vpanel_ban ban4 | grep -o "203.0.113.50 timeout [0-9a-z]*"')"
+expect "IPv6 as well"                              '2001:db8::50 timeout 3h' "$(vsh 'nft list set inet vpanel_ban ban6')"
+expect "they are lifted together"                  '"done":2' "$(papi POST /api/firewall/unban-many '{"ips":["203.0.113.50","2001:db8::50"]}')"
+expect "and nginx lets it in soon"                 "200" "$(cf_until 203.0.113.50 200)"
 papi POST /api/sites/rate-limit '{"names":["site-vpanel-test"],"rate":2,"burst":5,"ban_after":20,"ban_hours":1}' >/dev/null
 expect "a flood through Cloudflare is slowed down" "429" "$(cfv 203.0.113.52 '/?[1-200]')"
 sleep 15

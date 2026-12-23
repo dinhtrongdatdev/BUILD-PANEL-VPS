@@ -56,10 +56,7 @@ func surely(h traffic.Heavy, limitIP int) bool {
 	return h.Focus >= focusShare && h.Path != "" || h.Err4 >= errorShare || h.N >= surelyTimes*limitIP
 }
 
-func (c *Core) guardBan(ctx context.Context, site, domain, ip, reason string) {
-	if domain == "" {
-		domain = site
-	}
+func (c *Core) guardBan(ctx context.Context, domain, ip, reason string) {
 	ok := c.banWith(ctx, ip, "tấn công website "+domain+": "+reason, firewall.ScopeAll, &c.guard.cap, func(n int) time.Duration {
 		return guardBans[min(max(n, 1), len(guardBans))-1]
 	})

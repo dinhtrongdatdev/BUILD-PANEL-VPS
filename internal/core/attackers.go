@@ -180,27 +180,41 @@ SELECT ts, kind, detail, n FROM (
 // manualBan bans one address on every port for hours. It refuses the
 // caller's own address and an administrator's.
 func (c *Core) manualBan(ctx context.Context, call *rpc.Call, raw string, hours int, reason string) error {
+	addr, err := c.keepBan(ctx, call, raw, hours, reason)
+	if err != nil {
+		return err
+	}
+	c.blocks.changed()
+	if err := c.fw.Ban(ctx, addr, time.Duration(hours)*time.Hour, firewall.ScopeAll); err != nil {
+		return dbFail(err)
+	}
+	return nil
+}
+
+// keepBan checks and stores a ban by hand; the firewall is told by the
+// caller.
+func (c *Core) keepBan(ctx context.Context, call *rpc.Call, raw string, hours int, reason string) (netip.Addr, error) {
 	addr, err := validate.IP(strings.TrimSpace(raw))
 	if err != nil {
-		return rpc.Invalid("Địa chỉ IP không hợp lệ")
+		return addr, rpc.Invalid("Địa chỉ IP không hợp lệ")
 	}
 	if hours < 1 || hours > 8760 {
-		return rpc.Invalid("Thời gian chặn phải từ 1 đến 8760 giờ")
+		return addr, rpc.Invalid("Thời gian chặn phải từ 1 đến 8760 giờ")
 	}
 	if addr.IsLoopback() || addr.IsUnspecified() {
-		return rpc.Invalid("Không chặn được địa chỉ này")
+		return addr, rpc.Invalid("Không chặn được địa chỉ này")
 	}
 	key := validate.AddrKey(addr)
 	if call != nil {
 		if mine, err := netip.ParseAddr(call.ClientIP); err == nil && validate.AddrKey(mine.Unmap()) == key {
-			return rpc.Invalid("Đây là IP hiện tại của bạn: chặn nó sẽ tự khóa bạn ngoài panel")
+			return addr, rpc.Invalid("Đây là IP hiện tại của bạn: chặn nó sẽ tự khóa bạn ngoài panel")
 		}
 	}
 	if c.knownAdminKey(ctx, key) {
-		return rpc.Invalid("IP này của quản trị viên (đã đăng nhập thành công trong 30 ngày qua), không chặn")
+		return addr, rpc.Invalid("IP này của quản trị viên (đã đăng nhập thành công trong 30 ngày qua), không chặn")
 	}
 	if n, ok := c.neverBanned(ctx, addr); ok {
-		return rpc.Invalid("IP này nằm trong danh sách không bao giờ chặn" + n + ": hãy bỏ nó khỏi danh sách trước (Giám sát → Lưu lượng)")
+		return addr, rpc.Invalid("IP này nằm trong danh sách không bao giờ chặn" + n + ": hãy bỏ nó khỏi danh sách trước (Giám sát → Lưu lượng)")
 	}
 	reason = validate.Clip(strings.TrimSpace(reason), 120)
 	if reason == "" {
@@ -210,21 +224,17 @@ func (c *Core) manualBan(ctx context.Context, call *rpc.Call, raw string, hours 
 	now := c.now()
 	var count int
 	if err := c.db.QueryRowContext(ctx, "SELECT count FROM bans WHERE ip = ?", key).Scan(&count); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return addr, err
 	}
 	if _, err := c.db.ExecContext(ctx,
 		`INSERT INTO bans(ip, reason, until, count, created_at, soft, addr, scope) VALUES(?, ?, ?, ?, ?, 0, ?, 1)
 		 ON CONFLICT(ip) DO UPDATE SET reason = excluded.reason, until = excluded.until, count = excluded.count,
 		   soft = 0, addr = excluded.addr, scope = 1`,
 		key, reason, now.Add(d).Unix(), count+1, now.Unix(), addr.String()); err != nil {
-		return err
-	}
-	c.blocks.changed()
-	if err := c.fw.Ban(ctx, addr, d, firewall.ScopeAll); err != nil {
-		return dbFail(err)
+		return addr, err
 	}
 	c.recordEvent(ctx, addr.String(), "ban", fmt.Sprintf("%s; chặn %d giờ (thủ công)", reason, hours), 1)
-	return nil
+	return addr, nil
 }
 
 func (c *Core) firewallBan(ctx context.Context, call *rpc.Call, req *rpc.BanReq) (*rpc.Empty, error) {
@@ -239,27 +249,7 @@ func (c *Core) firewallBanMany(ctx context.Context, call *rpc.Call, req *rpc.Ban
 	if len(req.IPs) == 0 || len(req.IPs) > 200 {
 		return nil, rpc.Invalid("Chọn từ 1 đến 200 địa chỉ")
 	}
-	if req.Hours < 1 || req.Hours > 8760 {
-		return nil, rpc.Invalid("Thời gian chặn phải từ 1 đến 8760 giờ")
-	}
-	out := &rpc.BanManyResp{Results: []rpc.BanResult{}}
-	var done []string
-	for _, ip := range req.IPs {
-		r := rpc.BanResult{IP: validate.Clip(ip, 64)}
-		if err := c.manualBan(ctx, call, ip, req.Hours, req.Reason); err != nil {
-			r.Error = errText(err)
-		} else {
-			r.OK = true
-			out.Done++
-			done = append(done, r.IP)
-		}
-		out.Results = append(out.Results, r)
-	}
-	if out.Done > 0 {
-		c.record(ctx, call, "firewall.ban", fmt.Sprintf("%d địa chỉ", out.Done),
-			validate.Clip(fmt.Sprintf("%d giờ: %s; %s", req.Hours, req.Reason, strings.Join(done, ", ")), 500), true)
-	}
-	return out, nil
+	return c.banAll(ctx, call, req.IPs, req.Hours, req.Reason)
 }
 
 func (c *Core) firewallUnbanMany(ctx context.Context, call *rpc.Call, req *rpc.UnbanManyReq) (*rpc.BanManyResp, error) {
@@ -286,6 +276,7 @@ func (c *Core) firewallUnbanMany(ctx context.Context, call *rpc.Call, req *rpc.U
 		out.Results = append(out.Results, r)
 	}
 	if out.Done > 0 {
+		c.blocks.changed()
 		c.record(ctx, call, "firewall.unban", fmt.Sprintf("%d địa chỉ", out.Done), validate.Clip(strings.Join(done, ", "), 500), true)
 	}
 	return out, nil

@@ -580,7 +580,12 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/projects/{name}/node-install", named[rpc.ProjectNameReq](s, rpc.MProjectsNodeInstall, false))
 	mux.Handle("GET /api/node", get(s, rpc.MNode))
 	mux.Handle("GET /api/traffic", query(s, rpc.MTraffic, func(q url.Values, r *rpc.TrafficReq) { r.Window, _ = strconv.Atoi(q.Get("window")) }))
-	mux.Handle("GET /api/traffic/suspects", get(s, rpc.MTrafficSuspects))
+	mux.Handle("GET /api/traffic/suspects", query(s, rpc.MTrafficSuspects, func(q url.Values, r *rpc.TrafficSuspectsReq) {
+		r.State, r.Site, r.Via, r.Query = q.Get("state"), q.Get("site"), q.Get("via"), q.Get("q")
+		r.Limit, _ = strconv.Atoi(q.Get("limit"))
+		r.Offset, _ = strconv.Atoi(q.Get("offset"))
+	}))
+	mux.Handle("POST /api/traffic/suspects/ban", post[rpc.TrafficBanAllReq](s, rpc.MTrafficBanAll))
 	mux.Handle("POST /api/traffic/never", post[rpc.TrafficNeverReq](s, rpc.MTrafficNever))
 	mux.Handle("POST /api/traffic/guard", post[rpc.TrafficGuardReq](s, rpc.MTrafficGuard))
 	mux.Handle("POST /api/traffic/attack", post[rpc.TrafficAttackReq](s, rpc.MTrafficAttack))

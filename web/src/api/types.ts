@@ -943,6 +943,26 @@ export interface TrafficSuspect {
   banned: boolean
   /** Cloudflare refuses it, before it reaches the VPS */
   at_cloudflare: boolean
+  /** when its ban ends */
+  until: number
+  /** domains it went to, the worst first (five); more_sites: websites besides the first */
+  sites: string[]
+  more_sites: number
+}
+
+/** state: now (clear signs, last ten minutes, not banned), open (not banned), banned, '' = all */
+export interface SuspectsFilter {
+  state: '' | 'now' | 'open' | 'banned'
+  site: string
+  via: '' | 'cf' | 'direct'
+  q: string
+}
+
+export interface TrafficBanAllResp {
+  done: number
+  failed: number
+  /** why some were not banned (20 of them) */
+  refused: FirewallBulkResult[]
 }
 
 /** A connected Cloudflare account; `rules`: addresses it blocks for this panel. */
@@ -974,6 +994,10 @@ export interface NeverBan {
 
 export interface TrafficSuspectsResp {
   items: TrafficSuspect[]
+  total: number
+  /** addresses by state, under the rest of the filter */
+  counts: { now: number; open: number; banned: number; all: number }
+  sites: { name: string; domain: string; n: number }[]
   never: NeverBan[]
   /** banned addresses nginx refuses, as they come through Cloudflare */
   blocked: number

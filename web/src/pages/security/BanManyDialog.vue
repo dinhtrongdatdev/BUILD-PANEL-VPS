@@ -2,19 +2,21 @@
 import { computed, reactive, ref, useId, watch } from 'vue'
 import { api } from '../../api'
 import { errorMessage, isHandled } from '../../api/http'
-import type { FirewallBulkResp, FirewallBulkResult } from '../../api/types'
+import type { FirewallBulkResp, FirewallBulkResult, SuspectsFilter } from '../../api/types'
 import AlertBox from '../../components/ui/AlertBox.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import BaseModal from '../../components/ui/BaseModal.vue'
 import FormField from '../../components/ui/FormField.vue'
-import { duration } from '../../utils/format'
+import { duration, num } from '../../utils/format'
+import { toast } from '../../state/toast'
 import { BAN_HOURS_MAX, BAN_PRESETS, BAN_REASON_MAX, DEFAULT_BAN_REASON, bulkToast } from './attackers'
 
 // Bans the chosen addresses (one or many) on every port for a while. The
 // server refuses some (the caller's own address, an administrator's): when
 // none could be banned the dialog stays open and says why; otherwise it
-// emits `done` with the per-address results.
-const props = defineProps<{ open: boolean; ips: string[] }>()
+// emits `done` with the per-address results. `all`: every suspected address a
+// filter finds, instead of `ips`.
+const props = defineProps<{ open: boolean; ips: string[]; all?: { count: number; filter: SuspectsFilter } | null }>()
 const emit = defineEmits<{ close: []; done: [resp: FirewallBulkResp] }>()
 
 const form = reactive({ hours: 24, reason: DEFAULT_BAN_REASON })
@@ -29,7 +31,7 @@ watch(
   () => props.open,
   (open) => {
     if (!open) return
-    Object.assign(form, { hours: 24, reason: DEFAULT_BAN_REASON })
+    Object.assign(form, { hours: 24, reason: props.all ? 'tấn công website' : DEFAULT_BAN_REASON })
     hoursError.value = ''
     error.value = ''
     refused.value = []
@@ -37,13 +39,14 @@ watch(
   },
 )
 
-const one = computed(() => (props.ips.length === 1 ? props.ips[0] : ''))
-const title = computed(() => (one.value ? 'Chặn IP' : `Chặn ${props.ips.length} IP`))
+const one = computed(() => (!props.all && props.ips.length === 1 ? props.ips[0] : ''))
+const count = computed(() => num(props.all?.count ?? props.ips.length))
+const title = computed(() => (one.value ? 'Chặn IP' : `Chặn ${count.value} IP`))
 const validHours = computed(() => Number.isInteger(form.hours) && form.hours >= 1 && form.hours <= BAN_HOURS_MAX)
 const span = computed(() => (validHours.value ? duration(form.hours * 3600) : ''))
 
 async function submit(): Promise<void> {
-  if (busy.value || !props.ips.length) return
+  if (busy.value || (!props.ips.length && !props.all)) return
   error.value = ''
   refused.value = []
   hoursError.value = validHours.value ? '' : `Thời gian chặn từ 1 đến ${BAN_HOURS_MAX} giờ (1 năm).`
@@ -51,6 +54,16 @@ async function submit(): Promise<void> {
   busy.value = true
   try {
     const hours = form.hours
+    if (props.all) {
+      const a = await api.trafficBanAll(props.all.filter, hours, form.reason.trim())
+      if (a.done === 0) {
+        refused.value = a.refused
+        return
+      }
+      toast.success(`Đã chặn ${num(a.done)} IP${a.failed ? `; ${num(a.failed)} IP không chặn được` : ''}`)
+      emit('done', { done: a.done, results: a.refused })
+      return
+    }
     const r = await api.firewallBanMany({ ips: props.ips, hours, reason: form.reason.trim() })
     if (r.done === 0) {
       refused.value = r.results.filter((x) => !x.ok)
@@ -91,7 +104,11 @@ function close(): void {
         </template>
       </AlertBox>
 
-      <div class="field">
+      <p v-if="all" class="modal-text">
+        Chặn mọi IP mà bộ lọc đang tìm thấy, kể cả ở các trang khác. IP của bạn, của quản trị viên và trong danh sách không bao
+        giờ chặn được bỏ qua.
+      </p>
+      <div v-else class="field">
         <span :id="listId" class="field-label">{{ one ? 'Địa chỉ IP' : `${ips.length} địa chỉ IP` }}</span>
         <ul class="ip-list" :aria-labelledby="listId">
           <li v-for="ip in ips" :key="ip" class="chip mono">{{ ip }}</li>
@@ -151,8 +168,8 @@ function close(): void {
     </form>
     <template #footer>
       <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
-      <BaseButton variant="danger" :loading="busy" :disabled="!ips.length" @click="submit">
-        {{ one ? 'Chặn IP' : `Chặn ${ips.length} IP` }}
+      <BaseButton variant="danger" :loading="busy" :disabled="!ips.length && !all" @click="submit">
+        {{ one ? 'Chặn IP' : `Chặn ${count} IP` }}
       </BaseButton>
     </template>
   </BaseModal>

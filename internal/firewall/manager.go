@@ -305,6 +305,26 @@ func (m *Manager) Ban(ctx context.Context, addr netip.Addr, d time.Duration, sco
 	return err
 }
 
+// BanAll blocks many addresses for d on every port, in one change.
+func (m *Manager) BanAll(ctx context.Context, addrs []netip.Addr, d time.Duration) error {
+	if !m.Available() || len(addrs) == 0 || d < time.Second {
+		return nil
+	}
+	_, err := m.run.RunInput(ctx, renderBans(addrs, int(d.Seconds())), "nft", "-f", "-")
+	return err
+}
+
+// renderBans: an address that is there already keeps its old time when it is
+// added, so each is added (or it could not be deleted), deleted and added.
+func renderBans(addrs []netip.Addr, secs int) string {
+	var b strings.Builder
+	for _, a := range addrs {
+		el := fmt.Sprintf("element inet %s %s { %s", BanTable, banSet(a, ScopeAll), a)
+		fmt.Fprintf(&b, "add %s }\ndelete %s }\nadd %s timeout %ds }\n", el, el, el, secs)
+	}
+	return b.String()
+}
+
 // Unban removes addr from every ban set. A missing entry is not an error.
 func (m *Manager) Unban(ctx context.Context, addr netip.Addr) error {
 	if !m.Available() {

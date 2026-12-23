@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"vpanel/internal/health"
-	"vpanel/internal/rpc"
 	"vpanel/internal/traffic"
 	"vpanel/internal/validate"
 )
@@ -19,10 +18,10 @@ import (
 // decides what to do about it.
 
 const (
-	suspectsPerSite = 50   // looked at in one round
-	suspectsMax     = 5000 // rows kept
-	botLookups      = 5    // DNS questions in one round
-	suspectGap      = 3600 // seconds: after it, the same address starts afresh
+	suspectsPerSite = 1000   // kept in one round
+	suspectsMax     = 10_000 // rows kept
+	botLookups      = 5      // DNS questions in one round
+	suspectGap      = 3600   // seconds: after it, the same address starts afresh
 	focusShare      = 0.7
 	errorShare      = 0.5
 )
@@ -157,6 +156,14 @@ func (c *Core) notVisitors(ctx context.Context) func(ip string) bool {
 	}
 }
 
+// suspect is what one round found of an address.
+type suspect struct {
+	key, reason string
+	h           traffic.Heavy
+	level       int
+	ban         bool
+}
+
 // judgeTraffic looks for addresses that send far more than a visitor.
 func (c *Core) judgeTraffic(ctx context.Context) {
 	all, err := c.allSites(ctx)
@@ -164,6 +171,7 @@ func (c *Core) judgeTraffic(ctx context.Context) {
 		return
 	}
 	var skip func(string) bool
+	var banned map[string]bool
 	lookups := botLookups
 	for _, r := range all {
 		name := r.s.Name
@@ -173,14 +181,18 @@ func (c *Core) judgeTraffic(ctx context.Context) {
 			continue
 		}
 		if skip == nil {
-			skip = c.notVisitors(ctx)
+			skip, banned = c.notVisitors(ctx), c.bannedKeys(ctx)
 		}
 		rate := c.traffic.Rate(name)
 		// Before a day was learned, what is usual is a guess: only shown.
 		auto := u.Hours >= traffic.LearnedHours && c.siteGuard(ctx, name).Auto
-		for _, h := range heavy[:min(len(heavy), suspectsPerSite)] {
+		var found []suspect
+		for _, h := range heavy {
+			if len(found) == suspectsPerSite {
+				break
+			}
 			key := validate.KeyOf(h.IP)
-			if skip(h.IP) || c.isBanned(ctx, h.IP) || c.knownAdminKey(ctx, key) {
+			if banned[key] || skip(h.IP) || c.knownAdminKey(ctx, key) {
 				continue
 			}
 			doubt := false // it may be a search engine
@@ -198,31 +210,56 @@ func (c *Core) judgeTraffic(ctx context.Context) {
 				}
 				doubt = b == botUnknown
 			}
-			level, reason := judge(h, u, rate, limit, limitIP)
-			now := c.now().Unix()
-			if _, err := c.db.ExecContext(ctx,
-				`INSERT INTO traffic_suspects(site, ipkey, ip, proxied, first, last, peak, ip_limit, level, reason)
-				 SELECT ?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9
-				  WHERE (SELECT COUNT(*) FROM traffic_suspects) < ?10 OR EXISTS (SELECT 1 FROM traffic_suspects WHERE site = ?1 AND ipkey = ?2)
-				 ON CONFLICT(site, ipkey) DO UPDATE SET
-				   reason = CASE WHEN last < ?5 - ?11 OR excluded.level > level OR excluded.level = level AND excluded.peak >= peak THEN excluded.reason ELSE reason END,
-				   first = CASE WHEN last < ?5 - ?11 THEN ?5 ELSE first END,
-				   peak = CASE WHEN last < ?5 - ?11 THEN excluded.peak ELSE MAX(peak, excluded.peak) END,
-				   level = CASE WHEN last < ?5 - ?11 THEN excluded.level ELSE MAX(level, excluded.level) END,
-				   ip = excluded.ip, proxied = excluded.proxied, ip_limit = excluded.ip_limit, last = ?5`,
-				name, key, h.IP, h.Proxied, now, h.N, limitIP, level, validate.Clip(reason, 600), suspectsMax, suspectGap); err != nil {
-				c.log.Warn("suspected address not kept", "site", name, "err", err)
-				return
-			}
-			if auto && level == 2 && !doubt && surely(h, limitIP) {
-				domain := ""
-				if len(r.s.Domains) > 0 {
-					domain = r.s.Domains[0]
-				}
-				c.guardBan(ctx, name, domain, h.IP, reason)
+			s := suspect{key: key, h: h}
+			s.level, s.reason = judge(h, u, rate, limit, limitIP)
+			s.ban = auto && s.level == 2 && !doubt && surely(h, limitIP)
+			found = append(found, s)
+		}
+		if len(found) == 0 {
+			continue
+		}
+		if err := c.keepSuspects(ctx, name, limitIP, found); err != nil {
+			c.log.Warn("suspected addresses not kept", "site", name, "err", err)
+		}
+		domain := name
+		if len(r.s.Domains) > 0 {
+			domain = r.s.Domains[0]
+		}
+		for _, s := range found {
+			if s.ban {
+				c.guardBan(ctx, domain, s.h.IP, s.reason)
+				banned[s.key] = true // once, whatever else it goes to
 			}
 		}
 	}
+}
+
+// keepSuspects writes what a round found; the oldest make room.
+func (c *Core) keepSuspects(ctx context.Context, site string, limitIP int, found []suspect) error {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := c.now().Unix()
+	for _, s := range found {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO traffic_suspects(site, ipkey, ip, proxied, first, last, peak, ip_limit, level, reason)
+			 VALUES(?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9)
+			 ON CONFLICT(site, ipkey) DO UPDATE SET
+			   reason = CASE WHEN last < ?5 - ?10 OR excluded.level > level OR excluded.level = level AND excluded.peak >= peak THEN excluded.reason ELSE reason END,
+			   first = CASE WHEN last < ?5 - ?10 THEN ?5 ELSE first END,
+			   peak = CASE WHEN last < ?5 - ?10 THEN excluded.peak ELSE MAX(peak, excluded.peak) END,
+			   level = CASE WHEN last < ?5 - ?10 THEN excluded.level ELSE MAX(level, excluded.level) END,
+			   ip = excluded.ip, proxied = excluded.proxied, ip_limit = excluded.ip_limit, last = ?5`,
+			site, s.key, s.h.IP, s.h.Proxied, now, s.h.N, limitIP, s.level, validate.Clip(s.reason, 600), suspectGap); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM traffic_suspects WHERE last < (SELECT last FROM traffic_suspects ORDER BY last DESC LIMIT 1 OFFSET ?)`, suspectsMax); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // judge says how much an address looks like an attack (2 = there is more
@@ -270,36 +307,4 @@ func (c *Core) suspectsNow(ctx context.Context, site string) (n int, ip string, 
 		}
 	}
 	return n, ip, peak
-}
-
-func (c *Core) trafficSuspects(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*rpc.TrafficSuspectsResp, error) {
-	all, err := c.allSites(ctx)
-	if err != nil {
-		return nil, err
-	}
-	domain := map[string]string{}
-	for _, r := range all {
-		if len(r.s.Domains) > 0 {
-			domain[r.s.Name] = r.s.Domains[0]
-		}
-	}
-	out := &rpc.TrafficSuspectsResp{Items: []rpc.TrafficSuspect{}, Never: c.neverList(ctx)}
-	out.Blocked, out.BlockError = c.blocks.state()
-	banned, atCF := c.bannedKeys(ctx), c.atCloudflare(ctx)
-	rows, err := c.db.QueryContext(ctx, `SELECT site, ipkey, ip, proxied, first, last, peak, ip_limit, level, reason
-	   FROM traffic_suspects ORDER BY last DESC, peak DESC LIMIT 200`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var s rpc.TrafficSuspect
-		var key string
-		if err := rows.Scan(&s.Site, &key, &s.IP, &s.Proxied, &s.First, &s.Last, &s.Peak, &s.IPLimit, &s.Level, &s.Reason); err != nil {
-			return nil, err
-		}
-		s.Domain, s.Banned, s.AtCloudflare = domain[s.Site], banned[key], atCF[key]
-		out.Items = append(out.Items, s)
-	}
-	return out, rows.Err()
 }

@@ -264,7 +264,7 @@ func (c *Core) trafficNever(ctx context.Context, call *rpc.Call, req *rpc.Traffi
 	}
 	c.blocks.changed()
 	c.record(ctx, call, "firewall.never", fmt.Sprintf("%d mục", len(list)), fmt.Sprintf("gỡ chặn %d địa chỉ", lifted), true)
-	return c.trafficSuspects(ctx, call, &rpc.Empty{})
+	return c.trafficSuspects(ctx, call, &rpc.TrafficSuspectsReq{})
 }
 
 func (c *Core) suspectKeys(ctx context.Context) []string {

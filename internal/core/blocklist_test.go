@@ -63,7 +63,7 @@ func TestSuspectsAndBlocking(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.judgeTraffic(ctx)
-	r, err := c.trafficSuspects(ctx, call, &rpc.Empty{})
+	r, err := c.trafficSuspects(ctx, call, &rpc.TrafficSuspectsReq{})
 	if err != nil {
 		t.Fatal(err)
 	}

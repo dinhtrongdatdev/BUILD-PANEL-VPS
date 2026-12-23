@@ -171,7 +171,7 @@ func New(ctx context.Context, paths config.Paths, db *store.DB, log *slog.Logger
 	c.traffic, c.follow = traffic.NewTracker(), traffic.NewFollower()
 	c.blocks.kick = make(chan struct{}, 1)
 	c.push.kick = make(chan struct{}, 1)
-	c.guard.cap = rateCap{rate: 2, burst: 60}
+	c.guard.cap = rateCap{rate: 5, burst: 200}
 	c.rate.hits = map[string]*rateHit{}
 	c.php = phprt.New(run, dev)
 	c.pmaFiles = pma.New()
@@ -456,6 +456,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MTrafficSite, rpc.LevelSession, c.trafficSite)
 	rpc.Register(s, rpc.MTrafficAPIs, rpc.LevelSession, c.trafficAPIs)
 	rpc.Register(s, rpc.MTrafficSuspects, rpc.LevelSession, c.trafficSuspects)
+	rpc.Register(s, rpc.MTrafficBanAll, rpc.LevelElevated, c.trafficBanAll)
 	rpc.Register(s, rpc.MTrafficNever, rpc.LevelElevated, c.trafficNever)
 	rpc.Register(s, rpc.MTrafficGuard, rpc.LevelElevated, c.trafficGuard)
 	rpc.Register(s, rpc.MTrafficAttack, rpc.LevelElevated, c.trafficAttack)

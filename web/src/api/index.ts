@@ -79,6 +79,8 @@ import type {
   TrafficDetail,
   TrafficResp,
   TrafficSite,
+  SuspectsFilter,
+  TrafficBanAllResp,
   TrafficSuspectsResp,
   PythonInfo,
   RecoveryCodesResp,
@@ -201,7 +203,7 @@ function trafficSite<T extends TrafficSite>(s: T): T {
 }
 
 function trafficSuspects(r: TrafficSuspectsResp): TrafficSuspectsResp {
-  return { ...r, items: list(r.items), never: list(r.never) }
+  return { ...r, items: list(r.items).map((s) => ({ ...s, sites: list(s.sites) })), sites: list(r.sites), never: list(r.never) }
 }
 
 function cloudflareResp(r: CloudflareResp): CloudflareResp {
@@ -805,8 +807,11 @@ export const api = {
     const r = await get<TrafficDetail>('/api/traffic/site', { name, window }, opts)
     return { ...r, ...trafficSite(r), ip_list: list(r.ip_list), paths: list(r.paths), uas: list(r.uas) }
   },
-  trafficSuspects: async (opts?: RequestOptions): Promise<TrafficSuspectsResp> =>
-    trafficSuspects(await get<TrafficSuspectsResp>('/api/traffic/suspects', undefined, opts)),
+  trafficSuspects: async (p: SuspectsFilter & { limit: number; offset: number }, opts?: RequestOptions): Promise<TrafficSuspectsResp> =>
+    trafficSuspects(await get<TrafficSuspectsResp>('/api/traffic/suspects', { ...p }, opts)),
+  /** Needs 2FA. Bans every address the filter finds. */
+  trafficBanAll: (filter: SuspectsFilter, hours: number, reason: string) =>
+    post<TrafficBanAllResp>('/api/traffic/suspects/ban', { ...filter, hours, reason }),
   /** Needs 2FA. Replaces the list; bans of addresses on it are lifted. */
   trafficNever: async (items: NeverBan[]): Promise<TrafficSuspectsResp> =>
     trafficSuspects(await post<TrafficSuspectsResp>('/api/traffic/never', { items })),

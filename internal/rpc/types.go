@@ -563,6 +563,7 @@ type TrafficSite struct {
 
 const (
 	MTrafficSuspects = "Traffic.Suspects" // GET  /api/traffic/suspects
+	MTrafficBanAll   = "Traffic.BanAll"   // POST /api/traffic/suspects/ban (2FA re-check)
 	MTrafficNever    = "Traffic.Never"    // POST /api/traffic/never (2FA re-check)
 
 	MTrafficGuard  = "Traffic.Guard"  // POST /api/traffic/guard (2FA re-check)
@@ -592,6 +593,54 @@ type TrafficSuspect struct {
 	Banned  bool   `json:"banned"`
 	// Cloudflare refuses it, before it reaches the VPS.
 	AtCloudflare bool `json:"at_cloudflare"`
+	// Until: when its ban ends. Sites: domains it went to, the worst first
+	// (five); MoreSites: how many websites besides the first.
+	Until     int64    `json:"until"`
+	Sites     []string `json:"sites"`
+	MoreSites int      `json:"more_sites"`
+}
+
+// SuspectsFilter. State: now (clear signs, in the last ten minutes, not
+// banned), open (not banned), banned, "" = all. Via: cf, direct, "" = both.
+type SuspectsFilter struct {
+	State string `json:"state"`
+	Site  string `json:"site"`
+	Via   string `json:"via"`
+	Query string `json:"q"`
+}
+
+type TrafficSuspectsReq struct {
+	SuspectsFilter
+	Limit  int `json:"limit"` // 20
+	Offset int `json:"offset"`
+}
+
+// SuspectCounts are addresses by state, under the rest of the filter.
+type SuspectCounts struct {
+	Now    int `json:"now"`
+	Open   int `json:"open"`
+	Banned int `json:"banned"`
+	All    int `json:"all"`
+}
+
+type SuspectSite struct {
+	Name   string `json:"name"`
+	Domain string `json:"domain"`
+	N      int    `json:"n"`
+}
+
+// TrafficBanAllReq bans every address that fits the filter (3,000 at most).
+type TrafficBanAllReq struct {
+	SuspectsFilter
+	Hours  int    `json:"hours"`
+	Reason string `json:"reason"`
+}
+
+// TrafficBanAllResp. Refused: why some were not banned (20 of Failed).
+type TrafficBanAllResp struct {
+	Done    int         `json:"done"`
+	Failed  int         `json:"failed"`
+	Refused []BanResult `json:"refused"`
 }
 
 // NeverBan is an address or network that is never banned for what it sends.
@@ -600,11 +649,15 @@ type NeverBan struct {
 	Note string `json:"note"`
 }
 
-// TrafficSuspectsResp: the last week's, the newest first (200). Blocked: how
+// TrafficSuspectsResp: a page of the last week's, the most urgent first, of
+// Total. Sites: the websites that have any. Blocked: how
 // many banned addresses nginx refuses as they come through Cloudflare;
 // BlockError: why nginx did not take the list ("" = it did).
 type TrafficSuspectsResp struct {
 	Items      []TrafficSuspect `json:"items"`
+	Total      int              `json:"total"`
+	Counts     SuspectCounts    `json:"counts"`
+	Sites      []SuspectSite    `json:"sites"`
 	Never      []NeverBan       `json:"never"`
 	Blocked    int              `json:"blocked"`
 	BlockError string           `json:"block_error"`
