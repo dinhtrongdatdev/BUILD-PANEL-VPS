@@ -77,7 +77,7 @@ func TestProblems(t *testing.T) {
 		{"LOAD DATA LOCAL on", func(s *Snapshot) { s.MariaDB.LocalInfile = true }, "mdb:config", Warn},
 		{"project runs a shell", func(s *Snapshot) { s.Apps = []AppWatch{{Name: "shop", Strangers: []string{"sh"}}} }, "sec:app:shop", Crit},
 		{"project opens a backdoor", func(s *Snapshot) { s.Apps = []AppWatch{{Name: "shop", ExtraPorts: []string{"4444"}}} }, "sec:app:shop", Crit},
-		{"project binary swapped", func(s *Snapshot) { s.Apps = []AppWatch{{Name: "shop", BinaryChanged: true}} }, "sec:app:shop", Crit},
+		{"project binary swapped", func(s *Snapshot) { s.Apps = []AppWatch{{Name: "shop", BinaryChanged: "abc"}} }, "sec:app:shop", Crit},
 		{"project mines", func(s *Snapshot) { s.Apps = []AppWatch{{Name: "shop", Mining: []string{"1.2.3.4:3333"}}} }, "sec:app:shop", Crit},
 		{"project scans", func(s *Snapshot) { s.Apps = []AppWatch{{Name: "shop", Outbound: 500, OutboundIPs: 300}} }, "sec:app:shop", Warn},
 		{"project pinned at its CPU", func(s *Snapshot) { s.Apps = []AppWatch{{Name: "shop", CPUPct: 97}} }, "sec:app:shop", Warn},
@@ -290,5 +290,42 @@ func TestTrafficChecks(t *testing.T) {
 		return false
 	}() {
 		t.Error("a traffic check without nginx")
+	}
+}
+
+func TestSigns(t *testing.T) {
+	find := func(s Snapshot, key string) rpc.HealthCheck {
+		t.Helper()
+		for _, c := range Evaluate(s) {
+			if c.Key == key {
+				return c
+			}
+		}
+		t.Fatalf("no %s", key)
+		return rpc.HealthCheck{}
+	}
+	a := find(Snapshot{Apps: []AppWatch{{Name: "x", Strangers: []string{"sh"}, ExtraPorts: []string{"4444", "40001", "50002"}, Outbound: 400, OutboundIPs: 3}}}, "sec:app:x")
+	if got := strings.Join(Signs(a), " "); got != "run:sh port:4444 port:any outbound:" {
+		t.Errorf("project: %s", got)
+	}
+	p := find(Snapshot{PHPSites: []PHPWatch{{Site: "w", Domain: "w.vn", Mining: []string{"1.2.3.4:3333"}, Uploads: []string{"/a.php", "/b.php"}, UploadsAll: 5}}}, "sec:php:w")
+	if got := strings.Join(Signs(p), " "); got != "mining: upload:/a.php upload:/b.php uploads:5" {
+		t.Errorf("php: %s", got)
+	}
+	if got := Signs(rpc.HealthCheck{Title: "T"}); len(got) != 1 || got[0] != "T" {
+		t.Errorf("plain: %v", got)
+	}
+}
+
+func TestSiteDown(t *testing.T) {
+	level := map[string]string{}
+	for _, c := range Evaluate(Snapshot{SitesChecked: 3, Down: []SiteDown{{Site: "a", Domain: "a.vn", What: "lỗi 502", PHP: true}, {Site: "b", Domain: "b.vn", Project: "p", Off: true}}}) {
+		level[c.Key] = c.Level
+	}
+	if level["web:down:a"] != Crit || level["web:down:b"] != Info {
+		t.Errorf("%v", level)
+	}
+	if _, ok := level["web:down"]; ok {
+		t.Error("says all websites answer")
 	}
 }

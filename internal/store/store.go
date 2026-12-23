@@ -430,4 +430,10 @@ CREATE INDEX site_domains_site ON site_domains(site);
 	// alerted: the level last told to the administrator ("" = none,
 	// "closed" = its end too).
 	`ALTER TABLE incidents ADD COLUMN alerted TEXT NOT NULL DEFAULT '';`,
+	// signs: everything found during the incident (JSON list); fresh: one of
+	// them came up after the last message.
+	`
+ALTER TABLE incidents ADD COLUMN signs TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE incidents ADD COLUMN fresh INTEGER NOT NULL DEFAULT 0;
+`,
 }

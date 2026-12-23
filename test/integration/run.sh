@@ -905,7 +905,7 @@ expect "extensions too"                            'php.extension' "$audit"
 # ---------------------------------------------------------------------------
 step "A PHP website that gets hacked"
 health_has() { # health_has <text>: wait for the health page to show it (it re-checks every 30-60 s)
-  for _ in $(seq 1 25); do
+  for _ in $(seq 1 "${TRIES:-25}"); do
     H="$(papi GET /api/health 2>/dev/null)"
     grep -qF -- "$1" <<<"$H" && return 0
     sleep 5
@@ -921,6 +921,9 @@ vsh "systemd-run --quiet curl -s -m 200 -H 'Host: php-a.vpanel.test' 'http://127
 check  "a port it opens is reported"                health_has "mở port: 5566"
 expect "the incident is in the log"                 "\"key\":\"sec:php:$A\"" "$(papi GET '/api/health/incidents?limit=50')"
 vsh "rm -f $DA/door.php"
+# Its PHP stops: told by its service at once, by opening the website later on.
+vsh "systemctl stop vpanel-php-$A"
+check  "a website's PHP that stopped is reported"   health_has "\"key\":\"svc:php:$A\",\"group\":\"services\",\"where\":\"PHP của php-a.vpanel.test\",\"title\":\"Không chạy\""
 
 # ---------------------------------------------------------------------------
 step "A project that gets hacked"
@@ -956,6 +959,14 @@ check  "restarting from the panel accepts the new file" health_has '"key":"sec:a
 expect "the incident is in the log"                '"key":"sec:app:demo"' "$(papi GET '/api/health/incidents?limit=50')"
 vsh "cp /root/vpanel/testapp-v2 $D/server.new && mv -f $D/server.new $D/server"
 papi POST /api/projects/demo/action '{"action":"restart"}' >/dev/null
+
+# The website whose PHP was stopped above (each is opened every 5 minutes).
+TRIES=90 check "a website that does not answer is reported" health_has "\"key\":\"web:down:$A\""
+expect "with what it answers"                      '"value":"lỗi 502"' "$H"
+vsh "systemctl start vpanel-php-$A"
+site_back() { for _ in $(seq 1 30); do papi GET /api/health 2>/dev/null | grep -qF "\"key\":\"web:down:$A\"" || return 0; sleep 5; done; return 1; }
+check  "and no more once it answers again"         site_back
+absent "the panel's own visits are not counted as traffic" 'VPanel-Check' "$(papi GET "/api/traffic/site?name=$A&window=60")"
 
 # The project's port taken by something else, then by a leftover of itself.
 papi POST /api/projects/demo/action '{"action":"stop"}' >/dev/null

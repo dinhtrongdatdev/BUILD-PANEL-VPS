@@ -6,7 +6,9 @@ package health
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"vpanel/internal/rpc"
@@ -26,6 +28,29 @@ func Worse(a, b string) bool { return rank[a] > rank[b] }
 
 // Problem reports whether a level is worth an incident.
 func Problem(level string) bool { return rank[level] >= rank[Warn] }
+
+// Signs are what a check found, by name.
+func Signs(c rpc.HealthCheck) []string {
+	if len(c.Signs) > 0 {
+		return c.Signs
+	}
+	return []string{c.Title}
+}
+
+// portSigns names ports for Signs. Those Linux hands out by itself differ at
+// every start, so they are one sign.
+func portSigns(ports []string) []string {
+	var out []string
+	for _, p := range ports {
+		if n, err := strconv.Atoi(p); err == nil && n >= 32768 && n <= 60999 {
+			p = "any"
+		}
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
 
 // Disk is one mounted filesystem.
 type Disk struct {
@@ -129,6 +154,9 @@ type Snapshot struct {
 	// Paused websites; AlertsError is why the last alert was not sent.
 	Paused      []Paused
 	AlertsError string
+	// Down: websites that do not answer, of the SitesChecked opened lately.
+	Down         []SiteDown
+	SitesChecked int
 	// Cloudflare: websites that take visitors from Cloudflare only while
 	// some of their domains do not go through it.
 	Cloudflare []CloudflareWatch
@@ -203,7 +231,7 @@ func clockCheck(synced bool, cause string, byHTTPS bool) rpc.HealthCheck {
 // AppWatch is what a Go project was seen doing.
 type AppWatch struct {
 	Name          string
-	BinaryChanged bool     // its program file changed without going through the panel
+	BinaryChanged string   // its program file changed without going through the panel: the new file's hash
 	Strangers     []string // other programs running inside the project
 	ExtraPorts    []string // ports it listens on besides its own
 	// WrongPort: it does not listen on the port the panel gave it, but on
@@ -220,33 +248,45 @@ func appCheck(a AppWatch) rpc.HealthCheck {
 	c := rpc.HealthCheck{Key: "sec:app:" + a.Name, Group: "security", Where: "Project " + a.Name,
 		Title: "Không có dấu hiệu bất thường", Link: "/projects/" + a.Name}
 	var signs []string
-	if a.BinaryChanged {
+	name := func(kind string, of ...string) {
+		for _, x := range of {
+			c.Signs = append(c.Signs, kind+":"+x)
+		}
+	}
+	if a.BinaryChanged != "" {
 		c.Level = Crit
+		name("binary", a.BinaryChanged)
 		signs = append(signs, "file chạy bị thay đổi ngoài panel")
 	}
 	if len(a.Strangers) > 0 {
 		c.Level = Crit
+		name("run", a.Strangers...)
 		signs = append(signs, "đang chạy chương trình khác: "+strings.Join(a.Strangers, ", "))
 	}
 	if len(a.ExtraPorts) > 0 {
 		c.Level = Crit
+		name("port", portSigns(a.ExtraPorts)...)
 		signs = append(signs, "mở thêm port: "+strings.Join(a.ExtraPorts, ", "))
 	}
 	if len(a.Mining) > 0 {
 		c.Level = Crit
+		name("mining", "")
 		signs = append(signs, "kết nối tới port của pool đào coin: "+strings.Join(a.Mining, ", "))
 	}
 	wrong := len(a.WrongPort) > 0
 	if wrong {
 		c.Level = maxLevel(c.Level, Warn)
+		name("wrongport", portSigns(a.WrongPort)...)
 		signs = append(signs, fmt.Sprintf("nghe port %s thay vì port %d đã đặt cho project", strings.Join(a.WrongPort, ", "), a.ConfigPort))
 	}
 	if a.Outbound >= 300 || a.OutboundIPs >= 100 {
 		c.Level = maxLevel(c.Level, Warn)
+		name("outbound", "")
 		signs = append(signs, fmt.Sprintf("%d kết nối ra ngoài tới %d địa chỉ", a.Outbound, a.OutboundIPs))
 	}
 	if a.CPUPct >= 90 {
 		c.Level = maxLevel(c.Level, Warn)
+		name("cpu", "")
 		signs = append(signs, fmt.Sprintf("dùng %.0f%% CPU được phép suốt 10 phút", a.CPUPct))
 	}
 	if len(signs) == 0 {
@@ -288,24 +328,27 @@ func phpCheck(p PHPWatch) rpc.HealthCheck {
 	c := rpc.HealthCheck{Key: "sec:php:" + p.Site, Group: "security", Where: "Website " + p.Domain,
 		Title: "Không có dấu hiệu bất thường", Link: "/websites/" + p.Site}
 	var signs []string
-	sign := func(level, text string) {
+	sign := func(level, text, kind string, of ...string) {
+		for _, x := range of {
+			c.Signs = append(c.Signs, kind+":"+x)
+		}
 		c.Level = maxLevel(c.Level, level)
 		signs = append(signs, text)
 	}
 	if len(p.Strangers) > 0 {
-		sign(Crit, "đang chạy chương trình khác: "+strings.Join(p.Strangers, ", "))
+		sign(Crit, "đang chạy chương trình khác: "+strings.Join(p.Strangers, ", "), "run", p.Strangers...)
 	}
 	if len(p.Ports) > 0 {
-		sign(Crit, "mở port: "+strings.Join(p.Ports, ", "))
+		sign(Crit, "mở port: "+strings.Join(p.Ports, ", "), "port", portSigns(p.Ports)...)
 	}
 	if len(p.Mining) > 0 {
-		sign(Crit, "kết nối tới port của pool đào coin: "+strings.Join(p.Mining, ", "))
+		sign(Crit, "kết nối tới port của pool đào coin: "+strings.Join(p.Mining, ", "), "mining", "")
 	}
 	if p.MailIPs >= 10 {
-		sign(Warn, fmt.Sprintf("gửi thư thẳng tới %d máy chủ mail", p.MailIPs))
+		sign(Warn, fmt.Sprintf("gửi thư thẳng tới %d máy chủ mail", p.MailIPs), "mail", "")
 	}
 	if p.Outbound >= 300 || p.OutboundIPs >= 100 {
-		sign(Warn, fmt.Sprintf("%d kết nối ra ngoài tới %d địa chỉ", p.Outbound, p.OutboundIPs))
+		sign(Warn, fmt.Sprintf("%d kết nối ra ngoài tới %d địa chỉ", p.Outbound, p.OutboundIPs), "outbound", "")
 	}
 	running := len(signs) > 0
 	if len(p.Uploads) > 0 {
@@ -317,7 +360,10 @@ func phpCheck(p PHPWatch) rpc.HealthCheck {
 		if n := max(p.UploadsAll, len(p.Uploads)) - len(show); n > 0 {
 			text += fmt.Sprintf(" và %d file khác", n)
 		}
-		sign(Warn, text)
+		sign(Warn, text, "upload", p.Uploads...)
+		if p.UploadsAll > len(p.Uploads) { // not all are named: one more is news
+			c.Signs = append(c.Signs, fmt.Sprintf("uploads:%d", p.UploadsAll))
+		}
 	}
 	if len(signs) == 0 {
 		if p.Partial {
@@ -338,6 +384,34 @@ func phpCheck(p PHPWatch) rpc.HealthCheck {
 	}
 	c.Detail = "Có thể là việc website làm có chủ đích, nhưng cũng là dấu hiệu quen thuộc khi một website PHP bị hack: mở shell, đặt cửa hậu, đào coin, gửi thư rác, quét mạng."
 	c.Hint = "Xem Nhật ký của website. Nếu không phải do bạn: khôi phục code từ bản sao lưu sạch (đừng chỉ xóa file lạ), đổi mật khẩu database và các khóa trong code, cập nhật WordPress, plugin và theme."
+	return c
+}
+
+// SiteDown is a website that did not answer when it was opened, twice in a
+// row. Off: its project was stopped by the administrator.
+type SiteDown struct {
+	Site    string
+	Domain  string
+	What    string
+	Project string
+	PHP     bool
+	Off     bool
+}
+
+func downCheck(d SiteDown) rpc.HealthCheck {
+	c := rpc.HealthCheck{Key: "web:down:" + d.Site, Group: "web", Where: "Website " + d.Domain, Level: Crit,
+		Link: "/websites/" + d.Site, Title: "Website không hoạt động", Value: d.What,
+		Detail: "Panel mở trang chủ của website ngay trên VPS và không nhận được trang bình thường, hai lần liên tiếp. Khách vào cũng gặp lỗi này.",
+		Hint:   "Xem Nhật ký của website."}
+	switch {
+	case d.Off:
+		c.Level, c.Title = Info, "Website không hoạt động vì project đang tắt"
+		c.Hint = "Bấm Chạy trong trang của project " + d.Project + ", hoặc tạm dừng website để khách thấy trang thông báo."
+	case d.Project != "":
+		c.Hint = "Xem project " + d.Project + " có đang chạy không và nhật ký của nó; vừa cập nhật thì thử chạy lại bản cũ."
+	case d.PHP:
+		c.Hint = "Lỗi 500 là lỗi trong code: xem Nhật ký → Lỗi PHP, tắt plugin hoặc theme vừa cài. Lỗi 502, 504 là PHP đã dừng hoặc quá tải: bấm Khởi động lại PHP."
+	}
 	return c
 }
 
@@ -506,6 +580,13 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 			ch.Value = fmt.Sprintf("%d ngày", p.Days)
 		}
 		add(ch)
+	}
+	for _, d := range s.Down {
+		add(downCheck(d))
+	}
+	if s.SitesChecked > 0 && len(s.Down) == 0 {
+		add(rpc.HealthCheck{Key: "web:down", Group: "web", Where: "Mở thử website", Title: "Mọi website đều trả lời",
+			Value: fmt.Sprintf("%d website", s.SitesChecked), Link: "/websites"})
 	}
 	for _, w := range s.Cloudflare {
 		add(cloudflareCheck(w))

@@ -3,8 +3,10 @@ package core
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"strings"
@@ -33,9 +35,11 @@ const (
 	// every few minutes.
 	alertQuiet      = 30 * time.Minute
 	alertAgainAfter = 10 * time.Minute
-	alertRetry      = 2 * time.Minute
-	alertLines      = 15
-	alertClosed     = "closed" // incidents.alerted once its end was told
+	// A new sign during a problem already told: one message in this time.
+	alertMore   = 10 * time.Minute
+	alertRetry  = 2 * time.Minute
+	alertLines  = 15
+	alertClosed = "closed" // incidents.alerted once its end was told
 )
 
 // alertsConf is what is stored; the token and the password are sealed.
@@ -48,7 +52,8 @@ type alertsConf struct {
 // alertsState is how sending went last.
 type alertsState struct {
 	mu    sync.Mutex
-	runMu sync.Mutex // one look at a time
+	runMu sync.Mutex          // one look at a time
+	told  map[int64]time.Time // when each open incident was last told, under runMu
 	sent  int64
 	err   string
 	errAt time.Time
@@ -327,6 +332,9 @@ type alertRow struct {
 	id                                     int64
 	key, level, place, title, value, state string
 	started, ended                         int64
+	fresh                                  bool
+	signs                                  []string // all met during the incident
+	seen                                   openIncident
 }
 
 // runAlerts sends one message with everything that has to be told now.
@@ -344,7 +352,13 @@ func (c *Core) runAlerts(ctx context.Context) error {
 	if wait {
 		return nil
 	}
-	rows, err := c.db.QueryContext(ctx, `SELECT id, key, level, place, title, value, alerted, started, ended FROM incidents
+	c.mon.mu.Lock()
+	ready, open := c.mon.loaded, maps.Clone(c.mon.open)
+	c.mon.mu.Unlock()
+	if !ready {
+		return nil // nothing was checked yet since the panel started
+	}
+	rows, err := c.db.QueryContext(ctx, `SELECT id, key, level, place, title, value, alerted, started, ended, fresh, signs FROM incidents
 		WHERE ended = 0 OR (alerted <> '' AND alerted <> ?) ORDER BY id`, alertClosed)
 	if err != nil {
 		return err
@@ -352,10 +366,13 @@ func (c *Core) runAlerts(ctx context.Context) error {
 	var all []alertRow
 	for rows.Next() {
 		var r alertRow
-		if err := rows.Scan(&r.id, &r.key, &r.level, &r.place, &r.title, &r.value, &r.state, &r.started, &r.ended); err != nil {
+		var signs string
+		if err := rows.Scan(&r.id, &r.key, &r.level, &r.place, &r.title, &r.value, &r.state, &r.started, &r.ended, &r.fresh, &signs); err != nil {
 			rows.Close()
 			return err
 		}
+		_ = json.Unmarshal([]byte(signs), &r.signs)
+		r.seen = open[r.key]
 		all = append(all, r)
 	}
 	rows.Close()
@@ -366,12 +383,13 @@ func (c *Core) runAlerts(ctx context.Context) error {
 	for _, r := range all {
 		if r.ended > 0 {
 			mark[r.id] = alertClosed
-			if a.Resolved && !ignored.has(r.key, r.level) {
+			if a.Resolved && !ignored.has(r.key, r.level, r.signs) {
 				done = append(done, fmt.Sprintf("✅ %s: %s (kéo dài %s)", r.place, r.title, lasted(r.ended-r.started)))
 			}
 			continue
 		}
-		if ignored.has(r.key, r.level) || !health.Worse(r.level, orOK(r.state)) || (a.Level == health.Crit && r.level != health.Crit) {
+		more := r.fresh && r.state != "" && now.Sub(c.alerts.told[r.id]) >= alertMore
+		if (r.seen.id == r.id && ignored.has(r.key, r.seen.nowLvl, r.seen.now)) || (!health.Worse(r.level, orOK(r.state)) && !more) || (a.Level == health.Crit && r.level != health.Crit) {
 			continue
 		}
 		age := now.Sub(time.Unix(r.started, 0))
@@ -423,9 +441,17 @@ func (c *Core) runAlerts(ctx context.Context) error {
 	if boot {
 		c.keepBoot(ctx)
 	}
+	if c.alerts.told == nil {
+		c.alerts.told = map[int64]time.Time{}
+	}
+	for id, state := range mark {
+		if c.alerts.told[id] = now; state == alertClosed {
+			delete(c.alerts.told, id)
+		}
+	}
 	return c.db.Tx(ctx, func(tx *sql.Tx) error {
 		for id, state := range mark {
-			if _, err := tx.ExecContext(ctx, "UPDATE incidents SET alerted = ? WHERE id = ?", state, id); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE incidents SET alerted = ?, fresh = 0 WHERE id = ?", state, id); err != nil {
 				return err
 			}
 		}

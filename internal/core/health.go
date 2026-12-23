@@ -3,9 +3,11 @@ package core
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 	"vpanel/internal/health"
 	"vpanel/internal/mariadb"
 	"vpanel/internal/nginx"
+	"vpanel/internal/phprt"
 	"vpanel/internal/rpc"
 	"vpanel/internal/sysinfo"
 	"vpanel/internal/validate"
@@ -51,6 +54,9 @@ type openIncident struct {
 	id      int64
 	level   string
 	started int64
+	signs   []string // all met during the incident
+	now     []string // at the last check
+	nowLvl  string
 }
 
 type monitor struct {
@@ -194,6 +200,13 @@ func (c *Core) watchedUnits(ctx context.Context) []watchedUnit {
 			us = append(us, watchedUnit{"app:" + p.s.Name, goapp.UnitName(p.s.Name), "Project " + p.s.Name, "/projects/" + p.s.Name, false})
 		}
 	}
+	if all, err := c.allSites(ctx); err == nil {
+		for _, r := range all {
+			if r.s.Kind == nginx.KindPHP && c.sitePaused(ctx, r.s.Name) == 0 {
+				us = append(us, watchedUnit{"svc:php:" + r.s.Name, phprt.UnitName(r.s.Name), "PHP của " + r.s.Domains[0], "/websites/" + r.s.Name, false})
+			}
+		}
+	}
 	return us
 }
 
@@ -268,6 +281,7 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 				DaysLeft: float64(r.cert.NotAfter-now.Unix()) / 86400, LastError: r.cert.LastError})
 		}
 		s.Cloudflare = c.cloudflareWatch(sites)
+		s.Down, s.SitesChecked = c.sitesDown(ctx, sites)
 	}
 	s.Tasks = c.taskWatch(ctx, now)
 	s.AlertsError = c.alertsError()
@@ -338,6 +352,11 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 		for k := range m.restarts {
 			if !alive[k] {
 				delete(m.restarts, k)
+			}
+		}
+		for i, d := range s.Down {
+			if st, ok := states[goapp.UnitName(d.Project)]; ok && d.Project != "" {
+				s.Down[i].Off = unitState(st) == "stopped" && !strings.HasPrefix(st["UnitFileState"], "enabled")
 			}
 		}
 		s.Apps = c.watchApps(ctx, now, states, ov.Host.Cores)
@@ -477,14 +496,15 @@ func (c *Core) trackIncidents(ctx context.Context, checks []rpc.HealthCheck, now
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.loaded {
-		rows, err := c.db.QueryContext(ctx, "SELECT id, key, level, started FROM incidents WHERE ended = 0")
+		rows, err := c.db.QueryContext(ctx, "SELECT id, key, level, started, signs FROM incidents WHERE ended = 0")
 		if err != nil {
 			return
 		}
 		for rows.Next() {
 			var o openIncident
-			var key string
-			if rows.Scan(&o.id, &key, &o.level, &o.started) == nil {
+			var key, signs string
+			if rows.Scan(&o.id, &key, &o.level, &o.started, &signs) == nil {
+				_ = json.Unmarshal([]byte(signs), &o.signs)
 				m.open[key] = o
 			}
 		}
@@ -501,18 +521,29 @@ func (c *Core) trackIncidents(ctx context.Context, checks []rpc.HealthCheck, now
 		delete(m.okRuns, ch.Key)
 		if o, ok := m.open[ch.Key]; ok {
 			ch.Since = o.started
-			if health.Worse(ch.Level, o.level) {
-				if _, err := c.db.ExecContext(ctx, "UPDATE incidents SET level = ?, title = ?, value = ? WHERE id = ?",
-					ch.Level, ch.Title, ch.Value, o.id); err == nil {
-					o.level = ch.Level
-					m.open[ch.Key] = o
+			signs := slices.Clone(o.signs)
+			for _, s := range health.Signs(*ch) {
+				if !slices.Contains(signs, s) && len(signs) < 500 {
+					signs = append(signs, s)
 				}
 			}
+			worse, more := health.Worse(ch.Level, o.level), len(signs) > len(o.signs)
+			if worse || (more && ch.Level == o.level) {
+				b, _ := json.Marshal(signs)
+				if _, err := c.db.ExecContext(ctx, "UPDATE incidents SET level = ?, title = ?, value = ?, signs = ?, fresh = 1 WHERE id = ?",
+					ch.Level, ch.Title, ch.Value, string(b), o.id); err == nil {
+					o.level, o.signs = ch.Level, signs
+				}
+			}
+			o.now, o.nowLvl = health.Signs(*ch), ch.Level
+			m.open[ch.Key] = o
 			continue
 		}
+		signs := health.Signs(*ch)
+		b, _ := json.Marshal(signs)
 		res, err := c.db.ExecContext(ctx,
-			"INSERT INTO incidents(key, level, place, title, value, started) VALUES(?, ?, ?, ?, ?, ?)",
-			ch.Key, ch.Level, ch.Where, ch.Title, ch.Value, now.Unix())
+			"INSERT INTO incidents(key, level, place, title, value, started, signs) VALUES(?, ?, ?, ?, ?, ?, ?)",
+			ch.Key, ch.Level, ch.Where, ch.Title, ch.Value, now.Unix(), string(b))
 		if err != nil {
 			if ctx.Err() == nil {
 				c.log.Warn("record incident failed", "err", err)
@@ -520,7 +551,7 @@ func (c *Core) trackIncidents(ctx context.Context, checks []rpc.HealthCheck, now
 			continue
 		}
 		id, _ := res.LastInsertId()
-		m.open[ch.Key] = openIncident{id: id, level: ch.Level, started: now.Unix()}
+		m.open[ch.Key] = openIncident{id: id, level: ch.Level, started: now.Unix(), signs: signs, now: signs, nowLvl: ch.Level}
 		ch.Since = now.Unix()
 		c.log.Warn("health problem", "where", ch.Where, "title", ch.Title, "value", ch.Value, "level", ch.Level)
 	}

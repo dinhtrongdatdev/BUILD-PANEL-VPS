@@ -119,6 +119,43 @@ func TestAlerts(t *testing.T) {
 	at(25 * time.Hour)
 	run(1, "no longer ignored")
 
+	// What was not known when it was ignored is told; so is its end.
+	x := func(level string, signs ...string) {
+		t.Helper()
+		cs := []rpc.HealthCheck{{Key: "sec:x", Where: "Y", Title: "S", Value: strings.Join(signs, " "), Level: level, Signs: signs}}
+		c.trackIncidents(ctx, cs, h.now)
+		c.mon.last = &rpc.HealthResp{Checks: cs}
+	}
+	c.trackIncidents(ctx, nil, h.now)
+	c.trackIncidents(ctx, nil, h.now)
+	run(1, "the end of the one before")
+	x("crit", "run:gs")
+	run(1, "a sign")
+	if _, err := c.healthIgnore(ctx, call, &rpc.HealthIgnoreReq{Keys: []string{"sec:x"}, On: true}); err != nil {
+		t.Fatal(err)
+	}
+	at(time.Hour)
+	x("crit", "run:gs")
+	run(0, "the ignored sign")
+	x("crit", "run:gs", "mining:")
+	if s := run(1, "a new sign beside the ignored one"); !strings.Contains(s, "mining:") {
+		t.Fatal(s)
+	}
+	x("crit", "run:gs", "mining:", "port:4444")
+	run(0, "one more, minutes later")
+	at(alertMore)
+	run(1, "told in its turn")
+	run(0, "told already")
+	x("crit", "run:gs")
+	at(alertMore)
+	x("crit", "run:gs", "mining:")
+	run(0, "a sign that comes and goes")
+	x("ok")
+	x("ok")
+	if s := run(1, "the end of what was told"); !strings.Contains(s, "✅ Y") {
+		t.Fatal(s)
+	}
+
 	// A restart of the server.
 	os.WriteFile(bootIDPath, []byte("two\n"), 0o600)
 	if s := run(1, "restart"); !strings.Contains(s, "khởi động lại") {
@@ -163,6 +200,11 @@ func TestHealthIgnore(t *testing.T) {
 	}
 	if !flagged("warn") || flagged("crit") || flagged("ok") {
 		t.Fatal("a warning is ignored, not what is worse")
+	}
+	more := check("warn")
+	more[0].Signs = []string{"T", "mining:"}
+	if c.markIgnored(ctx, more, h.now); more[0].Ignored {
+		t.Fatal("a new sign is hidden by the ignored one")
 	}
 	if _, err := c.healthIgnore(ctx, call, &rpc.HealthIgnoreReq{Keys: []string{"k"}}); err != nil || flagged("warn") {
 		t.Fatalf("watched again: %v", err)

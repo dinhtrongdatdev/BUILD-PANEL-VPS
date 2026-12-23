@@ -18,7 +18,7 @@ type PHPScan struct {
 
 const (
 	phpScanNodes = 300_000 // entries looked at in one scan
-	phpScanKeep  = 20
+	phpScanKeep  = 200
 	phpScanHead  = 64 << 10
 )
 

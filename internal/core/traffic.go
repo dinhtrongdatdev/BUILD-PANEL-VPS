@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"math"
+	"strings"
 	"time"
 
 	"vpanel/internal/health"
@@ -84,7 +85,7 @@ func (c *Core) readTraffic(ctx context.Context, tidy bool) {
 		p := nginx.AccessLog(name)
 		files[p] = true
 		_ = c.follow.Read(p, func(line string) {
-			if e, ok := traffic.Parse(line); ok {
+			if e, ok := traffic.Parse(line); ok && !(e.IP == "127.0.0.1" && strings.HasPrefix(e.UA, siteCheckUA)) {
 				c.traffic.Add(name, e)
 			}
 		})

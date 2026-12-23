@@ -115,6 +115,7 @@ type Core struct {
 	uploads uploadScans
 	cf      cfWatch
 	alerts  alertsState
+	sites   siteChecks
 }
 
 // NewRunner returns the command runner with every program the core may start.
@@ -332,6 +333,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	go c.stopPausedPHP(ctx)
 	go c.watchHealth(ctx)
 	go c.watchAlerts(ctx)
+	go c.watchSites(ctx)
 	go c.watchUploads(ctx)
 	go c.watchClock(ctx)
 	go c.watchUpdates(ctx)

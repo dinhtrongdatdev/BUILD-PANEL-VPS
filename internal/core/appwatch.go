@@ -61,34 +61,34 @@ func (c *Core) recordBinary(ctx context.Context, s rpc.ProjectSettings) {
 
 // binaryChanged compares the program file with what was recorded (a file
 // with the same size and time is not hashed again). The first look records
-// it.
-func (c *Core) binaryChanged(ctx context.Context, s rpc.ProjectSettings) bool {
+// it. "" = it is the same; else the start of the new file's hash.
+func (c *Core) binaryChanged(ctx context.Context, s rpc.ProjectSettings) string {
 	if s.Runtime != goapp.RuntimeGo {
-		return false // its code is read-only while it runs
+		return "" // its code is read-only while it runs
 	}
 	var rec binRecord
 	found, _ := c.db.SettingJSON(ctx, binKey(s.Name), &rec)
 	p := c.apps.ExecPath(s.Exec)
 	fi, err := os.Stat(p)
 	if err != nil {
-		return false // no program file: the unit check reports it
+		return "" // no program file: the unit check reports it
 	}
 	if !found {
 		c.recordBinary(ctx, s)
-		return false
+		return ""
 	}
 	if fi.Size() == rec.Size && fi.ModTime().UnixNano() == rec.MTime {
-		return false
+		return ""
 	}
 	now, err := hashFile(p)
 	if err != nil {
-		return false
+		return ""
 	}
 	if now.Hash == rec.Hash { // touched, not changed
 		_ = c.db.SetSettingJSON(ctx, binKey(s.Name), now)
-		return false
+		return ""
 	}
-	return true
+	return now.Hash[:16]
 }
 
 // ownProgram tells whether a program file is the project's own: its Go

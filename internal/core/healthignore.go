@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,20 +14,30 @@ import (
 
 // Ignored problems: known to the administrator, so they stay out of the
 // counts, the dashboard and the alerts. One that gets worse than it was when
-// it was ignored is shown again.
+// it was ignored, or shows a sign it did not have then, is shown again: a
+// plugin's PHP file in the upload folder must not hide a miner.
 
 const keyIgnored = "health.ignored"
 
 type ignoredCheck struct {
-	Level string `json:"level"`
-	Until int64  `json:"until"` // 0 = until it is watched again
+	Level string   `json:"level"`
+	Until int64    `json:"until"` // 0 = until it is watched again
+	Signs []string `json:"signs"`
 }
 
 type ignoredSet map[string]ignoredCheck
 
-func (s ignoredSet) has(key, level string) bool {
+func (s ignoredSet) has(key, level string, signs []string) bool {
 	x, ok := s[key]
-	return ok && !health.Worse(level, x.Level)
+	if !ok || health.Worse(level, x.Level) {
+		return false
+	}
+	for _, sign := range signs {
+		if !slices.Contains(x.Signs, sign) {
+			return false
+		}
+	}
+	return true
 }
 
 // ignoredChecks are the ones still in force.
@@ -46,7 +57,7 @@ func (c *Core) markIgnored(ctx context.Context, checks []rpc.HealthCheck, now ti
 	s := c.ignoredChecks(ctx, now)
 	for i := range checks {
 		ch := &checks[i]
-		if health.Problem(ch.Level) && s.has(ch.Key, ch.Level) {
+		if health.Problem(ch.Level) && s.has(ch.Key, ch.Level, health.Signs(*ch)) {
 			ch.Ignored, ch.IgnoredUntil = true, s[ch.Key].Until
 		}
 	}
@@ -78,7 +89,7 @@ func (c *Core) healthIgnore(ctx context.Context, call *rpc.Call, req *rpc.Health
 		}
 		for _, ch := range last.Checks {
 			if ch.Key == k && health.Problem(ch.Level) {
-				x := ignoredCheck{Level: ch.Level}
+				x := ignoredCheck{Level: ch.Level, Signs: health.Signs(ch)}
 				if req.Hours > 0 {
 					x.Until = now.Add(time.Duration(req.Hours) * time.Hour).Unix()
 				}

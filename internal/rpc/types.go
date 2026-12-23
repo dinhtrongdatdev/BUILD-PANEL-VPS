@@ -1339,6 +1339,9 @@ type HealthCheck struct {
 	// Ignored: the administrator knows of it (IgnoredUntil: 0 = for good).
 	Ignored      bool  `json:"ignored,omitempty"`
 	IgnoredUntil int64 `json:"ignored_until,omitempty"`
+	// Signs name each thing found when a check covers several, so that a
+	// new one is noticed beside a known one (nil = the title is the sign).
+	Signs []string `json:"-"`
 }
 
 // Attacker is one address that failed to sign in or probed the panel.

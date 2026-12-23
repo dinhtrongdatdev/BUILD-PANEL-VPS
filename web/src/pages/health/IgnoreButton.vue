@@ -40,7 +40,7 @@ async function pick(id: Choice): Promise<void> {
   busy.value = true
   try {
     await api.healthIgnore(props.checks.map((c) => c.key), true, Number(id))
-    toast.success('Đã bỏ qua. Vấn đề nặng lên thì vẫn hiện lại')
+    toast.success('Đã bỏ qua. Nặng lên hoặc có dấu hiệu mới thì vẫn hiện lại')
     emit('changed')
   } catch (e) {
     toastError(e)
