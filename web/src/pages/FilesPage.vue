@@ -54,8 +54,8 @@ import { useLabel } from './files/labels'
 import FileIcon from './files/FileIcon.vue'
 import ImageViewer from './files/ImageViewer.vue'
 import { shortTime } from './files/times'
-import UploadQueue from './files/UploadQueue.vue'
-import { enqueue, uploadDone } from './files/uploads'
+import UploadDialog from './files/UploadDialog.vue'
+import { droppedFiles, enqueue, uploadDone } from './files/uploads'
 import { fileView, PAGE_SIZES, pageSize, VIEWS } from './files/view'
 import { ensureProjectDefaults, projectDefaults } from './projects/shared'
 
@@ -540,20 +540,12 @@ function onDragLeave(): void {
 function onDrop(e: DragEvent): void {
   dragDepth = 0
   dropping.value = false
-  const dt = e.dataTransfer
-  if (!dt) return
-  // folders cannot be read as files: leave them out and say so
-  const files: File[] = []
-  let folders = 0
-  for (const item of Array.from(dt.items)) {
-    if (item.kind !== 'file') continue
-    if (item.webkitGetAsEntry?.()?.isDirectory) {
-      folders++
-      continue
-    }
-    const file = item.getAsFile()
-    if (file) files.push(file)
-  }
+  if (e.dataTransfer) uploadDropped(e.dataTransfer)
+}
+
+/** On the list, or on the upload dialog over it. */
+function uploadDropped(dt: DataTransfer): void {
+  const { files, folders } = droppedFiles(dt)
   if (folders) toast.info('Chưa tải được cả thư mục: hãy nén thành .zip, tải lên rồi “Giải nén”.')
   if (files.length) setPage(0)
   enqueue(path.value, files)
@@ -1004,7 +996,7 @@ watch(
       </BaseButton>
     </PageHeader>
 
-    <UploadQueue />
+    <UploadDialog @add="picker?.click()" @drop="uploadDropped" @extract="startArchive('extract', [$event])" />
 
     <section
       class="card fcard"
