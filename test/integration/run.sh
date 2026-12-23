@@ -756,12 +756,12 @@ refute "its token is not readable in the database" vsh 'grep -qa cfut_aaaa /var/
 cfv 203.0.113.50 / >/dev/null
 papi POST /api/firewall/ban-many '{"ips":["203.0.113.50"],"hours":1,"reason":"test"}' >/dev/null
 for _ in $(seq 1 25); do C="$(papi GET /api/cloudflare)"; [[ "$C" == *'"rules":1'* ]] && break; sleep 2; done
-expect "a ban reaches Cloudflare"                  '"rules":1,"error":""' "$C"
+expect "a ban reaches Cloudflare"                  '"rules":1,"levels":true,"error":""' "$C"
 expect "by its API"                                '2' "$(vsh 'grep -c "POST /zones/z1/firewall/access_rules/rules" /var/log/nginx/cf-test.log')"
 expect "the suspect shows it"                      '"at_cloudflare":true' "$(papi GET /api/traffic/suspects)"
 papi POST /api/firewall/unban '{"ip":"203.0.113.50"}' >/dev/null
 for _ in $(seq 1 25); do C="$(papi GET /api/cloudflare)"; [[ "$C" == *'"rules":0'* ]] && break; sleep 2; done
-expect "lifting it takes the rule back"            '"rules":0,"error":""' "$C"
+expect "lifting it takes the rule back"            '"rules":0,"levels":true,"error":""' "$C"
 expect "by its API too"                            '2' "$(vsh 'grep -c "DELETE /zones/z1/firewall/access_rules/rules/r1" /var/log/nginx/cf-test.log')"
 # What a website does by itself when attacked, and Under Attack mode.
 expect "bans by itself is switched on"             '{}' "$(papi POST /api/traffic/guard '{"names":["site-vpanel-test"],"auto":true,"attack":true}')"
