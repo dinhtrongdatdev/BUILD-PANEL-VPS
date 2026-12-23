@@ -541,7 +541,7 @@ for i in 1 2 3; do slow "u$i@x.vn" >/dev/null; done
 sleep 1
 papi elevate >/dev/null
 Q="$(papi GET '/api/mariadb/slow?hours=1')"
-expect "slow queries are put together"             '"text":"SELECT COUNT(*) FROM orders WHERE email = ? AND state > ?","count":3' "$Q"
+expect "slow queries are put together"             '"text":"SELECT COUNT(*) FROM orders WHERE email = ? AND state \u003e ?","count":3' "$Q"
 absent "without the values in them"                "u2@x.vn" "$Q"
 expect "with the index that would help"            '"table":"orders","table_rows":' "$Q"
 expect "and its columns"                           '"columns":["email","state"]' "$Q"
@@ -733,7 +733,7 @@ rule /api/pay '"level":""' >/dev/null
 refute "without levels nothing is left in nginx"   vsh 'grep -qE "limit_(conn|req)" /etc/nginx/vpanel/app.conf'
 # The answer of one API kept for a while. The panel asks for it itself and
 # tells whether nginx keeps it.
-count() { vsh "for i in \$(seq 1 $1); do curl -s -m 5 $2 -H 'Host: app.vpanel.test' http://127.0.0.1/api/count; done | sort -u | wc -l" | tr -d '\r '; }
+count() { vsh "for i in \$(seq 1 $1); do curl -s -m 5 ${2:-} -H 'Host: app.vpanel.test' http://127.0.0.1/api/count; done | sort -u | wc -l" | tr -d '\r '; }
 expect "the answer of an API is kept"              '"kept":"yes"' "$(rule /api/count '"level":"","cache_sec":60')"
 expect "ten visitors get the same one"             "1" "$(count 10)"
 expect "someone signed in never does"              "5" "$(count 5 "-H 'Cookie: session=abc'")"
