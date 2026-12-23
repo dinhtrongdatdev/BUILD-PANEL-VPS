@@ -158,11 +158,31 @@ func writeFile(p string, data []byte) error {
 	return os.Rename(tmp, p)
 }
 
+// makeCacheDir makes the folder of the websites' caches. nginx's workers
+// (www-data) must get through; the core's umask is 077.
+func makeCacheDir() error {
+	if err := os.MkdirAll(CacheDir, 0o755); err != nil {
+		return err
+	}
+	for _, d := range []string{filepath.Dir(CacheDir), CacheDir} {
+		_ = os.Chmod(d, 0o755)
+	}
+	return nil
+}
+
 // Apply writes files ("" deletes one), checks the configuration and reloads
 // nginx. On any failure every file is put back and the error says why.
 func (m *Manager) Apply(ctx context.Context, files map[string]string) error {
 	if m.Dry {
 		return nil
+	}
+	for _, content := range files {
+		if strings.Contains(content, CacheDir) {
+			if err := makeCacheDir(); err != nil {
+				return err
+			}
+			break
+		}
 	}
 	var saved []fileState
 	restore := func() {

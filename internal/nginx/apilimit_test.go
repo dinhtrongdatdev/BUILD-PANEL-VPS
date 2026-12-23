@@ -64,7 +64,7 @@ func TestRenderAPIRules(t *testing.T) {
 		t.Errorf("%d× limit_req_status %v", strings.Count(out, "limit_req_status"), err)
 	}
 	s.APIRules, s.OthersMax = nil, 0
-	if out, _ = RenderSite(s, Options{}); strings.Contains(out, "vpanel_a") {
+	if out, _ = RenderSite(s, Options{}); strings.Contains(out, "$"+apiVar(name)+"_r") || strings.Contains(out, "limit_conn") {
 		t.Error("left behind")
 	}
 	for _, bad := range [][]APIRule{{{Path: "/x"}}, {{Path: "/x", First: true}}, {{Path: "/x", PerMin: 1}, {Path: "/x/", PerMin: 2}}, make([]APIRule, 21)} {

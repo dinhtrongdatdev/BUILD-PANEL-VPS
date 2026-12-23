@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -119,7 +120,7 @@ func (c *Core) viewWith(s rpc.ProjectSettings, created int64, full bool, st rpc.
 		// holds the port it should have.
 		p.Status.ListenPorts = listenPorts(goapp.UnitName(s.Name))
 		var others []string
-		for _, h := range c.portHolders(s) {
+		for _, h := range c.copyHolders(s) {
 			others = append(others, describeHolder(h))
 		}
 		p.Status.PortBusy = strings.Join(others, "; ")
@@ -165,6 +166,9 @@ func (c *Core) checkConflicts(ctx context.Context, s rpc.ProjectSettings) error 
 	if v, ok, _ := c.db.Setting(ctx, store.KeyPanelPort); ok && v == strconv.Itoa(s.Port) {
 		return rpc.Invalid("Port này đang là port của panel")
 	}
+	if slices.Contains(s.CopyPorts, s.Port) {
+		return rpc.Invalid("Port " + strconv.Itoa(s.Port) + " đang do một bản khác của project này dùng")
+	}
 	all, err := c.allProjects(ctx)
 	if err != nil {
 		return err
@@ -173,7 +177,7 @@ func (c *Core) checkConflicts(ctx context.Context, s rpc.ProjectSettings) error 
 		if o.s.Name == s.Name {
 			continue
 		}
-		if o.s.Port == s.Port {
+		if slices.Contains(goapp.Ports(o.s), s.Port) {
 			return rpc.Invalid("Port " + strconv.Itoa(s.Port) + " đã được project " + o.s.Name + " dùng")
 		}
 		if o.s.Dir != "" && (goapp.Contains(o.s.Dir, s.Dir) || goapp.Contains(s.Dir, o.s.Dir)) {
@@ -200,7 +204,9 @@ func (c *Core) projectsList(ctx context.Context, _ *rpc.Call, req *rpc.ProjectLi
 	var shown []projectRow
 	var settings []rpc.ProjectSettings
 	for _, r := range all {
-		used[r.s.Port] = true
+		for _, p := range goapp.Ports(r.s) {
+			used[p] = true
+		}
 		if req.Runtime == "all" || r.s.Runtime == req.Runtime {
 			shown, settings = append(shown, r), append(settings, r.s)
 		}
@@ -268,6 +274,7 @@ func describe(s rpc.ProjectSettings) string {
 func (c *Core) projectsCreate(ctx context.Context, call *rpc.Call, req *rpc.ProjectSettings) (*rpc.Project, error) {
 	c.projMu.Lock()
 	defer c.projMu.Unlock()
+	req.CopyPorts, req.Sticky = nil, false // projectsCopies sets them
 	if err := goapp.Validate(req, c.cores()); err != nil {
 		return nil, rpc.Invalid(err.Error())
 	}
@@ -308,8 +315,12 @@ func (c *Core) projectsUpdate(ctx context.Context, call *rpc.Call, req *rpc.Proj
 	if err != nil {
 		return nil, err
 	}
+	req.CopyPorts, req.Sticky = prev.CopyPorts, prev.Sticky
 	if err := goapp.Validate(req, c.cores()); err != nil {
 		return nil, rpc.Invalid(err.Error())
+	}
+	if why := goapp.CanCopy(*req); why != "" && len(req.CopyPorts) > 0 {
+		return nil, rpc.Invalid("Project đang chạy nhiều bản: đưa về 1 bản trước. " + why)
 	}
 	if err := c.checkConflicts(ctx, *req); err != nil {
 		return nil, err
@@ -331,7 +342,7 @@ func (c *Core) projectsUpdate(ctx context.Context, call *rpc.Call, req *rpc.Proj
 	c.record(ctx, call, "project.update", req.Name, describe(*req), true)
 	c.recordBinary(ctx, *req)
 	if prev.Port != req.Port {
-		c.reapplyProjectSites(ctx, req.Name)
+		_ = c.reapplyProjectSites(ctx, req.Name)
 	}
 	p := c.view(ctx, *req, created, true)
 	return &p, nil
@@ -398,10 +409,11 @@ func (c *Core) projectsAction(ctx context.Context, call *rpc.Call, req *rpc.Proj
 }
 
 func (c *Core) projectsLogs(ctx context.Context, _ *rpc.Call, req *rpc.ProjectLogsReq) (*rpc.ProjectLogsResp, error) {
-	if _, _, err := c.loadProject(ctx, req.Name); err != nil {
+	s, _, err := c.loadProject(ctx, req.Name)
+	if err != nil {
 		return nil, err
 	}
-	entries, cursor, err := c.apps.Logs(ctx, req.Name, req.Lines, req.After)
+	entries, cursor, err := c.apps.Logs(ctx, s, req.Lines, req.After)
 	if err != nil {
 		return nil, projectFail(err)
 	}

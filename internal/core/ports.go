@@ -53,15 +53,23 @@ func describeHolder(h procwatch.Holder) string {
 	return fmt.Sprintf("%s (PID %d, user %s, %s)", name, h.PID, who, where)
 }
 
-// portHolders are the processes listening on the project's port that are
-// not the project's own service.
-func (c *Core) portHolders(s rpc.ProjectSettings) []procwatch.Holder {
-	if c.dev || s.Port <= 0 || s.Port > 65535 {
+// copyHolders are the processes listening on the ports of the project's
+// copies (the project itself is the first) that are not their services.
+func (c *Core) copyHolders(s rpc.ProjectSettings) []procwatch.Holder {
+	var out []procwatch.Holder
+	for _, cp := range goapp.Copies(s) {
+		out = append(out, c.holdersOf(cp.Unit, cp.Settings.Port)...)
+	}
+	return out
+}
+
+// holdersOf are the processes listening on a port that are not own's.
+func (c *Core) holdersOf(own string, port int) []procwatch.Holder {
+	if c.dev || port <= 0 || port > 65535 {
 		return nil
 	}
-	own := goapp.UnitName(s.Name)
 	var out []procwatch.Holder
-	for _, h := range procwatch.Holders(uint16(s.Port), procwatch.Sockets()) {
+	for _, h := range procwatch.Holders(uint16(port), procwatch.Sockets()) {
 		if h.Unit != own {
 			out = append(out, h)
 		}
@@ -120,8 +128,18 @@ func errPortBusy(port int, holders []procwatch.Holder) error {
 // on it is an error, unless force, which stops it too (never a system
 // service).
 func (c *Core) preparePort(ctx context.Context, call *rpc.Call, s rpc.ProjectSettings, force bool) error {
+	for _, cp := range goapp.Copies(s) {
+		if err := c.prepareCopyPort(ctx, call, cp, force); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Core) prepareCopyPort(ctx context.Context, call *rpc.Call, cp goapp.Copy, force bool) error {
+	s := cp.Settings
 	var others []procwatch.Holder
-	for _, h := range c.portHolders(s) {
+	for _, h := range c.holdersOf(cp.Unit, s.Port) {
 		if c.leftover(h, s) && !protectedUnit(h.Unit) {
 			stopPID(h.PID)
 			c.record(ctx, call, "project.free_port", s.Name, "dừng tiến trình sót lại đang giữ port: "+describeHolder(h), true)
@@ -144,7 +162,7 @@ func (c *Core) preparePort(ctx context.Context, call *rpc.Call, s rpc.ProjectSet
 		stopPID(h.PID)
 		c.record(ctx, call, "project.free_port", s.Name, "dừng tiến trình đang chiếm port: "+describeHolder(h), true)
 	}
-	if rest := c.portHolders(s); len(rest) > 0 {
+	if rest := c.holdersOf(cp.Unit, s.Port); len(rest) > 0 {
 		return errPortBusy(s.Port, rest)
 	}
 	return nil

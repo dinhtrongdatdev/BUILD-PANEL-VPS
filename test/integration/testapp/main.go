@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"sync/atomic"
 	"time"
 )
 
@@ -34,6 +35,14 @@ func main() {
 	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(5 * time.Second)
 		fmt.Fprintln(w, "slow")
+	})
+	// Another answer each time: shows whether nginx kept one.
+	var asked atomic.Int64
+	mux.HandleFunc("/api/count", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "asked %d\n", asked.Add(1))
+	})
+	mux.HandleFunc("/api/port", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "port %s\n", port)
 	})
 	mux.HandleFunc("/write", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, try(os.WriteFile("probe.txt", []byte("x"), 0o600)))

@@ -197,7 +197,13 @@ func (c *Core) watchedUnits(ctx context.Context) []watchedUnit {
 	}
 	if all, err := c.allProjects(ctx); err == nil {
 		for _, p := range all {
-			us = append(us, watchedUnit{"app:" + p.s.Name, goapp.UnitName(p.s.Name), "Project " + p.s.Name, "/projects/" + p.s.Name, false})
+			for _, cp := range goapp.Copies(p.s) {
+				u := watchedUnit{"app:" + p.s.Name, cp.Unit, "Project " + p.s.Name, "/projects/" + p.s.Name, false}
+				if cp.N > 1 {
+					u.key, u.where = u.key+":"+strconv.Itoa(cp.N), u.where+" (bản "+strconv.Itoa(cp.N)+")"
+				}
+				us = append(us, u)
+			}
 		}
 	}
 	if all, err := c.allSites(ctx); err == nil {

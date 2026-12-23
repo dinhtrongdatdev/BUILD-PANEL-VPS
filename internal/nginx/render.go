@@ -220,6 +220,10 @@ type Site struct {
 	// OthersMax is how many requests at once the rest gets then.
 	APIRules  []APIRule
 	OthersMax int
+	// CopyPorts: more copies of the application on this machine that share
+	// the visitors with Upstream. Sticky keeps a visitor on one copy.
+	CopyPorts []int
+	Sticky    bool
 	// Custom are the customers' own names added through the API (served
 	// like Domains, not counted in their limit). One with HasCert gets its
 	// own HTTPS server with the certificate in CustomCertDir(name).
@@ -424,7 +428,14 @@ func (s Site) Normalize() (Site, error) {
 	if !s.HTTPS {
 		s.ForceHTTPS, s.HSTS = false, false
 	}
-	return s.checkAPIRules()
+	if s.Kind != KindProject {
+		s.CopyPorts, s.Sticky = nil, false
+	}
+	s, err := s.checkAPIRules()
+	if err != nil {
+		return s, err
+	}
+	return s, s.checkSpeed()
 }
 
 // NormalizeNoExec checks the extra folders where PHP must not run
@@ -554,27 +565,39 @@ func RenderSite(s Site, o Options) (string, error) {
 		w("\tlocation ~* ^/(?:%s)/.*\\.(?:php[0-9]?|phtml|phar|pht)$ {", regexDirs(append(append([]string{}, DefaultNoExecDirs...), s.NoExecDirs...)))
 		w("\t\tdeny all;")
 		w("\t}")
+		// fastcgi hands the request to PHP. script is what runs: the file the
+		// path names, or index.php for an API whose answers are kept.
+		fastcgi := func(script string) {
+			w("\t\tinclude fastcgi_params;")
+			// The resolved path: open_basedir and OPcache see the real file,
+			// and a deployment that swaps a symlink is picked up at once.
+			w("\t\tfastcgi_param SCRIPT_FILENAME $realpath_root%s;", script)
+			if script != "$fastcgi_script_name" {
+				w("\t\tfastcgi_param SCRIPT_NAME %s;", script)
+				w("\t\tfastcgi_param DOCUMENT_URI %s;", script)
+			}
+			w("\t\tfastcgi_param DOCUMENT_ROOT $realpath_root;")
+			w("\t\tfastcgi_param HTTP_PROXY \"\";")
+			w("\t\tfastcgi_pass unix:%s;", s.PHPSocket)
+			w("\t\tfastcgi_index index.php;")
+			w("\t\tfastcgi_buffer_size 32k;")
+			w("\t\tfastcgi_buffers 16 16k;")
+			w("\t\tfastcgi_busy_buffers_size 64k;")
+			t := s.TimeoutSec
+			if t == 0 {
+				t = 60
+			}
+			w("\t\tfastcgi_connect_timeout 10s;")
+			w("\t\tfastcgi_send_timeout %ds;", t)
+			w("\t\tfastcgi_read_timeout %ds;", t)
+		}
+		for _, r := range s.cachedRules() {
+			s.phpCached(w, r, fastcgi)
+		}
 		w("\tlocation ~ \\.php$ {")
 		// Only files that exist: no path-info tricks (cgi.fix_pathinfo is off too).
 		w("\t\ttry_files $uri =404;")
-		w("\t\tinclude fastcgi_params;")
-		// The resolved path: open_basedir and OPcache see the real file,
-		// and a deployment that swaps a symlink is picked up at once.
-		w("\t\tfastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;")
-		w("\t\tfastcgi_param DOCUMENT_ROOT $realpath_root;")
-		w("\t\tfastcgi_param HTTP_PROXY \"\";")
-		w("\t\tfastcgi_pass unix:%s;", s.PHPSocket)
-		w("\t\tfastcgi_index index.php;")
-		w("\t\tfastcgi_buffer_size 32k;")
-		w("\t\tfastcgi_buffers 16 16k;")
-		w("\t\tfastcgi_busy_buffers_size 64k;")
-		t := s.TimeoutSec
-		if t == 0 {
-			t = 60
-		}
-		w("\t\tfastcgi_connect_timeout 10s;")
-		w("\t\tfastcgi_send_timeout %ds;", t)
-		w("\t\tfastcgi_read_timeout %ds;", t)
+		fastcgi("$fastcgi_script_name")
 		if s.FastCGICache {
 			w("\t\tfastcgi_cache %s;", zoneName(s.Name))
 			w("\t\tfastcgi_cache_key \"$scheme$request_method$host$request_uri\";")
@@ -617,6 +640,9 @@ func RenderSite(s Site, o Options) (string, error) {
 			return
 		}
 		s.apiLimits(w)
+		if len(s.cachedRules()) > 0 && !(s.Kind == KindPHP && s.FastCGICache) {
+			w("\tadd_header %s $upstream_cache_status;", APICacheHeader)
+		}
 		custom(s.CustomServer, "\t")
 		if s.MaxBodyMB > 0 {
 			w("\tclient_max_body_size %dm;", s.MaxBodyMB)
@@ -640,27 +666,39 @@ func RenderSite(s Site, o Options) (string, error) {
 			if t == 0 {
 				t = 60
 			}
+			pass, connection := s.proxyTarget()
+			proxy := func(cached bool) {
+				if cached {
+					// Without a trailing "/": nginx takes no path here.
+					pass = strings.TrimSuffix(pass, "/")
+				}
+				w("\t\tproxy_pass %s;", pass)
+				w("\t\tproxy_http_version 1.1;")
+				w("\t\tproxy_set_header Host $host;")
+				w("\t\tproxy_set_header X-Real-IP $remote_addr;")
+				w("\t\tproxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;")
+				w("\t\tproxy_set_header X-Forwarded-Proto $scheme;")
+				w("\t\tproxy_set_header X-Forwarded-Host $host;")
+				w("\t\tproxy_set_header Upgrade $http_upgrade;")
+				w("\t\tproxy_set_header Connection %s;", connection)
+				w("\t\tproxy_connect_timeout 10s;")
+				w("\t\tproxy_send_timeout %ds;", t)
+				w("\t\tproxy_read_timeout %ds;", t)
+				s.proxyExtras(w)
+				if cached {
+					// Kept as plain text; nginx compresses it for each visitor.
+					w("\t\tproxy_set_header Accept-Encoding \"\";")
+				} else if s.Streaming {
+					w("\t\tproxy_buffering off;")
+					w("\t\tproxy_cache off;")
+				}
+				if strings.HasPrefix(s.Upstream, "https://") {
+					w("\t\tproxy_ssl_server_name on;")
+				}
+				custom(s.CustomLocation, "\t\t")
+			}
 			w("\tlocation / {")
-			w("\t\tproxy_pass %s;", s.Upstream)
-			w("\t\tproxy_http_version 1.1;")
-			w("\t\tproxy_set_header Host $host;")
-			w("\t\tproxy_set_header X-Real-IP $remote_addr;")
-			w("\t\tproxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;")
-			w("\t\tproxy_set_header X-Forwarded-Proto $scheme;")
-			w("\t\tproxy_set_header X-Forwarded-Host $host;")
-			w("\t\tproxy_set_header Upgrade $http_upgrade;")
-			w("\t\tproxy_set_header Connection $connection_upgrade;")
-			w("\t\tproxy_connect_timeout 10s;")
-			w("\t\tproxy_send_timeout %ds;", t)
-			w("\t\tproxy_read_timeout %ds;", t)
-			if s.Streaming {
-				w("\t\tproxy_buffering off;")
-				w("\t\tproxy_cache off;")
-			}
-			if strings.HasPrefix(s.Upstream, "https://") {
-				w("\t\tproxy_ssl_server_name on;")
-			}
-			custom(s.CustomLocation, "\t\t")
+			proxy(false)
 			w("\t}")
 			if !s.AllowHidden {
 				// An application that serves its own folder by mistake must
@@ -669,6 +707,12 @@ func RenderSite(s Site, o Options) (string, error) {
 				w("\t# Hidden files (.env, .git…) are never asked of the application.")
 				w("\tlocation ~ /\\.(?!well-known/) {")
 				w("\t\tdeny all;")
+				w("\t}")
+			}
+			for _, r := range s.cachedRules() {
+				w("\tlocation ~* \"%s\" {", apiRegex(r.Path))
+				proxy(true)
+				s.cacheLines(w, r)
 				w("\t}")
 			}
 		}
@@ -680,6 +724,8 @@ func RenderSite(s Site, o Options) (string, error) {
 		w("limit_req_zone $binary_remote_addr zone=%s:10m rate=%dr/s;", RateZone(s.Name), s.RateLimit)
 	}
 	s.apiZones(w)
+	s.poolBlock(w)
+	s.cacheZones(w)
 	if s.Kind == KindPHP && s.FastCGICache {
 		w("fastcgi_cache_path %s/%s levels=1:2 keys_zone=%s:16m max_size=1024m inactive=%dm use_temp_path=off;",
 			CacheDir, s.Name, zoneName(s.Name), max(60, s.CacheMinutes*2))

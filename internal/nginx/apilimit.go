@@ -40,6 +40,8 @@ type APIRule struct {
 	First  bool
 	PerMin int
 	Conns  int
+	// CacheSec keeps its answer for whoever is not signed in (speed.go).
+	CacheSec int `json:",omitempty"`
 }
 
 // NormalizeAPIPath checks the path of a rule.
@@ -95,11 +97,14 @@ func (s Site) checkAPIRules() (Site, error) {
 			return s, fmt.Errorf("API %s được đặt hai lần", p)
 		}
 		seen[p] = true
+		if r.CacheSec < 0 || r.CacheSec > MaxCacheSec {
+			return s, fmt.Errorf("thời gian đệm phải từ 1 đến %d giây", MaxCacheSec)
+		}
 		if r.First {
 			first, r.PerMin, r.Conns = true, 0, 0
 			continue
 		}
-		if r.PerMin < 0 || r.PerMin > MaxAPIPerMin || r.Conns < 0 || r.Conns > MaxAPIConns || r.PerMin+r.Conns == 0 {
+		if r.PerMin < 0 || r.PerMin > MaxAPIPerMin || r.Conns < 0 || r.Conns > MaxAPIConns || r.PerMin+r.Conns+r.CacheSec == 0 {
 			return s, errors.New("giới hạn của API không hợp lệ")
 		}
 	}

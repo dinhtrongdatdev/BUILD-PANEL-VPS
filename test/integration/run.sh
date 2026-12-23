@@ -533,6 +533,25 @@ if [[ "$MDB_FIRST" != "12.3" ]]; then
 fi
 expect "SQL in a name is refused"                  '"code":"invalid"' "$(papi POST /api/mariadb/databases '{"database":"x`; DROP DATABASE mysql; --"}')"
 
+# Slow queries: found in the log, with the index that helps. A client may
+# lower the limit for itself.
+slow() { sql shop "$NEWPW" shop "SET long_query_time = 0; SELECT COUNT(*) FROM orders WHERE email = '$1' AND state > 1"; }
+sql shop "$NEWPW" shop "CREATE TABLE orders (id INT PRIMARY KEY AUTO_INCREMENT, email VARCHAR(100), state INT); INSERT INTO orders (email, state) SELECT CONCAT('u', seq, '@x.vn'), seq % 7 FROM seq_1_to_6000; ANALYZE TABLE orders" >/dev/null
+for i in 1 2 3; do slow "u$i@x.vn" >/dev/null; done
+sleep 1
+papi elevate >/dev/null
+Q="$(papi GET '/api/mariadb/slow?hours=1')"
+expect "slow queries are put together"             '"text":"SELECT COUNT(*) FROM orders WHERE email = ? AND state > ?","count":3' "$Q"
+absent "without the values in them"                "u2@x.vn" "$Q"
+expect "with the index that would help"            '"table":"orders","table_rows":' "$Q"
+expect "and its columns"                           '"columns":["email","state"]' "$Q"
+expect "an index of a made-up column is refused"   '"state":"failed"' "$(J="$(papi POST /api/mariadb/index '{"database":"shop","table":"orders","columns":["email`"]}' | job_id)"; job_wait "$J" >/dev/null; papi GET "/api/jobs/$J")"
+J="$(papi POST /api/mariadb/index '{"database":"shop","table":"orders","columns":["email","state"]}' | job_id)"
+expect "the panel makes the index"                 "done" "$(job_wait "$J")"
+expect "the database has it"                       "vp_email_state" "$(sql shop "$NEWPW" shop 'SHOW INDEX FROM orders')"
+expect "and uses it"                               "vp_email_state" "$(sql shop "$NEWPW" shop "EXPLAIN SELECT * FROM orders WHERE email = 'u5@x.vn' AND state > 1")"
+absent "it is not suggested again"                 '"columns":["email","state"]' "$(papi GET '/api/mariadb/slow?hours=1')"
+
 # Redis.
 J="$(papi POST /api/services/redis/install | job_id)"
 expect "Redis installed by the panel"              "done" "$(job_wait "$J")"
@@ -712,6 +731,51 @@ expect "while the API that comes first gets in"    "api/pay=200" "$(cat /tmp/pri
 expect "and files are not held back"               "a.css=200" "$(cat /tmp/prio.txt)"
 rule /api/pay '"level":""' >/dev/null
 refute "without levels nothing is left in nginx"   vsh 'grep -qE "limit_(conn|req)" /etc/nginx/vpanel/app.conf'
+# The answer of one API kept for a while. The panel asks for it itself and
+# tells whether nginx keeps it.
+count() { vsh "for i in \$(seq 1 $1); do curl -s -m 5 $2 -H 'Host: app.vpanel.test' http://127.0.0.1/api/count; done | sort -u | wc -l" | tr -d '\r '; }
+expect "the answer of an API is kept"              '"kept":"yes"' "$(rule /api/count '"level":"","cache_sec":60')"
+expect "ten visitors get the same one"             "1" "$(count 10)"
+expect "someone signed in never does"              "5" "$(count 5 "-H 'Cookie: session=abc'")"
+expect "nor an app with a token"                   "5" "$(count 5 "-H 'Authorization: Bearer abc'")"
+expect "nor a request that sends data"             "5" "$(count 5 '-X POST -d a=1')"
+expect "the panel lists it"                        '"cache_sec":60' "$(apis)"
+rule /api/count '"level":"","cache_sec":0' >/dev/null
+sleep 2
+expect "switched off, everybody asks the app"      "5" "$(count 5)"
+refute "and nginx keeps nothing of it"             vsh 'grep -q proxy_cache_valid /etc/nginx/vpanel/app.conf'
+
+# Several copies of the project: visitors are shared, a restart goes one by
+# one and nobody notices.
+ports() { vsh "for i in \$(seq 1 40); do curl -s -m 5 -H 'Host: app.vpanel.test' http://127.0.0.1/api/port; done | sort -u | tr '\n' ' '"; }
+papi elevate >/dev/null
+CP="$(papi POST /api/projects/demo/copies '{"copies":3}')"
+expect "the project runs three times"              '"copy_ports":[2000' "$CP"
+expect "each copy is a service that starts at boot" "enabled" "$(vps systemctl is-enabled vpanel-app-demo.3.service)"
+expect "as the project's own user"                 "app-demo" "$(vps ps -o user= -p "$(mainpid vpanel-app-demo.2.service)")"
+sleep 2
+F="$(ports)"
+expect "visitors reach the first"                  "port 8090" "$F"
+[[ "$(grep -o port <<<"$F" | wc -l)" == 3 ]] && ok "and both others" || bad "and both others ($F)"
+vsh "for i in \$(seq 1 4000); do curl -s -m 9 -o /dev/null -w '%{http_code}\n' -H 'Host: app.vpanel.test' http://127.0.0.1/api/port; [[ -e /tmp/rolled ]] && break; done > /tmp/roll.txt" &
+ROLL=$!
+sleep 1
+BEFORE="$(mainpid vpanel-app-demo.service) $(mainpid vpanel-app-demo.2.service) $(mainpid vpanel-app-demo.3.service)"
+expect "a restart of all copies"                   '"state":"running"' "$(papi POST /api/projects/demo/action '{"action":"restart"}')"
+vsh 'touch /tmp/rolled'; wait "$ROLL"; vsh 'rm -f /tmp/rolled'
+AFTER="$(mainpid vpanel-app-demo.service) $(mainpid vpanel-app-demo.2.service) $(mainpid vpanel-app-demo.3.service)"
+read -r a1 a2 a3 <<<"$BEFORE"; read -r b1 b2 b3 <<<"$AFTER"
+[[ "$a1" != "$b1" && "$a2" != "$b2" && "$a3" != "$b3" && -n "$b3" ]] && ok "every copy is a new process" || bad "every copy is a new process ($BEFORE -> $AFTER)"
+R="$(vsh 'sort /tmp/roll.txt | uniq -c | tr -s " " | tr "\n" ";"')"
+[[ "$(vsh 'grep -vc "^200" /tmp/roll.txt' | tr -d '\r')" == 0 ]] && ok "no visitor got an error meanwhile ($R)" || bad "no visitor got an error meanwhile ($R)"
+vps systemctl stop vpanel-app-demo.2.service
+absent "with one copy down the website still works" "502" "$(vsh "for i in \$(seq 1 20); do curl -s -o /dev/null -m 9 -w '%{http_code} ' -H 'Host: app.vpanel.test' http://127.0.0.1/api/port; done")"
+expect "each visitor can stay with one copy"       '"sticky":true' "$(papi POST /api/projects/demo/copies '{"copies":3,"sticky":true}')"
+vps systemctl start vpanel-app-demo.2.service; sleep 2
+[[ "$(ports | grep -o port | wc -l)" == 1 ]] && ok "and does" || bad "and does ($(ports))"
+expect "back to one"                               '"state":"running"' "$(papi POST /api/projects/demo/copies '{"copies":1}')"
+refute "the other copies are gone"                 vsh 'ls /etc/systemd/system/vpanel-app-demo.[23].service /etc/vpanel/apps/demo.[23].env 2>/dev/null | grep -q .'
+expect "the project still answers"                 "port 8090" "$(ports)"
 expect "a broken upstream is refused"              '"code":"invalid"' "$(papi POST /api/sites '{"domains":["x.vpanel.test"],"kind":"proxy","upstream":"http://a.com;evil"}')"
 expect "a domain can belong to one site only"      '"code":"invalid"' "$(papi POST /api/sites '{"domains":["app.vpanel.test"],"kind":"static"}')"
 

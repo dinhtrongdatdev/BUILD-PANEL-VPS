@@ -57,7 +57,7 @@ async function save(): Promise<void> {
   const r = props.row
   if (!r) return
   errors.value = {}
-  const body = { name: props.site, path: r.path, level: props.level, per_min: 0, conns: 0, others: 0 }
+  const body = { name: props.site, path: r.path, level: props.level, per_min: 0, conns: 0, others: 0, cache_sec: r.cache_sec }
   if (limit.value) {
     body.per_min = whole(perMin.value, 600_000, 'perMin', true)
     body.conns = whole(conns.value, 100_000, 'conns', true)

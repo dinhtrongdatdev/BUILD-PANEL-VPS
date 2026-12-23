@@ -83,7 +83,7 @@ func TestRenderSites(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"listen 443 ssl http2;", "return 301 https://$host$request_uri;",
-		"ssl_certificate /etc/vpanel/certs/shop/fullchain.pem;", "proxy_pass http://127.0.0.1:8081;",
+		"ssl_certificate /etc/vpanel/certs/shop/fullchain.pem;", "server 127.0.0.1:8081;",
 		"Strict-Transport-Security", "client_max_body_size 200m;", "proxy_buffering off;", "proxy_set_header Upgrade $http_upgrade;"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("proxy: missing %q", want)

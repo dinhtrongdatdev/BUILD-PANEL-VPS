@@ -409,6 +409,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MProjectsAction, rpc.LevelSession, c.projectsAction)
 	rpc.Register(s, rpc.MProjectsCreate, rpc.LevelElevated, c.projectsCreate)
 	rpc.Register(s, rpc.MProjectsUpdate, rpc.LevelElevated, c.projectsUpdate)
+	rpc.Register(s, rpc.MProjectsCopies, rpc.LevelElevated, c.projectsCopies)
 	rpc.Register(s, rpc.MProjectsDelete, rpc.LevelElevated, c.projectsDelete)
 	rpc.Register(s, rpc.MProjectsFixPerms, rpc.LevelElevated, c.projectsFixPerms)
 
@@ -526,6 +527,8 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MMariaDBPassword, rpc.LevelElevated, c.mariaPassword)
 	rpc.Register(s, rpc.MMariaDBPasswordShow, rpc.LevelElevated, c.mariaPasswordShow)
 	rpc.Register(s, rpc.MMariaDBTune, rpc.LevelElevated, c.mariaTune)
+	rpc.Register(s, rpc.MMariaDBSlow, rpc.LevelSession, c.mariaSlow)
+	rpc.Register(s, rpc.MMariaDBIndex, rpc.LevelElevated, c.mariaIndex)
 	rpc.Register(s, rpc.MMariaDBBackup, rpc.LevelSession, c.mariaBackup)
 	rpc.Register(s, rpc.MMariaDBBackups, rpc.LevelSession, c.mariaBackups)
 	rpc.Register(s, rpc.MMariaDBBDelete, rpc.LevelSession, c.mariaBackupDelete)

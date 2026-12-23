@@ -22,6 +22,7 @@ import NodeBuildCommand from './node/NodeBuildCommand.vue'
 import NodeProjectForm from './node/NodeProjectForm.vue'
 import NodeSetupSteps from './node/NodeSetupSteps.vue'
 import { installRunning, needsInstall, nodeMissing, projectBadge, runLine, setupSteps } from './node/shared'
+import ProjectCopies from './projects/ProjectCopies.vue'
 import ProjectDomains from './projects/ProjectDomains.vue'
 import ProjectWebsite from './projects/ProjectWebsite.vue'
 import ProjectRedis from './projects/ProjectRedis.vue'
@@ -304,6 +305,8 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
           subtitle="Tải code mới lên, chạy lệnh dưới đây nếu cần build trên VPS, rồi bấm Khởi động lại. App có thể lỗi trong lúc đang build.">
           <NodeBuildCommand :project="project" />
         </BaseCard>
+
+        <ProjectCopies v-if="!settingUp" :project="project" :cores="defaults?.cpu_cores ?? 0" @saved="poll.refresh()" />
 
         <ProjectDomains :project="project.name" :port="project.port" />
 

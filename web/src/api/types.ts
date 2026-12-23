@@ -751,6 +751,10 @@ export interface ProjectSettings {
   command?: string
   /** what builds the project: only shown, the administrator runs it in the Terminal */
   build_cmd?: string
+  /** more copies of the app, on these ports; changed with projectCopies only */
+  copy_ports?: number[]
+  /** a visitor always gets the same copy */
+  sticky?: boolean
 }
 
 export type ProjectRuntime = '' | 'python' | 'node'
@@ -775,6 +779,15 @@ export interface ProjectStatus {
   listen_ports?: number[]
   /** another process holding the project's port (project page only) */
   port_busy?: string
+  /** each copy when there are several, the project itself first */
+  copies?: ProjectCopy[]
+}
+
+export interface ProjectCopy {
+  port: number
+  state: ProjectState | (string & {})
+  listening: boolean
+  memory_mb: number
 }
 
 /** `env` is only filled by GET /api/projects/{name}. */
@@ -1212,6 +1225,35 @@ export interface MariaDBTuning {
   tmp_table_mb: number
 }
 
+/** One kind of query; values in `text` are "?". `columns`: an index of `table` that would help ([] = none). */
+export interface MariaDBSlowQuery {
+  id: string
+  database: string
+  text: string
+  count: number
+  total_sec: number
+  avg_ms: number
+  max_ms: number
+  /** rows on average */
+  examined: number
+  sent: number
+  full_scan: boolean
+  last: number
+  table: string
+  table_rows: number
+  columns: string[]
+  note: string
+}
+
+export interface MariaDBSlow {
+  on: boolean
+  limit_ms: number
+  total: number
+  queries: MariaDBSlowQuery[]
+  /** the latest index made */
+  job: Job | null
+}
+
 export interface MariaDBStatus {
   installed: boolean
   running: boolean
@@ -1570,6 +1612,8 @@ export interface TrafficApi {
   level: ApiLevel
   per_min: number
   conns: number
+  /** its answer is kept this long and given to the next visitors; 0 = not */
+  cache_sec: number
 }
 
 export interface TrafficApis {
@@ -1592,6 +1636,13 @@ export interface SiteApiReq {
   per_min: number
   conns: number
   others: number
+  cache_sec: number
+}
+
+/** Whether the panel's own try found the answer kept ("" = not tried); `why` not. */
+export interface SiteApiResp {
+  kept: '' | 'yes' | 'no'
+  why: string
 }
 
 /** a domain that does not go through Cloudflare; `addresses` is where it leads ([] = nowhere) */

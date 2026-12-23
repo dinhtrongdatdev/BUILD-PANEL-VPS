@@ -94,27 +94,12 @@ var siteAddr = func(https bool) string {
 func openSite(ctx context.Context, domain string, https bool) string {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	scheme := "http"
-	if https {
-		scheme = "https"
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, scheme+"://"+domain+"/?vpanel-check="+strconv.FormatUint(rand.Uint64(), 36), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, siteURL(domain, https)+"/?vpanel-check="+strconv.FormatUint(rand.Uint64(), 36), nil)
 	if err != nil {
 		return ""
 	}
 	req.Header.Set("User-Agent", siteCheckUA+version.Version)
-	h := &http.Client{
-		Transport: &http.Transport{
-			DisableKeepAlives: true,
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "tcp", siteAddr(https))
-			},
-			// The certificate has a check of its own.
-			TLSClientConfig: &tls.Config{ServerName: domain, InsecureSkipVerify: true},
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	resp, err := h.Do(req)
+	resp, err := siteClient(domain, https).Do(req)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "không trả lời sau 15 giây"
@@ -126,6 +111,29 @@ func openSite(ctx context.Context, domain string, https bool) string {
 		return "lỗi " + strconv.Itoa(resp.StatusCode)
 	}
 	return ""
+}
+
+func siteURL(domain string, https bool) string {
+	if https {
+		return "https://" + domain
+	}
+	return "http://" + domain
+}
+
+// siteClient opens a website through this machine's nginx, wherever its
+// domain leads. Redirects are not followed.
+func siteClient(domain string, https bool) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			DisableKeepAlives: true,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "tcp", siteAddr(https))
+			},
+			// The certificate has a check of its own.
+			TLSClientConfig: &tls.Config{ServerName: domain, InsecureSkipVerify: true},
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 func (c *Core) watchSites(ctx context.Context) {

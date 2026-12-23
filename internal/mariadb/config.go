@@ -3,6 +3,7 @@ package mariadb
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -55,15 +56,15 @@ LockPersonality=yes
 // Options is everything the panel writes into its drop-in.
 type Options struct {
 	tuner.MariaDB
-	SlowLog      bool
-	LongQuerySec int
-	WaitTimeout  int
-	MaxPacketMB  int
+	SlowLog     bool
+	LongQueryMS int
+	WaitTimeout int
+	MaxPacketMB int
 }
 
 // DefaultOptions are the automatic values for this VPS.
 func DefaultOptions(t tuner.MariaDB) Options {
-	return Options{MariaDB: t, SlowLog: true, LongQuerySec: 2, WaitTimeout: 3600, MaxPacketMB: 64}
+	return Options{MariaDB: t, SlowLog: true, LongQueryMS: 1000, WaitTimeout: 3600, MaxPacketMB: 64}
 }
 
 // RenderConfig produces the drop-in: security settings first, then sizes.
@@ -109,7 +110,8 @@ func RenderConfig(o Options) string {
 	w("# --- slow queries ---")
 	w("slow_query_log = %s", onoff(o.SlowLog))
 	w("slow_query_log_file = %s", SlowLog)
-	w("long_query_time = %d", o.LongQuerySec)
+	w("long_query_time = %s", strconv.FormatFloat(float64(o.LongQueryMS)/1000, 'f', -1, 64))
+	w("log_slow_verbosity = query_plan")
 	return b.String()
 }
 
@@ -167,11 +169,11 @@ func params(memMB int) []param {
 			help: "Thu thập số liệu hiệu năng chi tiết; tốn khoảng 100-400 MB RAM.",
 			get:  func(o *Options) int { return b2i(o.PerformanceSchema) }, set: func(o *Options, v int) { o.PerformanceSchema = v == 1 }},
 		{key: "slow_query_log", label: "Ghi truy vấn chậm", isBool: true,
-			help: "Ghi lại truy vấn chạy lâu hơn ngưỡng bên dưới, xem ở tab Nhật ký.",
+			help: "Ghi lại truy vấn chạy lâu hơn ngưỡng bên dưới, xem ở tab Truy vấn chậm.",
 			get:  func(o *Options) int { return b2i(o.SlowLog) }, set: func(o *Options, v int) { o.SlowLog = v == 1 }},
-		{key: "long_query_time", label: "Ngưỡng truy vấn chậm", unit: "giây", min: 0, max: 3600,
-			help: "Truy vấn chạy lâu hơn số giây này được coi là chậm.",
-			get:  func(o *Options) int { return o.LongQuerySec }, set: func(o *Options, v int) { o.LongQuerySec = v }},
+		{key: "long_query_ms", label: "Ngưỡng truy vấn chậm", unit: "ms", min: 0, max: 3600000,
+			help: "Truy vấn chạy lâu hơn mức này được coi là chậm (1000 ms = 1 giây). Hạ xuống 200 để tìm truy vấn cần tối ưu; quá thấp thì nhật ký lớn nhanh.",
+			get:  func(o *Options) int { return o.LongQueryMS }, set: func(o *Options, v int) { o.LongQueryMS = v }},
 	}
 }
 
@@ -185,10 +187,25 @@ func fmtParam(p param, v int) string {
 	return strconv.Itoa(v)
 }
 
+// renamed reads settings saved when the slow query limit was in seconds.
+func renamed(overrides map[string]string) map[string]string {
+	sec, ok := overrides["long_query_time"]
+	if !ok {
+		return overrides
+	}
+	o := maps.Clone(overrides)
+	delete(o, "long_query_time")
+	if n, err := strconv.Atoi(sec); err == nil && n >= 0 && n <= 3600 && o["long_query_ms"] == "" {
+		o["long_query_ms"] = strconv.Itoa(n * 1000)
+	}
+	return o
+}
+
 // Apply overrides to the automatic options. Unknown keys and invalid values
 // are errors; "" means automatic.
 func ApplyOverrides(auto Options, overrides map[string]string, memMB int) (Options, error) {
 	o := auto
+	overrides = renamed(overrides)
 	known := map[string]param{}
 	for _, p := range params(memMB) {
 		known[p.key] = p
@@ -224,6 +241,7 @@ func ApplyOverrides(auto Options, overrides map[string]string, memMB int) (Optio
 // Params describes the form: automatic values and current overrides.
 func Params(auto Options, overrides map[string]string, memMB int) []rpc.ConfigParam {
 	out := []rpc.ConfigParam{}
+	overrides = renamed(overrides)
 	for _, p := range params(memMB) {
 		cp := rpc.ConfigParam{Key: p.key, Label: p.label, Help: p.help, Unit: p.unit, Min: p.min, Max: p.max,
 			Auto: fmtParam(p, p.get(&auto)), Value: overrides[p.key], Options: []string{}}

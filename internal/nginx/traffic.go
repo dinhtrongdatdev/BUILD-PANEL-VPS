@@ -15,7 +15,7 @@ const TrafficConf = "/etc/nginx/conf.d/vpanel-traffic.conf"
 // by an earlier version must get too: TrafficConf then differs from the one
 // on disk, and the core writes every website again when it starts.
 // 2: proxied websites refuse hidden paths.
-const siteRevision = 2
+const siteRevision = 3
 
 // LogFormat is the access log format of the panel's websites.
 const LogFormat = "vpanel"

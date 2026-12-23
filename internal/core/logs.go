@@ -47,7 +47,13 @@ func (c *Core) logUnits(ctx context.Context) []rpc.LogUnit {
 	}
 	if all, err := c.allProjects(ctx); err == nil {
 		for _, p := range all {
-			cands = append(cands, rpc.LogUnit{Name: goapp.UnitName(p.s.Name), Label: "Project " + p.s.Name, Group: "Project"})
+			for _, cp := range goapp.Copies(p.s) {
+				l := "Project " + p.s.Name
+				if cp.N > 1 {
+					l += " (bản " + strconv.Itoa(cp.N) + ")"
+				}
+				cands = append(cands, rpc.LogUnit{Name: cp.Unit, Label: l, Group: "Project"})
+			}
 		}
 	}
 	for i := range cands {

@@ -57,6 +57,7 @@ import type {
   MariaDBCreateReq,
   MariaDBCreateResp,
   MariaDBPasswordResp,
+  MariaDBSlow,
   MariaDBStatus,
   MeResp,
   Overview,
@@ -71,6 +72,7 @@ import type {
   PhpInfo,
   NodeInfo,
   SiteApiReq,
+  SiteApiResp,
   SiteCloudflareResp,
   SiteRateLimit,
   TrafficApis,
@@ -791,7 +793,7 @@ export const api = {
     return { ...r, apis: list(r.apis) }
   },
   /** The level of one API of a website (needs 2FA). */
-  siteApiRule: (req: SiteApiReq) => post<unknown>('/api/sites/api-rule', req),
+  siteApiRule: (req: SiteApiReq) => post<SiteApiResp>('/api/sites/api-rule', req),
   /** Node.js projects: installs the packages (a job), then restarts it. */
   projectNodeInstall: (name: string) => post<JobStartResp>(projectUrl(name, '/node-install')),
   node: async (opts?: RequestOptions): Promise<NodeInfo> => {
@@ -845,6 +847,9 @@ export const api = {
   createProject: async (settings: ProjectSettings) => project(await post<Project>('/api/projects', settings)),
   updateProject: async (name: string, settings: ProjectSettings) => project(await post<Project>(projectUrl(name), settings)),
   deleteProject: (name: string) => post<unknown>(projectUrl(name, '/delete')),
+  /** How many copies of the app run (1 = only itself). */
+  projectCopies: async (name: string, copies: number, sticky: boolean) =>
+    project(await post<Project>(projectUrl(name, '/copies'), { copies, sticky })),
   projectAction: (name: string, action: ProjectAction) => post<ProjectStatus>(projectUrl(name, '/action'), { action }),
   /** Stops whatever holds the project's port (never a system service) and starts the project. Needs 2FA. */
   projectFreePort: (name: string) => post<ProjectStatus>(projectUrl(name, '/free-port'), {}),
@@ -1066,6 +1071,13 @@ export const api = {
   mariadbPasswordShow: (user: string) => post<MariaDBPasswordResp>('/api/mariadb/users/password/show', { user }),
   /** Re-applies the auto-tuned configuration and restarts MariaDB. */
   mariadbTune: () => post<unknown>('/api/mariadb/tune'),
+  mariadbSlow: async (hours: number, opts?: RequestOptions): Promise<MariaDBSlow> => {
+    const r = await get<MariaDBSlow>('/api/mariadb/slow', { hours }, opts)
+    return { ...r, queries: list(r.queries).map((q) => ({ ...q, columns: list(q.columns) })) }
+  },
+  /** Makes an index while the applications go on (2FA re-check; a job). */
+  mariadbIndex: async (database: string, table: string, columns: string[]) =>
+    (await post<JobStartResp>('/api/mariadb/index', { database, table, columns })).job,
   /** An empty database backs up every database, one file each. */
   mariadbBackup: async (database: string) => (await post<JobStartResp>('/api/mariadb/backups', { database })).job,
   mariadbBackups: async (opts?: RequestOptions): Promise<MariaDBBackupsResp> => {

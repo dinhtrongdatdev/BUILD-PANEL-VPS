@@ -166,6 +166,11 @@ func (c *Core) renderPanelSite(ctx context.Context, r siteRow) (string, error) {
 		ns.TimeoutSec = c.sitePHP(ctx, r.s).TimeoutSec + 10
 	default:
 		ns.Upstream = target
+		if r.s.Kind == nginx.KindProject {
+			if p, _, err := c.loadProject(ctx, r.s.Project); err == nil {
+				ns.CopyPorts, ns.Sticky = p.CopyPorts, p.Sticky
+			}
+		}
 	}
 	return nginx.RenderSite(ns, c.web.HostOptions(ctx))
 }
@@ -547,6 +552,7 @@ func (c *Core) sitesDelete(ctx context.Context, call *rpc.Call, req *rpc.SiteDel
 	}
 	if !c.dev {
 		_ = os.RemoveAll(nginx.SiteCertDir(r.s.Name))
+		_ = os.RemoveAll(nginx.APICacheDir(r.s.Name))
 	}
 	c.dropSiteCustoms(ctx, r.s.Name)
 	if r.s.Kind == nginx.KindPHP {
@@ -585,24 +591,32 @@ func (c *Core) sitesForProject(ctx context.Context, project string) []string {
 }
 
 // reapplyProjectSites rewrites the sites of a project (its port changed).
-func (c *Core) reapplyProjectSites(ctx context.Context, project string) {
+func (c *Core) reapplyProjectSites(ctx context.Context, project string) error {
 	siteMu.Lock()
 	defer siteMu.Unlock()
+	var failed error
 	files := map[string]string{}
 	all, _ := c.allSites(ctx)
 	for _, r := range all {
 		if r.s.Kind != nginx.KindProject || r.s.Project != project {
 			continue
 		}
-		if conf, err := c.renderSite(ctx, r); err == nil {
-			files[nginx.SiteFile(r.s.Name)] = conf
+		conf, err := c.renderSite(ctx, r)
+		if err != nil {
+			failed = fmt.Errorf("website %s: %w", r.s.Name, err)
+			continue
 		}
+		files[nginx.SiteFile(r.s.Name)] = conf
 	}
 	if len(files) > 0 {
 		if err := c.web.Apply(ctx, files); err != nil {
-			c.log.Warn("project sites not updated", "project", project, "err", err)
+			failed = err
 		}
 	}
+	if failed != nil {
+		c.log.Warn("project sites not updated", "project", project, "err", failed)
+	}
+	return failed
 }
 
 // ---- certificates ----

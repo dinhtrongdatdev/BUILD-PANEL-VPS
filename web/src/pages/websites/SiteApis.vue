@@ -4,13 +4,15 @@ import { api } from '../../api'
 import { errorMessage, isHandled } from '../../api/http'
 import type { ApiLevel, Site, TrafficApi, TrafficApis } from '../../api/types'
 import AlertBox from '../../components/ui/AlertBox.vue'
+import BaseButton from '../../components/ui/BaseButton.vue'
 import SkeletonRows from '../../components/ui/SkeletonRows.vue'
 import { usePolling } from '../../composables/usePolling'
 import { toast } from '../../state/toast'
 import { num } from '../../utils/format'
 import { rpm, share } from '../health/traffic'
+import ApiCacheDialog from './ApiCacheDialog.vue'
 import ApiRuleDialog from './ApiRuleDialog.vue'
-import { ms } from './apiLevels'
+import { cacheLabel, ms, ruleOf } from './apiLevels'
 
 // Tab "API" of a website: what each API gets, how fast it answers, how often
 // it fails and how much of the server's time it takes, with its level.
@@ -36,6 +38,10 @@ const error = ref('')
 const busy = ref('')
 const editing = shallowRef<TrafficApi | null>(null)
 const level = ref<'first' | 'limit'>('limit')
+const caching = shallowRef<TrafficApi | null>(null)
+// nginx answers a static website by itself: nothing to keep
+const canCache = computed(() => props.site.kind !== 'static')
+const cols = computed(() => (canCache.value ? 7 : 6))
 
 const poll = usePolling(async (signal) => {
   try {
@@ -67,7 +73,7 @@ async function pick(r: TrafficApi, to: ApiLevel): Promise<void> {
   if (!r.level) return
   busy.value = r.path
   try {
-    await api.siteApiRule({ name: props.site.name, path: r.path, level: '', per_min: 0, conns: 0, others: 0 })
+    await api.siteApiRule({ ...ruleOf(props.site.name, r, 0), level: '', per_min: 0, conns: 0 })
     toast.success(`${r.path}: về mức bình thường`)
     poll.refresh()
   } catch (e) {
@@ -112,6 +118,7 @@ function onDone(): void {
               <th scope="col" class="is-num">Phản hồi</th>
               <th scope="col" class="is-num" title="Phần thời gian xử lý của cả website mà API này chiếm">Độ nặng</th>
               <th scope="col" class="is-num">Lỗi</th>
+              <th v-if="canCache" scope="col" title="Giữ kết quả vài giây để trả ngay cho khách sau">Đệm</th>
               <th scope="col">Mức</th>
             </tr>
           </thead>
@@ -127,6 +134,12 @@ function onDone(): void {
                   <span v-if="r.s4" class="cell-sub" title="Lỗi do yêu cầu (4xx): sai đường dẫn, chưa đăng nhập…">4xx: {{ share(r.s4, r.n) }}</span>
                   <span v-if="r.s429" class="cell-sub">bị giới hạn: {{ num(r.s429) }}</span>
                 </td>
+                <td v-if="canCache">
+                  <BaseButton size="sm" :variant="r.cache_sec ? 'primary' : 'secondary'" :disabled="data.locked || !!busy"
+                    :aria-label="`Đệm kết quả của ${r.path}`" @click="caching = r">
+                    {{ r.cache_sec ? cacheLabel(r.cache_sec) : 'Tắt' }}
+                  </BaseButton>
+                </td>
                 <td>
                   <div class="seg" role="group" :aria-label="`Mức của ${r.path}`">
                     <button v-for="l in LEVELS" :key="l.id" type="button" class="seg-btn" :aria-pressed="r.level === l.id"
@@ -140,20 +153,21 @@ function onDone(): void {
               <tr v-if="data.other > 0">
                 <td class="muted">Các API khác, ít được gọi</td>
                 <td class="is-num muted">{{ rpm(data.other, data.window) }}</td>
-                <td colspan="4" />
+                <td :colspan="cols - 2" />
               </tr>
               <tr v-if="!rows.length && !data.other">
-                <td colspan="6" class="muted">Chưa có request nào trong {{ data.window }} phút qua.</td>
+                <td :colspan="cols" class="muted">Chưa có request nào trong {{ data.window }} phút qua.</td>
               </tr>
             </template>
-            <SkeletonRows v-else :cols="6" :rows="4" />
+            <SkeletonRows v-else :cols="cols" :rows="4" />
           </tbody>
         </table>
       </div>
     </section>
     <p class="muted small">
       Dấu * là phần thay đổi: /api/user/1 và /api/user/2 được gộp thành /api/user/*. Ảnh, CSS và JS không tính. Độ nặng là
-      phần thời gian xử lý mà API chiếm: con số cao nhất là nơi nên tối ưu hoặc giới hạn trước. Cập nhật mỗi 15 giây.
+      phần thời gian xử lý mà API chiếm: con số cao nhất là nơi nên tối ưu hoặc giới hạn trước.
+      <template v-if="canCache">Đệm giữ kết quả của API vài giây, hợp với API ai gọi cũng nhận như nhau.</template> Cập nhật mỗi 15 giây.
     </p>
 
     <ApiRuleDialog
@@ -166,6 +180,7 @@ function onDone(): void {
       @close="editing = null"
       @done="onDone"
     />
+    <ApiCacheDialog :site="site.name" :row="caching" :others="data?.others ?? 0" @close="caching = null" @done="poll.refresh()" />
   </div>
 </template>
 

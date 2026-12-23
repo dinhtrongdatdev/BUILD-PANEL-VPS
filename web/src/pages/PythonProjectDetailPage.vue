@@ -18,6 +18,7 @@ import { confirmDialog } from '../state/confirm'
 import { toast, toastError } from '../state/toast'
 import { dateTime, fromMB } from '../utils/format'
 import JobDialog from './database/JobDialog.vue'
+import ProjectCopies from './projects/ProjectCopies.vue'
 import ProjectDomains from './projects/ProjectDomains.vue'
 import ProjectWebsite from './projects/ProjectWebsite.vue'
 import { cpuTime, isUp, uptime } from './projects/shared'
@@ -287,6 +288,10 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
             </dd></div>
           </dl>
         </BaseCard>
+
+        <!-- gunicorn and uvicorn have workers of their own for this -->
+        <ProjectCopies v-if="!settingUp && project.start === 'command'" :project="project" :cores="defaults?.cpu_cores ?? 0"
+          @saved="poll.refresh()" />
 
         <ProjectDomains :project="project.name" :port="project.port" />
 

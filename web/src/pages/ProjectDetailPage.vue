@@ -20,6 +20,7 @@ import { dateTime, fromMB } from '../utils/format'
 import { parentDir } from './files/paths'
 import ProjectActions from './projects/ProjectActions.vue'
 import ProjectConfig from './projects/ProjectConfig.vue'
+import ProjectCopies from './projects/ProjectCopies.vue'
 import ProjectDanger from './projects/ProjectDanger.vue'
 import ProjectDomains from './projects/ProjectDomains.vue'
 import ProjectWebsite from './projects/ProjectWebsite.vue'
@@ -443,6 +444,8 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
               </div>
             </BaseCard>
           </div>
+
+          <ProjectCopies :key="`copies-${project.name}`" :project="project" :cores="projectDefaults?.cpu_cores ?? 0" @saved="apply" />
 
           <ProjectDomains :key="`domains-${project.name}`" :project="project.name" :port="project.port" />
         </div>

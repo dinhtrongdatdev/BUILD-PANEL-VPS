@@ -333,6 +333,14 @@ type ProjectSettings struct {
 	Node     string `json:"node"`
 	Command  string `json:"command"`
 	BuildCmd string `json:"build_cmd"`
+
+	// CopyPorts: more copies of the app run beside the first, each on its
+	// own port, and the project's websites share their visitors among all.
+	// Sticky keeps a visitor on one copy (an app that remembers who is
+	// signed in in its own memory). Set by Projects.Copies only:
+	// Projects.Update keeps what is stored.
+	CopyPorts []int `json:"copy_ports,omitempty"`
+	Sticky    bool  `json:"sticky,omitempty"`
 }
 
 // SetName lets the web tier fill the name from the URL path.
@@ -357,7 +365,30 @@ type ProjectStatus struct {
 	PortBusy    string `json:"port_busy"`
 	// ExecProblem explains why State is no_binary.
 	ExecProblem string `json:"exec_problem"`
+	// Copies: every copy when there are several (the first one too). State,
+	// PID and Since above are the first one's; the numbers are of all.
+	Copies []ProjectCopy `json:"copies,omitempty"`
 }
+
+// ProjectCopy is one of the copies of a project.
+type ProjectCopy struct {
+	Port      int     `json:"port"`
+	State     string  `json:"state"`
+	Listening bool    `json:"listening"`
+	MemoryMB  float64 `json:"memory_mb"`
+}
+
+const MProjectsCopies = "Projects.Copies" // POST /api/projects/{name}/copies (2FA re-check)
+
+// ProjectCopiesReq sets how many copies of a project run (1 = only itself).
+type ProjectCopiesReq struct {
+	Name   string `json:"name"`
+	Copies int    `json:"copies"`
+	Sticky bool   `json:"sticky"`
+}
+
+// SetName lets the web tier fill the name from the URL path.
+func (p *ProjectCopiesReq) SetName(n string) { p.Name = n }
 
 // Project is a Go application run by the panel as its own system user.
 // Env is only filled by Projects.Get.
@@ -1021,6 +1052,56 @@ func (r *ServiceActionReq) SetName(n string) { r.Name = n }
 
 type JobStartResp struct {
 	Job Job `json:"job"`
+}
+
+// ---- slow queries ----
+
+const (
+	MMariaDBSlow  = "MariaDB.Slow"  // GET  /api/mariadb/slow?hours=
+	MMariaDBIndex = "MariaDB.Index" // POST /api/mariadb/index (2FA re-check; a job)
+)
+
+// MariaDBSlowReq: the last Hours (1 to 168; 0 = 24).
+type MariaDBSlowReq struct {
+	Hours int `json:"hours"`
+}
+
+// MariaDBSlowQuery is one kind of query: Text has "?" for its values.
+// Examined and Sent are rows on average. Columns: an index of Table that
+// would help (none = no advice of that kind); Note says why.
+type MariaDBSlowQuery struct {
+	ID        string   `json:"id"`
+	Database  string   `json:"database"`
+	Text      string   `json:"text"`
+	Count     int      `json:"count"`
+	TotalSec  float64  `json:"total_sec"`
+	AvgMs     float64  `json:"avg_ms"`
+	MaxMs     float64  `json:"max_ms"`
+	Examined  float64  `json:"examined"`
+	Sent      float64  `json:"sent"`
+	FullScan  bool     `json:"full_scan"`
+	Last      int64    `json:"last"`
+	Table     string   `json:"table"`
+	TableRows int64    `json:"table_rows"`
+	Columns   []string `json:"columns"`
+	Note      string   `json:"note"`
+}
+
+// MariaDBSlowResp. On: slow queries are logged; LimitMs: from how long on.
+// Total: kinds of query found, also those not listed.
+type MariaDBSlowResp struct {
+	On      bool               `json:"on"`
+	LimitMs float64            `json:"limit_ms"`
+	Total   int                `json:"total"`
+	Queries []MariaDBSlowQuery `json:"queries"`
+	Job     *Job               `json:"job"` // the latest index being made
+}
+
+// MariaDBIndexReq makes an index.
+type MariaDBIndexReq struct {
+	Database string   `json:"database"`
+	Table    string   `json:"table"`
+	Columns  []string `json:"columns"`
 }
 
 // ---- MariaDB ----
@@ -1919,6 +2000,17 @@ type SiteAPIReq struct {
 	PerMin int    `json:"per_min"`
 	Conns  int    `json:"conns"`
 	Others int    `json:"others"`
+	// CacheSec keeps its answer for this many seconds for visitors who are
+	// not signed in (0 = not kept), whatever its level.
+	CacheSec int `json:"cache_sec"`
+}
+
+// SiteAPIResp tells whether the answer is really kept: "yes", "no" (Why
+// says what the application does against it) or "" (not tried: the path has
+// a changing part, or keeping was not asked for).
+type SiteAPIResp struct {
+	Kept string `json:"kept"`
+	Why  string `json:"why"`
 }
 
 // TrafficAPI is one API ("/api/user/*") over the window. S4 leaves out the
@@ -1936,6 +2028,8 @@ type TrafficAPI struct {
 	Level  string  `json:"level"`
 	PerMin int     `json:"per_min"`
 	Conns  int     `json:"conns"`
+	// CacheSec: see SiteAPIReq.
+	CacheSec int `json:"cache_sec"`
 }
 
 // TrafficAPIs. Other: requests to APIs not listed. Others: the number of

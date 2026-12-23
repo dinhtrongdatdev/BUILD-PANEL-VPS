@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -117,6 +118,23 @@ func (c *Core) ownProgram(s rpc.ProjectSettings) func(exe string) bool {
 	return func(exe string) bool { return exe == prog }
 }
 
+// sumStates adds up a number systemd has for each of the units. The first
+// must have it: a copy that is down counts as nothing.
+func sumStates(states map[string]map[string]string, units []string, key string) (int64, bool) {
+	var sum int64
+	for i, u := range units {
+		n, err := strconv.ParseInt(states[u][key], 10, 64) // "not set" is 2^64-1: out of range
+		if err != nil || n < 0 || n >= 1<<60 {
+			if i == 0 {
+				return 0, false
+			}
+			continue
+		}
+		sum += n
+	}
+	return sum, true
+}
+
 // watchApps looks at every project once.
 func (c *Core) watchApps(ctx context.Context, now time.Time, states map[string]map[string]string, cores int) []health.AppWatch {
 	all, err := c.allProjects(ctx)
@@ -129,11 +147,16 @@ func (c *Core) watchApps(ctx context.Context, now time.Time, states map[string]m
 	alive := map[string]bool{}
 	for _, p := range all {
 		s := p.s
-		unit := goapp.UnitName(s.Name)
+		unit, units := goapp.UnitName(s.Name), goapp.Units(s)
 		alive[unit] = true
 		a := health.AppWatch{Name: s.Name, BinaryChanged: c.binaryChanged(ctx, s)}
 		own := c.ownProgram(s)
-		snap := procwatch.Unit(unit, socks)
+		var snap procwatch.Snapshot
+		for _, u := range units {
+			x := procwatch.Unit(u, socks)
+			snap.Procs, snap.Conns = append(snap.Procs, x.Procs...), append(snap.Conns, x.Conns...)
+		}
+		ownPort := func(p uint16) bool { return slices.Contains(goapp.Ports(s), int(p)) }
 		strangers := map[string]bool{}
 		for _, pr := range snap.Procs {
 			if pr.Exe == "" || own(strings.TrimSuffix(pr.Exe, " (deleted)")) {
@@ -152,12 +175,12 @@ func (c *Core) watchApps(ctx context.Context, now time.Time, states map[string]m
 		ports, remotes, mining := map[string]bool{}, map[netip.Addr]bool{}, map[string]bool{}
 		for _, cn := range snap.Conns {
 			if cn.Listen {
-				if int(cn.Local.Port()) != s.Port {
+				if !ownPort(cn.Local.Port()) {
 					ports[strconv.Itoa(int(cn.Local.Port()))] = true
 				}
 				continue
 			}
-			if cn.Remote.Addr().IsLoopback() || int(cn.Local.Port()) == s.Port {
+			if cn.Remote.Addr().IsLoopback() || ownPort(cn.Local.Port()) {
 				continue
 			}
 			a.Outbound++
@@ -187,7 +210,7 @@ func (c *Core) watchApps(ctx context.Context, now time.Time, states map[string]m
 		a.OutboundIPs = len(remotes)
 
 		// CPU over ten minutes, against what the project may use.
-		if n, err := strconv.ParseInt(states[unit]["CPUUsageNSec"], 10, 64); err == nil && n >= 0 {
+		if n, ok := sumStates(states, units, "CPUUsageNSec"); ok {
 			hist := keep(append(m.cpu[unit], tick{now, n}), tickAt, now.Add(-10*time.Minute))
 			m.cpu[unit] = hist
 			if len(hist) > 1 {
@@ -195,7 +218,7 @@ func (c *Core) watchApps(ctx context.Context, now time.Time, states map[string]m
 				used := hist[len(hist)-1].n - hist[0].n
 				allowed := float64(max(cores, 1))
 				if s.CPUQuotaPct > 0 {
-					allowed = float64(s.CPUQuotaPct) / 100
+					allowed = min(allowed, float64(s.CPUQuotaPct*len(units))/100)
 				}
 				if span >= 9*time.Minute && used >= 0 {
 					a.CPUPct = 100 * float64(used) / float64(span.Nanoseconds()) / allowed
@@ -209,7 +232,7 @@ func (c *Core) watchApps(ctx context.Context, now time.Time, states map[string]m
 				res.cpuPct = 100 * float64(b.n-a.n) / float64(d.Nanoseconds())
 			}
 		}
-		if n, err := strconv.ParseUint(states[unit]["MemoryCurrent"], 10, 64); err == nil && n < 1<<60 {
+		if n, ok := sumStates(states, units, "MemoryCurrent"); ok {
 			res.memMB = float64(n) / (1 << 20)
 		}
 		m.mu.Lock() // read by the traffic page

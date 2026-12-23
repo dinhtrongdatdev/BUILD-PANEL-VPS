@@ -132,7 +132,13 @@ func (c *Core) nodeUpgrade(ctx context.Context, call *rpc.Call, req *rpc.NodeVer
 		}
 		for _, name := range c.nodeUsers(ctx)[major] {
 			log.Printf("Khởi động lại %s (nếu đang chạy) để dùng bản mới", name)
-			_, _ = c.run.Run(ctx, "systemctl", "try-restart", goapp.UnitName(name))
+			s, _, err := c.loadProject(ctx, name)
+			if err != nil {
+				continue
+			}
+			if err := c.apps.TryRestart(ctx, s); err != nil {
+				log.Printf("%s: %v", name, err)
+			}
 		}
 		return c.node.Prune(major)
 	})

@@ -20,13 +20,15 @@ import ServiceInstall from './database/ServiceInstall.vue'
 import { isInstallJob } from './database/shared'
 
 // One app (/apps/mariadb, /apps/redis, …): tabs Tổng quan, Cấu hình,
-// Nhật ký and, for MariaDB, Database (?tab=config|logs|database). An app that
+// Nhật ký and, for MariaDB, Database and Truy vấn chậm
+// (?tab=config|logs|database|slow). An app that
 // is not installed shows only its install card.
 
 // The databases and backups UI of "Cơ sở dữ liệu", loaded with its tab.
+const SlowQueries = defineAsyncComponent(() => import('./apps/SlowQueries.vue'))
 const MariaDbTab = defineAsyncComponent(() => import('./database/MariaDbTab.vue'))
 
-type TabId = 'overview' | 'config' | 'logs' | 'database'
+type TabId = 'overview' | 'config' | 'logs' | 'database' | 'slow'
 interface TabDef {
   id: TabId
   label: string
@@ -66,7 +68,7 @@ const tabs = computed<TabDef[]>(() => {
     { id: 'config', label: 'Cấu hình' },
   ]
   if (s && s.log_sources.length) list.push({ id: 'logs', label: 'Nhật ký' })
-  if (name.value === 'mariadb') list.push({ id: 'database', label: 'Database' })
+  if (name.value === 'mariadb') list.push({ id: 'database', label: 'Database' }, { id: 'slow', label: 'Truy vấn chậm' })
   return list
 })
 
@@ -255,6 +257,7 @@ function onInstalled(): void {
             :sources="logSources"
             :writer="title"
           />
+          <SlowQueries v-else-if="tab === 'slow'" :key="`slow-${generation}`" @config="select('config')" />
           <MariaDbTab
             v-else
             :key="`database-${generation}`"

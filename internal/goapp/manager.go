@@ -44,7 +44,7 @@ func NewManager(run *execx.Runner, fsm *files.Manager, envDir, arch string, dry 
 	return &Manager{Files: fsm, EnvDir: envDir, UnitDir: "/etc/systemd/system", Arch: arch, Dry: dry, run: run}
 }
 
-func (m *Manager) unitPath(name string) string { return filepath.Join(m.UnitDir, UnitName(name)) }
+func (m *Manager) unitFile(unit string) string { return filepath.Join(m.UnitDir, unit) }
 
 func (m *Manager) envPath(name string) string { return filepath.Join(m.EnvDir, name+".env") }
 
@@ -103,13 +103,7 @@ func (m *Manager) writeConfig(s rpc.ProjectSettings) error {
 	if err := os.MkdirAll(m.EnvDir, 0o700); err != nil {
 		return err
 	}
-	if err := writeAtomic(m.envPath(s.Name), RenderEnv(s), 0o600); err != nil {
-		return err
-	}
-	if m.Dry {
-		return nil
-	}
-	return writeAtomic(m.unitPath(s.Name), RenderUnit(s, m.physical, m.envPath(s.Name)), 0o644)
+	return m.writeCopies(s)
 }
 
 // prepare makes the folder exist, belong to the project's user, and the
@@ -196,7 +190,13 @@ func (m *Manager) Apply(ctx context.Context, prev, s rpc.ProjectSettings) error 
 	if err := m.systemctl(ctx, "daemon-reload"); err != nil {
 		return err
 	}
-	return m.systemctl(ctx, "try-restart", UnitName(s.Name))
+	if err := m.roll(ctx, s, true); err != nil && len(s.CopyPorts) == 0 {
+		return err
+	}
+	// With several copies the settings are in place even when the first copy
+	// does not take them: the others run on, and the page shows which one
+	// failed.
+	return nil
 }
 
 // FixPermissions gives the folder back to the project's user (after files
@@ -250,10 +250,11 @@ func (m *Manager) Delete(ctx context.Context, s rpc.ProjectSettings) error {
 	if err := checkName(s.Name); err != nil {
 		return err
 	}
+	m.RemoveCopies(ctx, s, rpc.ProjectSettings{Name: s.Name})
 	unit := UnitName(s.Name)
 	_ = m.systemctl(ctx, "disable", "--now", unit)
 	if !m.Dry {
-		if err := os.Remove(m.unitPath(s.Name)); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(m.unitFile(unit)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}
@@ -368,14 +369,17 @@ func (m *Manager) Action(ctx context.Context, s rpc.ProjectSettings, action stri
 	case "stop":
 		// A project the administrator stopped stays stopped, also after a
 		// reboot; the health page then knows it is not a failure.
-		return m.systemctl(ctx, "disable", "--now", UnitName(s.Name))
+		return m.systemctl(ctx, append([]string{"disable", "--now"}, Units(s)...)...)
 	default:
 		return errors.New("hành động phải là start, stop hoặc restart")
 	}
-	if err := m.systemctl(ctx, "enable", UnitName(s.Name)); err != nil {
+	if err := m.systemctl(ctx, append([]string{"enable"}, Units(s)...)...); err != nil {
 		return err
 	}
-	return m.systemctl(ctx, action, UnitName(s.Name))
+	if action == "restart" {
+		return m.roll(ctx, s, false)
+	}
+	return m.systemctl(ctx, append([]string{"start"}, Units(s)...)...)
 }
 
 // Status reports the live state of a project.
@@ -388,13 +392,13 @@ func (m *Manager) Status(ctx context.Context, s rpc.ProjectSettings) rpc.Project
 // and the list pages ask every few seconds.
 func (m *Manager) Statuses(ctx context.Context, all []rpc.ProjectSettings) []rpc.ProjectStatus {
 	out := make([]rpc.ProjectStatus, len(all))
-	units := make([]string, len(all))
+	var units []string
 	for i, s := range all {
 		out[i].State = "stopped"
 		if p := m.CheckRun(s); p != "" {
 			out[i].State, out[i].ExecProblem = "no_binary", p
 		}
-		units[i] = UnitName(s.Name)
+		units = append(units, Units(s)...)
 	}
 	if m.Dry || len(all) == 0 {
 		return out
@@ -409,32 +413,58 @@ func (m *Manager) Statuses(ctx context.Context, all []rpc.ProjectSettings) []rpc
 	shown := ParseShowUnits(res.Stdout)
 	var wg sync.WaitGroup
 	for i, s := range all {
-		show, ok := shown[units[i]]
+		show, ok := shown[UnitName(s.Name)]
 		if !ok {
 			continue
 		}
 		problem := out[i].ExecProblem
 		out[i] = statusFromShow(show, problem == "")
 		out[i].ExecProblem = problem
+		if len(s.CopyPorts) > 0 {
+			copies := Copies(s)
+			out[i].Copies = make([]rpc.ProjectCopy, len(copies))
+			for k, c := range copies {
+				st := rpc.ProjectStatus{State: "stopped"}
+				if sh, ok := shown[c.Unit]; ok {
+					st = statusFromShow(sh, true)
+				}
+				out[i].Copies[k] = rpc.ProjectCopy{Port: c.Settings.Port, State: st.State, MemoryMB: st.MemoryMB}
+				if k > 0 {
+					out[i].MemoryMB += st.MemoryMB
+					out[i].CPUSec += st.CPUSec
+					out[i].Restarts += st.Restarts
+				}
+				if st.State == "running" {
+					wg.Go(func() { out[i].Copies[k].Listening = accepts(c.Settings.Port) })
+				}
+			}
+		}
 		if out[i].State != "running" || s.Port <= 0 {
 			continue
 		}
 		// Is the app actually accepting connections on its port?
 		wg.Go(func() {
-			if c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(s.Port)), 200*time.Millisecond); err == nil {
-				c.Close()
-				out[i].Listening = true
-			}
+			out[i].Listening = accepts(s.Port)
 		})
 	}
 	wg.Wait()
 	return out
 }
 
-// Logs returns journal lines of a project: the last `lines`, or only what
+// accepts reports whether something takes connections on the port.
+func accepts(port int) bool {
+	c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 200*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// Logs returns journal lines of a project (all its copies): the last `lines`, or only what
 // came after cursor when one is given.
-func (m *Manager) Logs(ctx context.Context, name string, lines int, after string) ([]rpc.LogEntry, string, error) {
-	if err := checkName(name); err != nil {
+func (m *Manager) Logs(ctx context.Context, s rpc.ProjectSettings, lines int, after string) ([]rpc.LogEntry, string, error) {
+	if err := checkName(s.Name); err != nil {
 		return nil, "", err
 	}
 	if lines <= 0 || lines > 2000 {
@@ -443,7 +473,10 @@ func (m *Manager) Logs(ctx context.Context, name string, lines int, after string
 	if m.Dry {
 		return []rpc.LogEntry{}, after, nil
 	}
-	args := []string{"-u", UnitName(name), "-o", "json", "--no-pager", "-n", strconv.Itoa(lines)}
+	args := []string{"-o", "json", "--no-pager", "-n", strconv.Itoa(lines)}
+	for _, u := range Units(s) {
+		args = append(args, "-u", u)
+	}
 	if after != "" {
 		if !ValidCursor(after) {
 			return nil, "", errors.New("con trỏ nhật ký không hợp lệ")

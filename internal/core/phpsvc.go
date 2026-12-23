@@ -372,15 +372,6 @@ func (c *Core) applySitePHP(ctx context.Context, s rpc.SiteSettings, newRoot boo
 	if err := os.Chmod(ps.Root, 0o750); err != nil {
 		return err
 	}
-	if s.FastCGICache {
-		if err := os.MkdirAll(nginx.CacheDir, 0o755); err != nil {
-			return err
-		}
-		// nginx's workers (www-data) must get through; the core's umask is 077.
-		for _, d := range []string{filepath.Dir(nginx.CacheDir), nginx.CacheDir} {
-			_ = os.Chmod(d, 0o755)
-		}
-	}
 	if c.sitePaused(ctx, s.Name) > 0 {
 		return nil // written and started when the website runs again
 	}
