@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://vpanel.example.com/sitemap.xml
+Sitemap: https://vpanel.unro.net/sitemap.xml

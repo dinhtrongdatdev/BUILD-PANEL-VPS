@@ -6,27 +6,25 @@ Một trang HTML tĩnh (`public/index.html`), chạy trên Cloudflare Workers d�
 
 Cần Node.js. Chạy trong thư mục `landing`:
 
-1. Đặt tên miền thật cho SEO (canonical, ảnh chia sẻ, sitemap):
-
-   ```powershell
-   npm run ten-mien -- tenmien-cua-ban.vn
-   ```
-
-2. Đăng nhập Cloudflare, chỉ lần đầu:
+1. Đăng nhập Cloudflare, chỉ lần đầu:
 
    ```powershell
    npx wrangler login
    ```
 
-3. Đẩy lên:
+2. Đẩy lên:
 
    ```powershell
    npm run deploy
    ```
 
-4. Gắn tên miền: Cloudflare Dashboard → Workers & Pages → `vpanel-landing` → Settings → Domains & Routes → Add → Custom domain.
+Trang chạy ở `vpanel.unro.net`. Lệnh deploy tự gắn tên miền này cho Worker và tự tạo bản ghi DNS, với điều kiện tài khoản Cloudflare đang đăng nhập quản lý `unro.net` và `vpanel` chưa có bản ghi DNS nào khác.
 
-Chưa có tên miền riêng thì đặt bằng địa chỉ `vpanel-landing.<tài khoản>.workers.dev`.
+Đổi sang tên miền khác (canonical, ảnh chia sẻ, sitemap và Worker đổi cùng lúc), rồi đẩy lên lại:
+
+```powershell
+npm run ten-mien -- tenmien-cua-ban.vn
+```
 
 ## Sau khi lên mạng
 

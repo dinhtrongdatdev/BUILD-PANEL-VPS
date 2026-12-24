@@ -2,6 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "vpanel-landing",
   "compatibility_date": "2026-12-01",
+  "routes": [{ "pattern": "vpanel.unro.net", "custom_domain": true }],
   "assets": {
     "directory": "./public",
     "not_found_handling": "404-page"
