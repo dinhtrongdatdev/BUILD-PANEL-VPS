@@ -3,6 +3,9 @@
 
 import { get, post, upload, type RequestOptions, type UploadOptions } from './http'
 import type {
+  AIChat,
+  AIChatFull,
+  AIConf,
   AlertPlan,
   IncidentDetail,
   IncidentLog,
@@ -440,6 +443,14 @@ function webServer(w: WebServer | null | undefined): WebServer {
   }
 }
 
+/** number fields that were emptied hold '' */
+const aiBody = (c: AIConf): AIConf => ({ ...c, limit: Number(c.limit) || 0, limit_usd: Number(c.limit_usd) || 0 })
+
+const aiChat = (c: AIChatFull): AIChatFull => ({
+  ...c,
+  messages: list(c.messages).map((m) => ({ ...m, steps: list(m.steps), findings: list(m.findings).map((f) => ({ ...f, steps: list(f.steps) })) })),
+})
+
 function alertPlan(p: AlertPlan): AlertPlan {
   return { ...p, rules: list(p.rules), channels: list(p.channels), maintenance: list(p.maintenance).map((m) => ({ ...m, targets: list(m.targets) })) }
 }
@@ -641,6 +652,17 @@ export const api = {
   },
 
   // ---- the administrator's own thresholds, quiet hours, maintenance, reports ----
+  ai: (opts?: RequestOptions) => get<AIConf>('/api/ai', undefined, opts),
+  /** Needs 2FA. When on, one small question checks the key and the model. */
+  aiSet: (c: AIConf) => post<AIConf>('/api/ai', aiBody(c)),
+  /** Needs 2FA. The models the key in the form (or the stored one) can use. */
+  aiModels: async (c: AIConf): Promise<string[]> => list((await post<{ models: string[] }>('/api/ai/models', aiBody(c))).models),
+  aiChats: async (opts?: RequestOptions): Promise<AIChat[]> => list((await get<{ chats: AIChat[] }>('/api/ai/chats', undefined, opts)).chats),
+  aiChat: async (id: number, opts?: RequestOptions): Promise<AIChatFull> => aiChat(await get<AIChatFull>('/api/ai/chat', { id }, opts)),
+  /** chat 0 = a new conversation */
+  aiAsk: (chat: number, text: string) => post<AIChat>('/api/ai/ask', { chat, text }),
+  aiStop: () => post<unknown>('/api/ai/stop', {}),
+  aiForget: (id: number) => post<unknown>('/api/ai/forget', { id }),
   alertPlan: async (opts?: RequestOptions): Promise<AlertPlan> => alertPlan(await get<AlertPlan>('/api/alerts/plan', undefined, opts)),
   /** Needs 2FA. The whole plan as it should be. */
   alertPlanSet: async (p: AlertPlan): Promise<AlertPlan> => alertPlan(await post<AlertPlan>('/api/alerts/plan', p)),

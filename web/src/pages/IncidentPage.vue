@@ -195,6 +195,12 @@ async function changed(): Promise<void> {
     <template v-else>
       <PageHeader :title="`${d.where}: ${d.title}`">
         <IgnoreButton v-if="check && !check.ignored" :checks="[check]" @changed="changed" />
+        <RouterLink
+          class="btn btn-secondary btn-md"
+          :to="{ name: 'assistant', query: { q: `Phân tích sự cố số ${d.id} (${d.where}: ${d.title}). Nguyên nhân là gì và nên xử lý thế nào?` } }"
+        >
+          <AppIcon name="spark" :size="16" /><span class="btn-label">Hỏi AI</span>
+        </RouterLink>
         <RouterLink v-if="place?.to" class="btn btn-primary btn-md" :to="place.to">
           <span class="btn-label">{{ place.label }}</span><AppIcon name="chevron-right" :size="14" />
         </RouterLink>

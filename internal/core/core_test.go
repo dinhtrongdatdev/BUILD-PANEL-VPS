@@ -145,6 +145,7 @@ func TestEveryPrivilegedMethodNeedsASession(t *testing.T) {
 		rpc.MFirewallStatus, rpc.MFirewallUnban,
 		rpc.MHealth, rpc.MHealthIncidents, rpc.MHealthHistory, rpc.MBoard, rpc.MHealthFix,
 		rpc.MWatchItem, rpc.MWatchUsage, rpc.MIncident, rpc.MIncidentLog, rpc.MAlertPlan, rpc.MAlertPlanTo, rpc.MReport, rpc.MReportSend,
+		rpc.MAI, rpc.MAISet, rpc.MAIModels, rpc.MAIChats, rpc.MAIChat, rpc.MAIAsk, rpc.MAIStop, rpc.MAIForget,
 		rpc.MUpdateStatus, rpc.MUpdateApply, rpc.MUpdateSettings,
 		rpc.MLogsSystem, rpc.MLogsUnits, rpc.MLogsRequests, rpc.MRootInfo, rpc.MRootPassword,
 		rpc.MFirewallRules, rpc.MFirewallApply, rpc.MFirewallConfirm, rpc.MFirewallRollback, rpc.MFirewallBan,

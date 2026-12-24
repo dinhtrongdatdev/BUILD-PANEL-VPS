@@ -362,6 +362,79 @@ export interface Maintenance {
   note: string
 }
 
+export type AIProvider = 'openai' | 'openrouter' | 'gemini' | 'other'
+
+export interface AIUsage {
+  questions: number
+  in: number
+  out: number
+  /** USD; only when priced */
+  cost: number
+  priced: boolean
+}
+
+export interface AIConf {
+  on: boolean
+  provider: AIProvider
+  base: string
+  /** sent only when typed; never comes back */
+  key?: string
+  has_key: boolean
+  model: string
+  logs: boolean
+  limit: number
+  limit_usd: number
+  used: AIUsage
+}
+
+export interface AIChat {
+  id: number
+  title: string
+  updated: number
+  running: boolean
+}
+
+export interface AIChart {
+  title: string
+  unit: string
+  rows?: { label: string; value: number }[]
+  t?: number[]
+  v?: (number | null)[]
+}
+
+export interface AIFinding {
+  level: HealthLevel
+  area: 'site' | 'project' | 'database' | 'security' | 'server'
+  name: string
+  /** a website's domain, a project's name */
+  label: string
+  title: string
+  detail: string
+  steps: string[]
+  link: string
+  chart: AIChart | null
+}
+
+export interface AIMessage {
+  id: number
+  role: 'user' | 'assistant'
+  text: string
+  time: number
+  state: 'running' | 'done' | 'stopped' | 'error'
+  error: string
+  steps: { label: string; ok: boolean }[]
+  findings: AIFinding[]
+  model: string
+  sec: number
+  used: AIUsage
+}
+
+export interface AIChatFull extends AIChat {
+  messages: AIMessage[]
+  /** today, all conversations */
+  used: AIUsage
+}
+
 export interface AlertPlan {
   rules: AlertRule[]
   quiet: { on: boolean; from: string; to: string }

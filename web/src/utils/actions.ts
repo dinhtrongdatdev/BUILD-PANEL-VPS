@@ -125,6 +125,7 @@ const LABELS: Record<string, string> = {
   'alerts.test': 'Gửi thử cảnh báo',
   'alerts.plan': 'Đổi ngưỡng, giờ yên lặng hoặc báo cáo',
   'alerts.report': 'Gửi báo cáo',
+  'ai.set': 'Đổi cài đặt trợ lý AI',
 
   'system.upgrade': 'Cập nhật hệ điều hành',
   'system.reboot': 'Khởi động lại VPS',

@@ -522,4 +522,30 @@ ALTER TABLE incidents ADD COLUMN hint TEXT NOT NULL DEFAULT '';
 ALTER TABLE incidents ADD COLUMN told INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX incidents_started ON incidents(started);
 `,
+	// The AI assistant. ai_messages.body is the JSON of what was looked at
+	// and found; ai_usage counts what each day took.
+	`
+CREATE TABLE ai_chats (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  title   TEXT NOT NULL,
+  updated INTEGER NOT NULL
+);
+CREATE TABLE ai_messages (
+  id    INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat  INTEGER NOT NULL REFERENCES ai_chats(id) ON DELETE CASCADE,
+  role  TEXT NOT NULL,
+  t     INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  body  TEXT NOT NULL
+);
+CREATE INDEX ai_messages_chat ON ai_messages(chat, id);
+CREATE TABLE ai_usage (
+  day       INTEGER PRIMARY KEY,
+  questions INTEGER NOT NULL DEFAULT 0,
+  tin       INTEGER NOT NULL DEFAULT 0,
+  tout      INTEGER NOT NULL DEFAULT 0,
+  cost      REAL NOT NULL DEFAULT 0,
+  priced    INTEGER NOT NULL DEFAULT 0
+);
+`,
 }

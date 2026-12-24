@@ -3145,3 +3145,122 @@ type APITokenCreateResp struct {
 type APITokenRevokeReq struct {
 	ID int64 `json:"id"`
 }
+
+// ---- the AI assistant ----
+
+const (
+	MAI       = "AI.Get"    // GET  /api/ai
+	MAISet    = "AI.Set"    // POST /api/ai (2FA re-check)
+	MAIModels = "AI.Models" // POST /api/ai/models (2FA re-check): the same body, not saved
+	MAIChats  = "AI.Chats"  // GET  /api/ai/chats
+	MAIChat   = "AI.Chat"   // GET  /api/ai/chat?id=
+	MAIAsk    = "AI.Ask"    // POST /api/ai/ask {chat, text}
+	MAIStop   = "AI.Stop"   // POST /api/ai/stop
+	MAIForget = "AI.Forget" // POST /api/ai/forget {id}
+)
+
+// AIConf is how the assistant is set up. Key never comes back; left empty it
+// stays as it is, unless the provider or the address changed. Logs: it may
+// read the logs. Limit: tokens a day; LimitUSD: USD a day (0 = none), for a
+// provider that tells the price.
+type AIConf struct {
+	On       bool    `json:"on"`
+	Provider string  `json:"provider"` // openai, openrouter, gemini, other
+	Base     string  `json:"base"`     // other only
+	Key      string  `json:"key,omitempty"`
+	HasKey   bool    `json:"has_key"`
+	Model    string  `json:"model"`
+	Logs     bool    `json:"logs"`
+	Limit    int64   `json:"limit"`
+	LimitUSD float64 `json:"limit_usd"`
+	Used     AIUsage `json:"used"` // today
+}
+
+// AIUsage. Cost is in USD; Priced: the provider told it.
+type AIUsage struct {
+	Questions int     `json:"questions"`
+	In        int64   `json:"in"`
+	Out       int64   `json:"out"`
+	Cost      float64 `json:"cost"`
+	Priced    bool    `json:"priced"`
+}
+
+type AIModelsResp struct {
+	Models []string `json:"models"`
+}
+
+type AIChat struct {
+	ID      int64  `json:"id"`
+	Title   string `json:"title"`
+	Updated int64  `json:"updated"`
+	Running bool   `json:"running"`
+}
+
+type AIChatsResp struct {
+	Chats []AIChat `json:"chats"`
+}
+
+type AIChatReq struct {
+	ID int64 `json:"id"`
+}
+
+type AIChatResp struct {
+	AIChat
+	Messages []AIMessage `json:"messages"`
+	Used     AIUsage     `json:"used"` // today
+}
+
+type AIAskReq struct {
+	Chat int64  `json:"chat"` // 0 = a new one
+	Text string `json:"text"`
+}
+
+// AIMessage. Role: user, assistant. State: running, done, stopped, error.
+type AIMessage struct {
+	ID       int64       `json:"id"`
+	Role     string      `json:"role"`
+	Text     string      `json:"text"`
+	Time     int64       `json:"time"`
+	State    string      `json:"state"`
+	Error    string      `json:"error"`
+	Steps    []AIStep    `json:"steps"`
+	Findings []AIFinding `json:"findings"`
+	Model    string      `json:"model"`
+	Sec      int         `json:"sec"`
+	Used     AIUsage     `json:"used"`
+}
+
+// AIStep is something the assistant looked at.
+type AIStep struct {
+	Label string `json:"label"`
+	OK    bool   `json:"ok"`
+}
+
+// AIFinding is a problem the assistant points at. The words are its own;
+// Link and Chart are the panel's, with the panel's numbers. Level: crit,
+// warn, info. Area: site, project, database, security, server.
+type AIFinding struct {
+	Level  string   `json:"level"`
+	Area   string   `json:"area"`
+	Name   string   `json:"name"`  // the website or project ("" = the VPS)
+	Label  string   `json:"label"` // what it is called: a website's domain
+	Title  string   `json:"title"`
+	Detail string   `json:"detail"`
+	Steps  []string `json:"steps"`
+	Link   string   `json:"link"`
+	Chart  *AIChart `json:"chart"`
+}
+
+// AIChart is bars (Rows) or one line over the last 24 hours (T, V).
+type AIChart struct {
+	Title string     `json:"title"`
+	Unit  string     `json:"unit"`
+	Rows  []AIRow    `json:"rows,omitempty"`
+	T     []int64    `json:"t,omitempty"`
+	V     []*float64 `json:"v,omitempty"`
+}
+
+type AIRow struct {
+	Label string  `json:"label"`
+	Value float64 `json:"value"`
+}

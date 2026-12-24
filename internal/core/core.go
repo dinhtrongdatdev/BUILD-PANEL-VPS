@@ -122,6 +122,7 @@ type Core struct {
 	alerts  alertsState
 	sites   siteChecks
 	watch   watchState
+	ai      aiState
 }
 
 // NewRunner returns the command runner with every program the core may start.
@@ -542,6 +543,14 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MHealthIgnore, rpc.LevelElevated, c.healthIgnore)
 	rpc.Register(s, rpc.MAlerts, rpc.LevelSession, c.alertsGet)
 	rpc.Register(s, rpc.MAlertsSet, rpc.LevelElevated, c.alertsSet)
+	rpc.Register(s, rpc.MAI, rpc.LevelSession, c.aiGet)
+	rpc.Register(s, rpc.MAISet, rpc.LevelElevated, c.aiSet)
+	rpc.Register(s, rpc.MAIModels, rpc.LevelElevated, c.aiModels)
+	rpc.Register(s, rpc.MAIChats, rpc.LevelSession, c.aiChats)
+	rpc.Register(s, rpc.MAIChat, rpc.LevelSession, c.aiChat)
+	rpc.Register(s, rpc.MAIAsk, rpc.LevelSession, c.aiAsk)
+	rpc.Register(s, rpc.MAIStop, rpc.LevelSession, c.aiStop)
+	rpc.Register(s, rpc.MAIForget, rpc.LevelSession, c.aiForget)
 	rpc.Register(s, rpc.MAlertsTest, rpc.LevelElevated, c.alertsTest)
 	rpc.Register(s, rpc.MAlertsChats, rpc.LevelElevated, c.alertsChats)
 	rpc.Register(s, rpc.MSitesPause, rpc.LevelElevated, c.sitesPause)

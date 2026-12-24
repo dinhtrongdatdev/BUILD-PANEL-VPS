@@ -40,6 +40,8 @@ export const icons = {
   history: 'M4 12a8 8 0 1 0 2.3-5.6 M4 4v4h4 M12 8v4.5l3 1.5',
   bars: 'M4 20h16 M6 20v-7 M11 20V5 M16 20v-10',
   cloud: 'M7 18h10.2a4 4 0 0 0 .5-7.96A6 6 0 0 0 6.1 9.6A4.3 4.3 0 0 0 7 18z',
+  /** the AI assistant */
+  spark: 'M11 4l1.9 5.1L18 11l-5.1 1.9L11 18l-1.9-5.1L4 11l5.1-1.9z M18.5 15.5l.8 2.2l2.2.8l-2.2.8l-.8 2.2l-.8-2.2l-2.2-.8l2.2-.8z',
   gauge: 'M5 18a9 9 0 1 1 14 0 M12 14l4-5 M12 14h.01',
   server: 'M4 5h16v6H4z M4 13h16v6H4z M8 8h.01 M8 16h.01',
   cpu: 'M7 7h10v10H7z M10 10h4v4h-4z M10 3v4 M14 3v4 M10 17v4 M14 17v4 M3 10h4 M3 14h4 M17 10h4 M17 14h4',

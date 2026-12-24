@@ -42,6 +42,7 @@ export interface NavSubPage {
 
 export const navItems: NavItem[] = [
   { name: 'dashboard', path: '', section: 'Giám sát', label: 'Tổng quan', icon: 'dashboard', component: () => import('./pages/DashboardPage.vue') },
+  { name: 'assistant', path: 'assistant', label: 'Trợ lý AI', icon: 'spark', component: () => import('./pages/AssistantPage.vue') },
   {
     name: 'health',
     path: 'health',
