@@ -1,0 +1,550 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "VPanel API",
+    "version": "1",
+    "description": "Gắn tên miền của khách vào một website trên VPS và cấp SSL Let's Encrypt. Hướng dẫn đầy đủ: GET /docs."
+  },
+  "servers": [
+    {
+      "url": "https://PANEL_HOST/papi/v1"
+    }
+  ],
+  "security": [
+    {
+      "token": []
+    }
+  ],
+  "paths": {
+    "/sites/{site}/domains": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/site"
+        }
+      ],
+      "post": {
+        "operationId": "addDomain",
+        "summary": "Thêm tên miền và xin SSL",
+        "description": "Gọi lại với tên miền đã có trên cùng website không làm thay đổi gì. Trả về trước khi có SSL: hỏi lại bằng getDomain cho đến khi ssl khác pending, cách nhau ít nhất 10 giây.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "domain"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "type": "string",
+                    "description": "Không nhận wildcard, địa chỉ IP, cổng hay https://. Tên miền có dấu ở dạng xn--",
+                    "examples": [
+                      "shop.khach.com"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Vừa thêm mới, đang xin SSL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddedDomain"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Tên miền đã có sẵn trên website này",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddedDomain"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/sites/{site}/domains/{domain}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/site"
+        },
+        {
+          "$ref": "#/components/parameters/domain"
+        }
+      ],
+      "get": {
+        "operationId": "getDomain",
+        "summary": "Xem trạng thái tên miền và SSL",
+        "responses": {
+          "200": {
+            "description": "Trạng thái hiện tại",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Domain"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeDomain",
+        "summary": "Gỡ tên miền và xoá chứng chỉ của nó",
+        "responses": {
+          "200": {
+            "description": "Đã gỡ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/docs": {
+      "get": {
+        "operationId": "getDocs",
+        "summary": "Tài liệu dạng Markdown",
+        "responses": {
+          "200": {
+            "description": "Tài liệu",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "getOpenAPI",
+        "summary": "File OpenAPI này",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Token vpk_... tạo trong Cài đặt → API. Request thiếu token nhận 404 dạng chữ, không phải JSON"
+      }
+    },
+    "parameters": {
+      "site": {
+        "name": "site",
+        "in": "path",
+        "required": true,
+        "description": "Tên website trong trang Website của panel, không phải tên miền của nó",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "domain": {
+        "name": "domain",
+        "in": "path",
+        "required": true,
+        "description": "Tên miền của khách",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Invalid": {
+        "description": "Dữ liệu gửi lên không hợp lệ",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "invalid",
+                "message": "Dữ liệu gửi lên không hợp lệ"
+              }
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Token sai hoặc đã thu hồi. Gọi sai nhiều lần thì IP bị khoá",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "unauthorized",
+                "message": "Token sai hoặc đã thu hồi. Gọi sai nhiều lần thì IP bị khoá"
+              }
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Token không được dùng cho website này (site_not_allowed) hoặc từ IP này (ip_not_allowed)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "site_not_allowed",
+                "message": "Token không được dùng cho website này (site_not_allowed) hoặc từ IP này (ip_not_allowed)"
+              }
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Không có website, tên miền khách hoặc endpoint này",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "not_found",
+                "message": "Không có website, tên miền khách hoặc endpoint này"
+              }
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "Tên miền đã được dùng ở nơi khác",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "conflict",
+                "message": "Tên miền đã được dùng ở nơi khác"
+              }
+            }
+          }
+        }
+      },
+      "TooMany": {
+        "description": "Gọi quá nhanh (rate_limited) hoặc IP bị tạm khoá (banned)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "rate_limited",
+                "message": "Gọi quá nhanh (rate_limited) hoặc IP bị tạm khoá (banned)"
+              }
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Panel gặp sự cố",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "internal",
+                "message": "Panel gặp sự cố"
+              }
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Panel đang khởi động lại",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "unavailable",
+                "message": "Panel đang khởi động lại"
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Domain": {
+        "type": "object",
+        "required": [
+          "domain",
+          "site",
+          "ssl",
+          "error",
+          "expires_at",
+          "renew_at",
+          "issuer",
+          "test",
+          "last_try",
+          "created_at",
+          "added_by",
+          "job"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Tên miền, chữ thường"
+          },
+          "site": {
+            "type": "string",
+            "description": "Tên website trong panel"
+          },
+          "ssl": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active",
+              "failed"
+            ],
+            "description": "pending: đang xin chứng chỉ; active: HTTPS đã chạy; failed: lần xin gần nhất không được, xem error"
+          },
+          "error": {
+            "type": "string",
+            "description": "Lý do lỗi gần nhất. Có thể khác rỗng khi ssl vẫn là active (gia hạn lỗi, chứng chỉ cũ còn dùng được)"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lúc chứng chỉ hết hạn (giây Unix, 0: chưa có)"
+          },
+          "renew_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lúc panel dự kiến gia hạn (giây Unix, 0: chưa có)"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "Đơn vị cấp chứng chỉ"
+          },
+          "test": {
+            "type": "boolean",
+            "description": "Chứng chỉ thử nghiệm, trình duyệt không tin"
+          },
+          "last_try": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lần xin chứng chỉ gần nhất (giây Unix, 0: chưa có)"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lúc thêm tên miền (giây Unix)"
+          },
+          "added_by": {
+            "type": "string",
+            "description": "Ai đã thêm: \"api:\" và tên token, hoặc tài khoản panel"
+          },
+          "job": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Việc xin chứng chỉ trong panel. Nên dựa vào ssl, không dựa vào trường này"
+          }
+        }
+      },
+      "AddedDomain": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Domain"
+          },
+          {
+            "type": "object",
+            "required": [
+              "created"
+            ],
+            "properties": {
+              "created": {
+                "type": "boolean",
+                "description": "true nếu vừa thêm mới"
+              }
+            }
+          }
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "invalid",
+                  "unauthorized",
+                  "ip_not_allowed",
+                  "site_not_allowed",
+                  "not_found",
+                  "conflict",
+                  "rate_limited",
+                  "banned",
+                  "internal",
+                  "unavailable"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "description": "Câu tiếng Việt để người đọc, có thể thay đổi"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -20,6 +20,8 @@ export default defineConfig({
     modulePreload: { polyfill: false },
   },
   server: {
+    // the API documentation is imported from ../docs
+    fs: { allow: ['.', '../docs'] },
     proxy: {
       '/api': { target: 'http://127.0.0.1:8787', changeOrigin: false },
     },

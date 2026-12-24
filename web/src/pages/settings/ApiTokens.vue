@@ -313,7 +313,8 @@ function scope(t: ApiToken): string {
       <p class="modal-text hint">
         Gọi <code>POST</code> sau khi Custom Hostname trên Cloudflare đã <strong>active</strong>. Let's Encrypt kiểm tra
         qua <code>/.well-known/acme-challenge/</code>, nên Cloudflare phải chuyển đường dẫn này về VPS. Nếu panel đang
-        dùng chứng chỉ tự ký, ứng dụng cần tin chứng chỉ đó (hoặc gắn tên miền có SSL cho panel).
+        dùng chứng chỉ tự ký, ứng dụng cần tin chứng chỉ đó (hoặc gắn tên miền có SSL cho panel). Mã mẫu, danh sách lỗi và bản cho công cụ AI ở
+        mục Tài liệu API, bên dưới danh sách token.
       </p>
     </div>
 

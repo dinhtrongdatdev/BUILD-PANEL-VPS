@@ -22,6 +22,7 @@ import { refreshSession, session } from '../state/session'
 import { toast, toastError } from '../state/toast'
 import { dateTime, timeAgo, userAgentShort } from '../utils/format'
 import AlertSettings from './settings/AlertSettings.vue'
+import ApiDocs from './settings/ApiDocs.vue'
 import ApiTokens from './settings/ApiTokens.vue'
 import PanelUpdate from './settings/PanelUpdate.vue'
 import RootPassword from './settings/RootPassword.vue'
@@ -497,6 +498,7 @@ onMounted(() => {
     <!-- Remote API tokens -->
     <div v-if="tab === 'api'" id="tabpanel-api" class="tabpanel" role="tabpanel" aria-labelledby="tab-api">
       <ApiTokens />
+      <ApiDocs class="api-docs" />
     </div>
 
     <!-- The server's root account (not the panel's) -->
@@ -586,6 +588,9 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.api-docs {
+  margin-top: 14px;
+}
 /* four tabs do not fit a phone: the bar scrolls sideways instead of wrapping */
 .settings-tabs {
   overflow-x: auto;

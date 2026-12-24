@@ -2789,6 +2789,7 @@ const (
 	MPAPIDomainAdd    = "PAPI.DomainAdd"    // POST   /papi/v1/sites/{site}/domains
 	MPAPIDomainGet    = "PAPI.DomainGet"    // GET    /papi/v1/sites/{site}/domains/{domain}
 	MPAPIDomainRemove = "PAPI.DomainRemove" // DELETE /papi/v1/sites/{site}/domains/{domain}
+	MPAPIDocs         = "PAPI.Docs"         // GET    /papi/v1/docs and /papi/v1/openapi.json (checks the token only)
 )
 
 // CustomDomain is a customer's name attached to a website (through the

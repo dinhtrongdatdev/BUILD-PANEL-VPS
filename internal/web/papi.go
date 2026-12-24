@@ -1,10 +1,13 @@
 package web
 
 import (
+	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
+	"vpanel/docs"
 	"vpanel/internal/rpc"
 	"vpanel/internal/validate"
 )
@@ -23,6 +26,9 @@ const (
 	bearerPrefix  = "Bearer vpk_"
 	maxPAPIHeader = 128 + len("Bearer ")
 )
+
+// reHost is a Host header fit to be written into the documentation.
+var reHost = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$|^\[[0-9A-Fa-f:.]{2,45}\](:[0-9]{1,5})?$`)
 
 // papiKey returns the API key of a request, or "".
 func papiKey(r *http.Request) string {
@@ -92,11 +98,42 @@ func papiCall(s *Server, method string, status int, hasBody bool) http.HandlerFu
 	}
 }
 
+// papiDoc serves one of the documentation files to a caller with a live
+// token, with the address it was reached at filled in.
+func papiDoc(s *Server, contentType, text string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, err := rpc.InvokeRaw(r.Context(), s.core, rpc.MPAPIDocs, s.papiMeta(r), &rpc.Empty{}); err != nil {
+			s.writeError(w, err)
+			return
+		}
+		out := text
+		if reHost.MatchString(r.Host) {
+			out = strings.ReplaceAll(text, docs.APIHost, r.Host)
+		}
+		h := w.Header()
+		h.Set("Content-Type", contentType)
+		h.Set("Cache-Control", "no-store")
+		_, _ = io.WriteString(w, out)
+	}
+}
+
+// papiPaths are the remote API's endpoints; docs/ describes each of them
+// (a test compares the two).
+func (s *Server) papiPaths() map[string]http.Handler {
+	return map[string]http.Handler{
+		"POST /papi/v1/sites/{site}/domains":            papiCall(s, rpc.MPAPIDomainAdd, http.StatusAccepted, true),
+		"GET /papi/v1/sites/{site}/domains/{domain}":    papiCall(s, rpc.MPAPIDomainGet, http.StatusOK, false),
+		"DELETE /papi/v1/sites/{site}/domains/{domain}": papiCall(s, rpc.MPAPIDomainRemove, http.StatusOK, false),
+		"GET /papi/v1/docs":                             papiDoc(s, "text/markdown; charset=utf-8", docs.API),
+		"GET /papi/v1/openapi.json":                     papiDoc(s, "application/json; charset=utf-8", docs.OpenAPI),
+	}
+}
+
 func (s *Server) papiRoutes() http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("POST /papi/v1/sites/{site}/domains", papiCall(s, rpc.MPAPIDomainAdd, http.StatusAccepted, true))
-	mux.Handle("GET /papi/v1/sites/{site}/domains/{domain}", papiCall(s, rpc.MPAPIDomainGet, http.StatusOK, false))
-	mux.Handle("DELETE /papi/v1/sites/{site}/domains/{domain}", papiCall(s, rpc.MPAPIDomainRemove, http.StatusOK, false))
+	for pattern, h := range s.papiPaths() {
+		mux.Handle(pattern, h)
+	}
 	mux.Handle("/papi/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, rpc.NewError(http.StatusNotFound, "not_found", "Không có endpoint này"))
 	}))

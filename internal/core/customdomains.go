@@ -516,6 +516,12 @@ func (c *Core) papiDomainRemove(ctx context.Context, call *rpc.Call, req *rpc.Cu
 	return &rpc.Empty{}, nil
 }
 
+// papiDocs lets the web tier hand out the API's documentation: the call
+// itself has checked the token, like every other one of the remote API.
+func (c *Core) papiDocs(context.Context, *rpc.Call, *rpc.Empty) (*rpc.Empty, error) {
+	return &rpc.Empty{}, nil
+}
+
 // actorOf names who made a call in records kept with the data.
 func actorOf(call *rpc.Call) string {
 	switch {

@@ -518,6 +518,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MPAPIDomainAdd, rpc.LevelToken, c.papiDomainAdd)
 	rpc.Register(s, rpc.MPAPIDomainGet, rpc.LevelToken, c.papiDomainGet)
 	rpc.Register(s, rpc.MPAPIDomainRemove, rpc.LevelToken, c.papiDomainRemove)
+	rpc.Register(s, rpc.MPAPIDocs, rpc.LevelToken, c.papiDocs)
 	rpc.Register(s, rpc.MAttackerDetail, rpc.LevelSession, c.attackerDetail)
 	rpc.Register(s, rpc.MGuardSettings, rpc.LevelSession, c.guardSettingsGet)
 	rpc.Register(s, rpc.MGuardSettingsSet, rpc.LevelElevated, c.guardSettingsSet)
