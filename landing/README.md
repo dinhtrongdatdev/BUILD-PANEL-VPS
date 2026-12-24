@@ -26,6 +26,10 @@ Trang chạy ở `vpanel.unro.net`. Lệnh deploy tự gắn tên miền này ch
 npm run ten-mien -- tenmien-cua-ban.vn
 ```
 
+## Chạy trên VPS của bạn thay cho Workers
+
+Tạo website tĩnh trong VPanel rồi chép mọi thứ trong `public` vào thư mục của nó. Hai file chỉ dành cho Cloudflare là `_headers` và `wrangler.jsonc` thì bỏ qua. Đừng để file `.zip` lại trong thư mục website.
+
 ## Sau khi lên mạng
 
 - Thêm trang vào [Google Search Console](https://search.google.com/search-console) và gửi `sitemap.xml`.

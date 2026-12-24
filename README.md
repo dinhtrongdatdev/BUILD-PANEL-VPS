@@ -7,7 +7,13 @@
 
 Panel quản trị VPS siêu nhẹ, ưu tiên bảo mật, viết bằng Go. Một binary duy nhất, giao diện tiếng Việt.
 
-Hệ điều hành hỗ trợ: **Ubuntu 24.04 / 26.04 LTS**.
+**Website:** [vpanel.unro.net](https://vpanel.unro.net/) (giới thiệu, ảnh chụp, cách cài)
+
+[![Trang Tổng quan của VPanel](landing/public/img/tong-quan-1440.webp)](https://vpanel.unro.net/)
+
+Hệ điều hành hỗ trợ: **Ubuntu 24.04 / 26.04 LTS** (amd64, arm64). Hệ điều hành khác chưa được kiểm thử.
+
+> **Giới thiệu: [unro.net](https://unro.net/)**, API các model AI không kiểm duyệt với giá rẻ.
 
 ## Trạng thái
 
