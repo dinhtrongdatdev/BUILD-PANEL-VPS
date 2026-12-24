@@ -1766,6 +1766,8 @@ export interface Site extends SiteSettings {
   cloudflare_only: boolean
   /** since when visitors only get a notice (POST /api/sites/{name}/pause); 0 = not paused */
   paused_at: number
+  /** since when a project's website is off its project, kept but answering with the same notice; 0 = it is not */
+  detached_at: number
   /** what its Redis keys start with ("" = not set) */
   redis_prefix: string
 }

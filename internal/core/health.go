@@ -278,7 +278,11 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 	if sites, err := c.allSites(ctx); err == nil {
 		for _, r := range sites {
 			if at := c.sitePaused(ctx, r.s.Name); at > 0 {
-				s.Paused = append(s.Paused, health.Paused{Site: r.s.Name, Domain: r.s.Domains[0], Days: int(now.Sub(time.Unix(at, 0)).Hours() / 24)})
+				p := health.Paused{Site: r.s.Name, Domain: r.s.Domains[0], Days: int(now.Sub(time.Unix(at, 0)).Hours() / 24)}
+				if c.sitePausedAt(ctx, r.s.Name) == 0 {
+					p.Project = r.s.Project
+				}
+				s.Paused = append(s.Paused, p)
 			}
 			if r.cert.Mode == "" || r.cert.NotAfter == 0 {
 				continue

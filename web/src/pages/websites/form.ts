@@ -79,12 +79,14 @@ export interface SitePreset {
   kind?: SiteKind
   project?: string
   php?: string
+  /** one per line */
+  domains?: string
 }
 
 export function formForNewSite(preset: SitePreset = {}): SiteForm {
   return {
     name: '',
-    domains: '',
+    domains: preset.domains ?? '',
     kind: preset.kind ?? 'static',
     root: '',
     upstream: '',
@@ -357,7 +359,7 @@ export function validateSiteForm(
     errors.upstream = u.error
   } else {
     project = f.project.trim()
-    if (!project) errors.project = 'Chọn Go project mà website gửi truy cập tới.'
+    if (!project) errors.project = 'Chọn project mà website gửi truy cập tới.'
   }
 
   const maxBody = uint(f.maxBody)

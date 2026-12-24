@@ -2169,6 +2169,9 @@ type Site struct {
 	CloudflareOnly bool `json:"cloudflare_only"`
 	// PausedAt: since when visitors only get a notice (0 = not paused).
 	PausedAt int64 `json:"paused_at"`
+	// DetachedAt: since when a project's website is off its project, kept
+	// but answering with the same notice (0 = it is not).
+	DetachedAt int64 `json:"detached_at"`
 	// RedisPrefix: what the names of the website's Redis keys start with, as
 	// the administrator set it.
 	RedisPrefix string `json:"redis_prefix"`
@@ -2181,6 +2184,16 @@ type SitePauseReq struct {
 	Name string `json:"name"`
 	On   bool   `json:"on"`
 }
+
+const MSitesDetach = "Sites.Detach" // POST /api/sites/{name}/detach
+
+// SiteDetachReq takes a website off its project or puts it back.
+type SiteDetachReq struct {
+	Name string `json:"name"`
+	On   bool   `json:"on"`
+}
+
+func (r *SiteDetachReq) SetName(n string) { r.Name = n }
 
 const (
 	MSitesAPIRule = "Sites.APIRule" // POST /api/sites/api-rule (2FA re-check)

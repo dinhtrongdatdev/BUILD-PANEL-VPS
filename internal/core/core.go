@@ -534,6 +534,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MAlertsTest, rpc.LevelElevated, c.alertsTest)
 	rpc.Register(s, rpc.MAlertsChats, rpc.LevelElevated, c.alertsChats)
 	rpc.Register(s, rpc.MSitesPause, rpc.LevelElevated, c.sitesPause)
+	rpc.Register(s, rpc.MSitesDetach, rpc.LevelSession, c.sitesDetach)
 	rpc.Register(s, rpc.MSitesRedis, rpc.LevelElevated, c.sitesRedis)
 	rpc.Register(s, rpc.MRedisKeys, rpc.LevelSession, c.redisKeys)
 	rpc.Register(s, rpc.MRedisValue, rpc.LevelSession, c.redisValue)

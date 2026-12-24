@@ -96,7 +96,7 @@ function aliases(s: Site): string {
   <div class="page">
     <PageHeader
       title="Website"
-      description="Tên miền, nginx và chứng chỉ SSL: mỗi website nhận truy cập cho một hoặc nhiều tên miền và gửi tới một thư mục, một ứng dụng hoặc một Go project."
+      description="Tên miền, nginx và chứng chỉ SSL: mỗi website nhận truy cập cho một hoặc nhiều tên miền và gửi tới một thư mục, một ứng dụng hoặc một project."
     >
       <span v-if="stale" class="stale" role="status">
         <span class="stale-dot" aria-hidden="true" />
@@ -181,7 +181,7 @@ function aliases(s: Site): string {
             <span class="step-num" aria-hidden="true">2</span>
             <span>
               <strong>Thêm website</strong> — chọn nơi nhận truy cập: một thư mục (website tĩnh), một ứng dụng đang chạy
-              (reverse proxy) hoặc một Go project.
+              (reverse proxy) hoặc một project.
             </span>
           </li>
           <li>
@@ -223,6 +223,13 @@ function aliases(s: Site): string {
                       aliases(s)
                     }}</span>
                     <BaseBadge v-if="s.paused_at" class="cf" tone="warn" title="Khách chỉ thấy trang thông báo">Tạm dừng</BaseBadge>
+                    <BaseBadge
+                      v-if="s.detached_at"
+                      class="cf"
+                      tone="warn"
+                      :title="`Đã gỡ khỏi project ${s.project} nhưng website vẫn còn: mở Quản lý để gắn lại hoặc xoá`"
+                      >Đã gỡ khỏi project</BaseBadge
+                    >
                     <BaseBadge v-if="s.cloudflare_only" class="cf" tone="neutral" title="Chỉ nhận khách đi qua Cloudflare">Cloudflare</BaseBadge>
                   </td>
                   <td role="cell" class="is-nowrap" data-label="Loại">{{ kindText(s) }}</td>
@@ -273,6 +280,9 @@ function aliases(s: Site): string {
 <style scoped>
 .cf {
   margin-top: 4px;
+}
+.slink + .cf {
+  margin-left: 8px;
 }
 .stale {
   display: inline-flex;

@@ -35,7 +35,7 @@ const poll = usePolling(async (signal) => {
     if (s) {
       const m = new Map<string, string[]>()
       for (const site of s.sites) {
-        if (site.kind === 'project' && site.project) m.set(site.project, [...(m.get(site.project) ?? []), ...site.domains.slice(0, 1)])
+        if (site.kind === 'project' && site.project && !site.detached_at) m.set(site.project, [...(m.get(site.project) ?? []), ...site.domains.slice(0, 1)])
       }
       domains.value = m
     }

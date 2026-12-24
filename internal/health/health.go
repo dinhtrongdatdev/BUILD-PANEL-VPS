@@ -417,11 +417,12 @@ func downCheck(d SiteDown) rpc.HealthCheck {
 	return c
 }
 
-// Paused is a website its administrator paused, Days ago.
+// Paused is a website its administrator paused, or took off Project, Days ago.
 type Paused struct {
-	Site   string
-	Domain string
-	Days   int
+	Site    string
+	Domain  string
+	Days    int
+	Project string
 }
 
 // CloudflareWatch is a website that takes visitors from Cloudflare only;
@@ -578,6 +579,10 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 	for _, p := range s.Paused {
 		ch := rpc.HealthCheck{Key: "web:paused:" + p.Site, Group: "web", Where: "Website " + p.Domain, Level: Info,
 			Link: "/websites/" + p.Site, Title: "Đang tạm dừng", Hint: "Mở trang của website rồi bấm Cho chạy lại khi đã xử lý xong."}
+		if p.Project != "" {
+			ch.Title = "Đã gỡ khỏi project " + p.Project + ", website vẫn còn"
+			ch.Hint = "Mở trang của website: gắn lại nếu gỡ nhầm, hoặc xoá website nếu không dùng nữa."
+		}
 		if p.Days > 0 {
 			ch.Value = fmt.Sprintf("%d ngày", p.Days)
 		}

@@ -15,8 +15,17 @@ import (
 
 func pausedKey(site string) string { return "site.paused." + site }
 
-// sitePaused is when the website was paused (0 = it is not).
+// sitePaused is since when visitors only get the notice (0 = they get the
+// website): it is paused, or taken off its project.
 func (c *Core) sitePaused(ctx context.Context, site string) int64 {
+	if at := c.sitePausedAt(ctx, site); at > 0 {
+		return at
+	}
+	return c.siteDetached(ctx, site)
+}
+
+// sitePausedAt is when the administrator paused the website (0 = not paused).
+func (c *Core) sitePausedAt(ctx context.Context, site string) int64 {
 	var at int64
 	_, _ = c.db.SettingJSON(ctx, pausedKey(site), &at)
 	return at
@@ -29,7 +38,7 @@ func (c *Core) sitesPause(ctx context.Context, call *rpc.Call, req *rpc.SitePaus
 	if err != nil {
 		return nil, err
 	}
-	prev := c.sitePaused(ctx, r.s.Name)
+	prev := c.sitePausedAt(ctx, r.s.Name)
 	if (prev > 0) == req.On {
 		v := c.siteView(ctx, r)
 		return &v, nil

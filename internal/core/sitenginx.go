@@ -129,6 +129,9 @@ func (c *Core) sitesNginxSet(ctx context.Context, call *rpc.Call, req *rpc.SiteN
 	}
 	if c.sitePaused(ctx, r.s.Name) > 0 {
 		// nginx could not check it: the file in place is the notice.
+		if c.sitePausedAt(ctx, r.s.Name) == 0 {
+			return nil, rpc.Invalid("Website đã gỡ khỏi project: gắn lại rồi mới sửa cấu hình nginx")
+		}
 		return nil, rpc.Invalid("Website đang tạm dừng: cho chạy lại rồi mới sửa cấu hình nginx")
 	}
 	ng, err := normalizeNginx(req.SiteNginx, r)

@@ -19,7 +19,7 @@ import {
 import SiteForm from './SiteForm.vue'
 import { wildcardOf } from './shared'
 
-// "Thêm website" (also "Gắn tên miền" on a Go project, with the kind and the
+// "Thêm website" (also "Gắn tên miền" on a project, with the kind and the
 // project chosen already). Once created, the dialog offers the free
 // certificate: `done` tells the caller whether to go on with it.
 const props = withDefaults(defineProps<{ open: boolean; serverIps?: string[]; preset?: SitePreset }>(), {
@@ -100,13 +100,13 @@ function close(): void {
     <form v-if="!created" :id="formId" ref="formEl" novalidate @submit.prevent="submit">
       <p class="modal-text">
         <template v-if="preset.project">
-          nginx nhận truy cập cho các tên miền dưới đây và gửi tới Go project <strong>{{ preset.project }}</strong>.
+          nginx nhận truy cập cho các tên miền dưới đây và gửi tới project <strong>{{ preset.project }}</strong>.
         </template>
         <template v-else>nginx nhận truy cập cho các tên miền dưới đây và gửi tới nơi bạn chọn.</template>
         Có thể xin chứng chỉ SSL miễn phí ngay sau khi tạo.
       </p>
       <AlertBox v-if="error" tone="danger">{{ error }}</AlertBox>
-      <SiteForm :form="form" :errors="errors" :server-ips="serverIps" />
+      <SiteForm :form="form" :errors="errors" :server-ips="serverIps" :for-project="!!preset.project" />
     </form>
 
     <div v-else class="done">

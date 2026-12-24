@@ -14,12 +14,15 @@ import { useNow } from '../../composables/useNow'
 import { usePolling } from '../../composables/usePolling'
 import { toast } from '../../state/toast'
 import SiteCreateDialog from '../websites/SiteCreateDialog.vue'
+import SiteDetached from '../websites/SiteDetached.vue'
 import SiteSslBadge from '../websites/SiteSslBadge.vue'
 import { siteLink } from '../websites/shared'
+import ProjectDomainsDialog from './ProjectDomainsDialog.vue'
 
-// "Tên miền" of a project: the websites (nginx) that send their traffic to
-// it, and "Gắn tên miền" to add one (the create dialog with the kind and the
-// project chosen already).
+// "Tên miền" of a project: every domain that leads to it, whichever website
+// (nginx) holds it, and the dialog that adds and removes them. The first one
+// opens the website create dialog, with the kind and the project chosen
+// already. A website taken off the project stays in sight here.
 const props = defineProps<{ project: string; port: number }>()
 const emit = defineEmits<{ attached: [] }>()
 
@@ -28,11 +31,18 @@ const all = shallowRef<Site[] | null>(null)
 const server = shallowRef<WebServer | null>(null)
 const error = ref('')
 const creating = ref(false)
+const managing = ref(false)
+/** names typed in the domains dialog, for a website of their own */
+const domains = ref('')
 const now = useNow(60_000)
 
+// An answer that was on its way when something changed is dropped.
+let epoch = 0
 const poll = usePolling(async (signal) => {
+  const at = epoch
   try {
     const r = await api.sites({ signal })
+    if (at !== epoch) return
     all.value = r.sites
     server.value = r.server
     error.value = ''
@@ -41,8 +51,38 @@ const poll = usePolling(async (signal) => {
   }
 }, 15_000)
 
-const sites = computed(() => (all.value ?? []).filter((s) => s.kind === 'project' && s.project === props.project))
+const mine = computed(() => (all.value ?? []).filter((s) => s.kind === 'project' && s.project === props.project))
+const sites = computed(() => mine.value.filter((s) => !s.detached_at))
+const detached = computed(() => mine.value.filter((s) => s.detached_at))
+const count = computed(() => sites.value.reduce((n, s) => n + s.domains.length, 0))
 const installed = computed(() => !!server.value?.installed)
+
+function open(): void {
+  if (mine.value.length) {
+    managing.value = true
+  } else {
+    domains.value = ''
+    creating.value = true
+  }
+}
+
+function onSeparate(names: string): void {
+  managing.value = false
+  domains.value = names
+  creating.value = true
+}
+
+function onChanged(site: Site): void {
+  epoch++
+  all.value = (all.value ?? []).map((s) => (s.name === site.name ? site : s))
+  poll.refresh()
+}
+
+/** Put back from the card: the page may have been waiting for a website. */
+function onAttached(site: Site): void {
+  onChanged(site)
+  emit('attached')
+}
 
 function onDone(site: Site, ssl: boolean): void {
   creating.value = false
@@ -51,17 +91,23 @@ function onDone(site: Site, ssl: boolean): void {
     void router.push({ name: 'website-detail', params: { name: site.name }, query: { tab: 'ssl', issue: '1' } })
   } else {
     emit('attached')
+    epoch++
     poll.refresh()
   }
+}
+
+function closeManaging(): void {
+  managing.value = false
+  if (sites.value.length) emit('attached')
 }
 </script>
 
 <template>
-  <BaseCard title="Tên miền" subtitle="Truy cập project qua tên miền, có HTTPS, nhờ nginx">
+  <BaseCard title="Tên miền" :subtitle="count ? `Đang gắn ${count} tên miền` : 'Truy cập project qua tên miền, có HTTPS, nhờ nginx'">
     <template v-if="installed" #actions>
-      <BaseButton size="sm" @click="creating = true">
-        <template #icon><AppIcon name="plus" :size="14" /></template>
-        Gắn tên miền
+      <BaseButton size="sm" @click="open">
+        <template #icon><AppIcon :name="mine.length ? 'settings' : 'plus'" :size="14" /></template>
+        {{ mine.length ? 'Thêm, gỡ tên miền' : 'Gắn tên miền' }}
       </BaseButton>
     </template>
 
@@ -88,7 +134,7 @@ function onDone(site: Site, ssl: boolean): void {
           <code>127.0.0.1:{{ port }}</code
           >.
         </p>
-        <BaseButton variant="primary" size="sm" @click="creating = true">
+        <BaseButton v-if="!mine.length" variant="primary" size="sm" @click="open">
           <template #icon><AppIcon name="globe" :size="14" /></template>
           Gắn tên miền
         </BaseButton>
@@ -100,9 +146,7 @@ function onDone(site: Site, ssl: boolean): void {
             <RouterLink class="dom-link" :to="{ name: 'website-detail', params: { name: s.name } }">
               {{ s.domains[0] || s.name }}
             </RouterLink>
-            <span v-if="s.domains.length > 1" class="dom-more" :title="s.domains.slice(1).join(', ')">
-              +{{ s.domains.length - 1 }} tên miền khác
-            </span>
+            <span v-for="d in s.domains.slice(1)" :key="d" class="dom-more">{{ d }}</span>
           </div>
           <BaseBadge v-if="s.paused_at" tone="warn" title="Khách chỉ thấy trang thông báo">Tạm dừng</BaseBadge>
           <SiteSslBadge :site="s" :now="now" />
@@ -120,6 +164,10 @@ function onDone(site: Site, ssl: boolean): void {
         </li>
       </ul>
 
+      <template v-if="installed">
+        <SiteDetached v-for="s in detached" :key="s.name" :site="s" @attached="onAttached" />
+      </template>
+
       <AlertBox v-if="installed && server && !server.running" tone="warn">
         nginx đang không chạy: các tên miền này không truy cập được.
         <RouterLink :to="{ name: 'app-detail', params: { name: 'nginx' } }">Mở Ứng dụng → Nginx</RouterLink>
@@ -129,9 +177,20 @@ function onDone(site: Site, ssl: boolean): void {
     <SiteCreateDialog
       :open="creating"
       :server-ips="server?.server_ips ?? []"
-      :preset="{ kind: 'project', project }"
+      :preset="{ kind: 'project', project, domains }"
       @close="creating = false"
       @done="onDone"
+    />
+    <ProjectDomainsDialog
+      :open="managing"
+      :project="project"
+      :sites="sites"
+      :detached="detached"
+      :all="all ?? []"
+      :server-ips="server?.server_ips ?? []"
+      @close="closeManaging"
+      @changed="onChanged"
+      @separate="onSeparate"
     />
   </BaseCard>
 </template>
@@ -194,7 +253,9 @@ function onDone(site: Site, ssl: boolean): void {
   color: var(--accent);
 }
 .dom-more {
-  font-size: var(--fs-xs);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
   color: var(--text-2);
 }
 .dom-open {

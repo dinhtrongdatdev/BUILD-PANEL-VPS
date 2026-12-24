@@ -63,7 +63,7 @@ async function remove(): Promise<void> {
 </script>
 
 <template>
-  <BaseCard class="danger-card" title="Vùng nguy hiểm">
+  <BaseCard id="xoa-website" class="danger-card" title="Vùng nguy hiểm">
     <div class="danger">
       <div class="danger-text">
         <p class="danger-title">Xoá website này</p>
@@ -106,7 +106,7 @@ async function remove(): Promise<void> {
           </p>
         </template>
         <p v-else class="modal-text">
-          <template v-if="site.kind === 'project'">Go project {{ site.project }} vẫn chạy như cũ.</template>
+          <template v-if="site.kind === 'project'">Project {{ site.project }} vẫn chạy như cũ.</template>
           <template v-else>Ứng dụng tại {{ site.target }} không bị động tới.</template>
         </p>
         <FormField v-slot="f" :label="`Gõ “${main}” để xác nhận`" :error="error">

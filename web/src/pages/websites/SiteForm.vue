@@ -36,6 +36,8 @@ const props = withDefaults(
     errors: SiteFormErrors
     /** the name cannot change once the site exists (and is not asked for) */
     editing?: boolean
+    /** opened from a project: the kind and the project are settled */
+    forProject?: boolean
     /** this VPS's public addresses, for the DNS hint */
     serverIps?: string[]
   }>(),
@@ -191,7 +193,7 @@ watch(
     </FormField>
     <DomainCheckList :items="domainItems" :server-ips="serverIps" />
 
-    <div class="field">
+    <div v-if="!forProject" class="field">
       <span :id="`${kindName}-label`" class="field-label">Loại website</span>
       <div class="kinds" role="radiogroup" :aria-labelledby="`${kindName}-label`">
         <label v-for="k in KINDS" :key="k.value" class="kind" :class="{ 'is-on': form.kind === k.value }">
@@ -296,7 +298,7 @@ watch(
       />
     </FormField>
 
-    <template v-else>
+    <template v-else-if="!forProject">
       <FormField
         v-if="!projects || projects.length > 0 || form.project"
         v-slot="f"

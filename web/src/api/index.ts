@@ -418,6 +418,7 @@ function site(s: Site): Site {
     },
     cloudflare_only: !!s.cloudflare_only,
     paused_at: s.paused_at || 0,
+    detached_at: s.detached_at || 0,
   }
 }
 
@@ -920,6 +921,8 @@ export const api = {
   createSite: async (settings: SiteSettings) => site(await post<Site>('/api/sites', settings)),
   /** Shuts one website (visitors get a notice, its PHP stops) or opens it again (needs 2FA). */
   pauseSite: async (name: string, on: boolean) => site(await post<Site>(`${siteUrl(name)}/pause`, { on })),
+  /** Takes a website off its project (it stays, visitors get a notice) or puts it back. */
+  detachSite: async (name: string, on: boolean) => site(await post<Site>(`${siteUrl(name)}/detach`, { on })),
   /** Visitors from Cloudflare only, for several websites (needs 2FA). Looks at their DNS first. */
   sitesCloudflare: async (names: string[], on: boolean): Promise<SiteCloudflareResp> => {
     const r = await post<SiteCloudflareResp>('/api/sites/cloudflare', { names, on })

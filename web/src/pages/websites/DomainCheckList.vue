@@ -20,8 +20,10 @@ const props = withDefaults(
     serverIps?: string[]
     delay?: number
     showIps?: boolean
+    /** the first name is the website's main one */
+    showMain?: boolean
   }>(),
-  { serverIps: () => [], delay: 600, showIps: true },
+  { serverIps: () => [], delay: 600, showIps: true, showMain: true },
 )
 
 type State =
@@ -114,7 +116,7 @@ function view(item: DomainItem): View {
 }
 
 const rows = computed(() =>
-  props.items.map((item, i) => ({ key: item.domain || item.input, item, main: i === 0, view: view(item) })),
+  props.items.map((item, i) => ({ key: item.domain || item.input, item, main: props.showMain && i === 0, view: view(item) })),
 )
 
 const ips = computed(() => {

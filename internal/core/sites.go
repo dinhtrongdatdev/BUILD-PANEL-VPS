@@ -105,7 +105,7 @@ func (c *Core) siteTarget(ctx context.Context, s rpc.SiteSettings) (string, erro
 	case nginx.KindProject:
 		p, _, err := c.loadProject(ctx, s.Project)
 		if err != nil {
-			return "", rpc.Invalid("Không có Go project tên " + s.Project)
+			return "", rpc.Invalid("Không có project tên " + s.Project)
 		}
 		if p.Port <= 0 {
 			return "", rpc.Invalid("Project " + s.Project + " chưa đặt port")
@@ -258,7 +258,7 @@ func (c *Core) normalizeSite(ctx context.Context, s rpc.SiteSettings, existing s
 		s.Upstream, s.Root, s.Project = u, "", ""
 	case nginx.KindProject:
 		if _, _, err := c.loadProject(ctx, s.Project); err != nil {
-			return s, rpc.Invalid("Không có Go project tên " + s.Project)
+			return s, rpc.Invalid("Không có project tên " + s.Project)
 		}
 		s.Root, s.Upstream = "", ""
 	default:
@@ -323,7 +323,8 @@ func (c *Core) siteView(ctx context.Context, r siteRow) rpc.Site {
 // websites) already read.
 func (c *Core) siteViewWith(ctx context.Context, r siteRow, use unitUse) rpc.Site {
 	v := rpc.Site{SiteSettings: r.s, CreatedAt: r.created, Cert: r.cert, RateLimit: c.siteRate(ctx, r.s.Name),
-		CloudflareOnly: c.siteCloudflare(ctx, r.s.Name), PausedAt: c.sitePaused(ctx, r.s.Name), RedisPrefix: c.siteRedisPrefix(ctx, r.s.Name)}
+		CloudflareOnly: c.siteCloudflare(ctx, r.s.Name), PausedAt: c.sitePausedAt(ctx, r.s.Name),
+		DetachedAt: c.siteDetached(ctx, r.s.Name), RedisPrefix: c.siteRedisPrefix(ctx, r.s.Name)}
 	v.Target, _ = c.siteTarget(ctx, r.s)
 	if v.Domains == nil {
 		v.Domains = []string{}
@@ -485,7 +486,7 @@ func (c *Core) sitesCreate(ctx context.Context, call *rpc.Call, req *rpc.SiteSet
 	return &v, nil
 }
 
-func (c *Core) sitesUpdate(ctx context.Context, call *rpc.Call, req *rpc.SiteSettings) (*rpc.Site, error) {
+func (c *Core) sitesUpdate(ctx context.Context, call *rpc.Call, req *rpc.SiteSettings) (_ *rpc.Site, err error) {
 	siteMu.Lock()
 	defer siteMu.Unlock()
 	r, err := c.loadSite(ctx, req.Name)
@@ -497,6 +498,17 @@ func (c *Core) sitesUpdate(ctx context.Context, call *rpc.Call, req *rpc.SiteSet
 		return nil, err
 	}
 	next := siteRow{s: s, cert: r.cert, ng: r.ng, created: r.created}
+	// Another target: a website taken off its project is in use again.
+	if at := c.siteDetached(ctx, s.Name); at > 0 && (s.Kind != r.s.Kind || s.Project != r.s.Project) {
+		if err := c.db.SetSettingJSON(ctx, detachedKey(s.Name), 0); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err != nil {
+				_ = c.db.SetSettingJSON(ctx, detachedKey(s.Name), at)
+			}
+		}()
+	}
 	// A certificate that no longer covers every name stays usable for the
 	// names it has; a new one is needed for the rest.
 	conf, err := c.renderSite(ctx, next)
@@ -581,7 +593,7 @@ func (c *Core) sitesDelete(ctx context.Context, call *rpc.Call, req *rpc.SiteDel
 // dropSiteState forgets what is kept about a website beside its row. A new
 // one starts with it too: one deleted by 0.31.1 left its Redis prefix behind.
 func (c *Core) dropSiteState(ctx context.Context, name string) {
-	for _, k := range []string{rateKey(name), cloudflareKey(name), apiKey(name), pausedKey(name), siteRedisKey(name), guardKey(name)} {
+	for _, k := range []string{rateKey(name), cloudflareKey(name), apiKey(name), pausedKey(name), detachedKey(name), siteRedisKey(name), guardKey(name)} {
 		if _, err := c.db.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", k); err != nil {
 			c.log.Warn("website's setting not deleted", "key", k, "err", err)
 		}
@@ -594,12 +606,13 @@ func (c *Core) dropSiteState(ctx context.Context, name string) {
 	c.usual.forget(name)
 }
 
-// sitesForProject: sites that send requests to a project.
+// sitesForProject: sites that send requests to a project. One taken off it
+// does not, and does not keep the project from being deleted.
 func (c *Core) sitesForProject(ctx context.Context, project string) []string {
 	var out []string
 	all, _ := c.allSites(ctx)
 	for _, r := range all {
-		if r.s.Kind == nginx.KindProject && r.s.Project == project {
+		if r.s.Kind == nginx.KindProject && r.s.Project == project && c.siteDetached(ctx, r.s.Name) == 0 {
 			out = append(out, r.s.Name)
 		}
 	}

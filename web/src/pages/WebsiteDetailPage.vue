@@ -19,6 +19,7 @@ import SiteCustomDomains from './websites/SiteCustomDomains.vue'
 import SiteApis from './websites/SiteApis.vue'
 import SiteCloudflare from './websites/SiteCloudflare.vue'
 import SiteDanger from './websites/SiteDanger.vue'
+import SiteDetached from './websites/SiteDetached.vue'
 import SiteNginx from './websites/SiteNginx.vue'
 import SitePause from './websites/SitePause.vue'
 import SitePhpCard from './websites/SitePhpCard.vue'
@@ -73,8 +74,14 @@ const poll = usePolling(async (signal) => {
   try {
     const s = await api.site(wanted, { signal })
     if (wanted !== name.value || mine !== epoch) return
+    const first = !site.value
     site.value = s
     error.value = ''
+    // the link "Xoá website" leads to a card that was not there yet
+    if (first && route.hash === '#xoa-website') {
+      await nextTick()
+      document.querySelector(route.hash)?.scrollIntoView({ block: 'center' })
+    }
     stale.value = false
   } catch (e) {
     if (isHandled(e) || wanted !== name.value || mine !== epoch) return
@@ -271,6 +278,7 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
         trở lại.
       </AlertBox>
 
+      <SiteDetached v-if="site.detached_at" class="page-alert" :site="site" @attached="apply" />
       <SitePause v-if="site.paused_at" :site="site" @changed="refresh" />
 
       <div ref="tablist" class="tabs" role="tablist" :aria-label="`Quản lý website ${main}`" @keydown="onKeydown">
@@ -365,7 +373,7 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
           <SitePhpCard v-if="site.kind === 'php'" :site="site" @changed="refresh" />
           <SiteRateLimit :key="`rate-${site.name}`" :site="site" @changed="refresh" />
           <SiteCloudflare :key="`cf-${site.name}`" :site="site" @changed="refresh" />
-          <SitePause v-if="!site.paused_at" :site="site" @changed="refresh" />
+          <SitePause v-if="!site.paused_at && !site.detached_at" :site="site" @changed="refresh" />
 
           <div class="grid">
             <SiteSettingsCard

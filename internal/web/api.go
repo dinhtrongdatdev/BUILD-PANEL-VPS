@@ -477,6 +477,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/sites/rate-limit", post[rpc.SiteRateReq](s, rpc.MSitesRateLimit))
 	mux.Handle("POST /api/sites/{name}", named[rpc.SiteSettings](s, rpc.MSitesUpdate, true))
 	mux.Handle("POST /api/sites/{name}/pause", named[rpc.SitePauseReq](s, rpc.MSitesPause, true))
+	mux.Handle("POST /api/sites/{name}/detach", named[rpc.SiteDetachReq](s, rpc.MSitesDetach, true))
 	mux.Handle("POST /api/sites/{name}/redis-prefix", named[rpc.SiteRedisReq](s, rpc.MSitesRedis, true))
 	mux.Handle("POST /api/redis/keys", post[rpc.RedisKeysReq](s, rpc.MRedisKeys))
 	mux.Handle("POST /api/redis/value", post[rpc.RedisValueReq](s, rpc.MRedisValue))

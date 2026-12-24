@@ -45,7 +45,7 @@ const now = useNow(60_000)
 async function load(): Promise<void> {
   try {
     const r = await api.sites()
-    mine.value = r.sites.filter((s) => s.kind === 'project' && s.project === props.project)
+    mine.value = r.sites.filter((s) => s.kind === 'project' && s.project === props.project && !s.detached_at)
     server.value = r.server
     error.value = ''
     const s = mine.value.find((x) => x.name === chosen.value) ?? mine.value[0] ?? null
@@ -65,7 +65,9 @@ const poll = usePolling(async (signal) => {
   const at = epoch
   try {
     const s = await api.site(name, { signal })
-    if (name === chosen.value && at === epoch) site.value = s
+    if (name !== chosen.value || at !== epoch) return
+    if (s.detached_at) void load() // taken off the project meanwhile
+    else site.value = s
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) void load() // deleted meanwhile
   }
