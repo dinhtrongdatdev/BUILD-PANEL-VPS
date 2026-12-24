@@ -1,4 +1,9 @@
-# VPanel
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/vpanel-logo-dark.svg">
+    <img src="docs/logo/vpanel-logo-light.svg" alt="VPanel" height="48">
+  </picture>
+</h1>
 
 Panel quản trị VPS siêu nhẹ, ưu tiên bảo mật, viết bằng Go. Một binary duy nhất, giao diện tiếng Việt.
 

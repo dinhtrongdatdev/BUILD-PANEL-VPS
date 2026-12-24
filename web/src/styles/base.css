@@ -120,6 +120,16 @@ strong {
   stroke: var(--on-accent);
 }
 
+/* the lamp of a server that is up; the same in both themes, like the favicon */
+.brand-mark-dot {
+  fill: #5fe08a;
+}
+
+.brand-word {
+  flex: none;
+  display: block;
+}
+
 .app-boot {
   position: fixed;
   inset: 0;

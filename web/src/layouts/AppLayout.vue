@@ -6,6 +6,7 @@ import ThemeToggle from '../components/ThemeToggle.vue'
 import UserMenu from '../components/UserMenu.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
 import BrandMark from '../components/ui/BrandMark.vue'
+import BrandWord from '../components/ui/BrandWord.vue'
 import { useHealth } from '../composables/useHealth'
 import { navItems, type NavBadge, type NavItem } from '../nav'
 import { session } from '../state/session'
@@ -185,7 +186,7 @@ onBeforeUnmount(() => {
       <div class="sidebar-brand">
         <BrandMark :size="26" />
         <span class="sidebar-id">
-          <span class="sidebar-name">VPanel</span>
+          <BrandWord />
           <span class="sidebar-host">{{ hostname }}</span>
         </span>
         <button type="button" class="icon-btn sidebar-close" aria-label="Đóng menu" @click="closeDrawer(true)">

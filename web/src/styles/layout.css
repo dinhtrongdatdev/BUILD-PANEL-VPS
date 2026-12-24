@@ -31,18 +31,13 @@
 
 .sidebar-id {
   display: grid;
+  gap: 5px;
   min-width: 0;
 }
 
 /* the top bar shows it where the sidebar is always there */
 .sidebar-host {
   display: none;
-}
-
-.sidebar-name {
-  font-size: var(--fs-lg);
-  font-weight: 650;
-  letter-spacing: -0.01em;
 }
 
 .sidebar-close {
@@ -694,9 +689,6 @@
   justify-content: center;
   gap: 10px;
   margin-bottom: 18px;
-  font-size: var(--fs-xl);
-  font-weight: 650;
-  letter-spacing: -0.01em;
 }
 
 .auth-card {

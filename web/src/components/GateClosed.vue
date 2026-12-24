@@ -8,6 +8,7 @@ import AlertBox from './ui/AlertBox.vue'
 import AppIcon from './ui/AppIcon.vue'
 import BaseButton from './ui/BaseButton.vue'
 import BrandMark from './ui/BrandMark.vue'
+import BrandWord from './ui/BrandWord.vue'
 
 // Shown instead of the app when the API starts answering bare 404s: the
 // panel hides behind a secret entrance path and its gate cookie (12 h, bound
@@ -55,7 +56,7 @@ async function retry(): Promise<void> {
     <div class="auth-main">
       <div class="auth-brand">
         <BrandMark :size="30" />
-        <span>VPanel</span>
+        <BrandWord :height="16" />
       </div>
       <section class="auth-card auth-card-wide" aria-labelledby="gate-title">
         <h1 id="gate-title" ref="title" class="auth-title" tabindex="-1">Phiên truy cập panel đã hết hạn</h1>

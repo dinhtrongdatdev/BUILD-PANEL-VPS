@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ThemeToggle from '../components/ThemeToggle.vue'
 import BrandMark from '../components/ui/BrandMark.vue'
+import BrandWord from '../components/ui/BrandWord.vue'
 </script>
 
 <template>
@@ -9,7 +10,7 @@ import BrandMark from '../components/ui/BrandMark.vue'
     <main class="auth-main">
       <div class="auth-brand">
         <BrandMark :size="30" />
-        <span>VPanel</span>
+        <BrandWord :height="16" />
       </div>
       <RouterView />
       <p class="auth-foot">Bảng điều khiển VPS</p>
