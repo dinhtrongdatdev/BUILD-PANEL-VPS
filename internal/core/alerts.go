@@ -256,25 +256,32 @@ func (c *Core) serverName() string {
 // deliverAlert sends to every channel that is on; it returns how many took
 // the message and what the others said.
 func (c *Core) deliverAlert(ctx context.Context, a alertsConf, subject, text string) (int, error) {
+	ok, err := c.deliverEach(ctx, a, func(string) (string, string) { return subject, text })
+	return len(ok), err
+}
+
+// deliverEach is deliverAlert with a message of its own for each channel
+// ("telegram", "email"); an empty one is not sent.
+func (c *Core) deliverEach(ctx context.Context, a alertsConf, message func(channel string) (subject, text string)) (map[string]bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	var errs []error
-	ok := 0
+	ok := map[string]bool{}
 	did := func(name string, err error) {
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		} else {
-			ok++
+			ok[strings.ToLower(name)] = true
 		}
 	}
-	if a.TelegramOn {
+	if _, text := message("telegram"); a.TelegramOn && text != "" {
 		token, err := c.openSecret("alerts:telegram", a.Token)
 		if err == nil {
 			err = sendTelegram(ctx, guardedClient(), token, a.TelegramChat, text)
 		}
 		did("Telegram", err)
 	}
-	if a.EmailOn {
+	if subject, text := message("email"); a.EmailOn && text != "" {
 		pass, err := "", error(nil)
 		if a.Pass != "" {
 			pass, err = c.openSecret("alerts:smtp", a.Pass)
@@ -290,20 +297,25 @@ func (c *Core) deliverAlert(ctx context.Context, a alertsConf, subject, text str
 // sendAlert delivers, and remembers how that went for the page. It fails
 // only when no channel took the message.
 func (c *Core) sendAlert(ctx context.Context, a alertsConf, subject, text string) error {
-	ok, err := c.deliverAlert(ctx, a, subject, text)
+	_, err := c.sendEach(ctx, a, func(string) (string, string) { return subject, text })
+	return err
+}
+
+func (c *Core) sendEach(ctx context.Context, a alertsConf, message func(channel string) (subject, text string)) (map[string]bool, error) {
+	ok, err := c.deliverEach(ctx, a, message)
 	c.alerts.mu.Lock()
 	c.alerts.err, c.alerts.errAt = "", time.Time{}
 	if err != nil {
 		c.alerts.err, c.alerts.errAt = strings.ReplaceAll(err.Error(), "\n", "; "), c.now()
 	}
-	if ok > 0 {
+	if len(ok) > 0 {
 		c.alerts.sent = c.now().Unix()
 	}
 	c.alerts.mu.Unlock()
-	if ok > 0 {
-		return nil
+	if len(ok) > 0 {
+		return ok, nil
 	}
-	return err
+	return ok, err
 }
 
 // alertsError is what the health page says when nothing gets through.
@@ -325,6 +337,9 @@ func (c *Core) watchAlerts(ctx context.Context) {
 		if err := c.runAlerts(ctx); err != nil && ctx.Err() == nil {
 			c.log.Warn("alert not sent", "err", err)
 		}
+		if err := c.runReports(ctx); err != nil && ctx.Err() == nil {
+			c.log.Warn("report not sent", "err", err)
+		}
 		if err := c.tellGuard(ctx); err != nil && ctx.Err() == nil {
 			c.log.Warn("alert not sent", "err", err)
 		}
@@ -334,6 +349,7 @@ func (c *Core) watchAlerts(ctx context.Context) {
 type alertRow struct {
 	id                                     int64
 	key, level, place, title, value, state string
+	link                                   string
 	started, ended                         int64
 	fresh                                  bool
 	signs                                  []string // all met during the incident
@@ -361,7 +377,7 @@ func (c *Core) runAlerts(ctx context.Context) error {
 	if !ready {
 		return nil // nothing was checked yet since the panel started
 	}
-	rows, err := c.db.QueryContext(ctx, `SELECT id, key, level, place, title, value, alerted, started, ended, fresh, signs FROM incidents
+	rows, err := c.db.QueryContext(ctx, `SELECT id, key, level, place, title, value, alerted, started, ended, fresh, signs, link FROM incidents
 		WHERE ended = 0 OR (alerted <> '' AND alerted <> ?) ORDER BY id`, alertClosed)
 	if err != nil {
 		return err
@@ -370,7 +386,7 @@ func (c *Core) runAlerts(ctx context.Context) error {
 	for rows.Next() {
 		var r alertRow
 		var signs string
-		if err := rows.Scan(&r.id, &r.key, &r.level, &r.place, &r.title, &r.value, &r.state, &r.started, &r.ended, &r.fresh, &signs); err != nil {
+		if err := rows.Scan(&r.id, &r.key, &r.level, &r.place, &r.title, &r.value, &r.state, &r.started, &r.ended, &r.fresh, &signs, &r.link); err != nil {
 			rows.Close()
 			return err
 		}
@@ -381,22 +397,43 @@ func (c *Core) runAlerts(ctx context.Context) error {
 	rows.Close()
 	ignored := c.ignoredChecks(ctx, now)
 
-	var crit, warn, done []string
+	plan := c.loadPlan(ctx)
+	quiet, resting := quietNow(plan.Quiet, now), c.maintained(ctx, now)
+	only := map[string]string{} // the one channel of a rule
+	for _, x := range plan.Rules {
+		if x.Channel == "telegram" && a.TelegramOn || x.Channel == "email" && a.EmailOn {
+			only[x.ID] = x.Channel
+		}
+	}
+
+	var crit, warn, done []alertLine
 	mark := map[int64]string{}
+	by := map[int64]string{} // the one channel that tells it
 	for _, r := range all {
+		own := ruleID(r.key)
+		target := ""
+		if kind, name := targetOf(r.link, r.key); kind != "" {
+			target = kind + ":" + name
+		}
+		// What is under maintenance, and in quiet hours what is not
+		// critical, waits; it is told afterwards if it is still so.
+		if resting(target) > 0 || quiet && r.level != health.Crit {
+			continue
+		}
+		by[r.id] = only[own]
 		if r.ended > 0 {
 			mark[r.id] = alertClosed
 			if a.Resolved && !ignored.has(r.key, r.level, r.signs) {
-				done = append(done, fmt.Sprintf("✅ %s: %s (kéo dài %s)", r.place, r.title, lasted(r.ended-r.started)))
+				done = append(done, alertLine{only[own], fmt.Sprintf("✅ %s: %s (kéo dài %s)", r.place, r.title, lasted(r.ended-r.started))})
 			}
 			continue
 		}
 		more := r.fresh && r.state != "" && now.Sub(c.alerts.told[r.id]) >= alertMore
-		if (r.seen.id == r.id && ignored.has(r.key, r.seen.nowLvl, r.seen.now)) || (!health.Worse(r.level, orOK(r.state)) && !more) || (a.Level == health.Crit && r.level != health.Crit) {
+		if (r.seen.id == r.id && ignored.has(r.key, r.seen.nowLvl, r.seen.now)) || (!health.Worse(r.level, orOK(r.state)) && !more) || (a.Level == health.Crit && r.level != health.Crit && own == "") {
 			continue
 		}
 		age := now.Sub(time.Unix(r.started, 0))
-		if r.level != health.Crit && age < alertAfter {
+		if r.level != health.Crit && age < alertAfter && own == "" { // a rule has its own minutes
 			continue
 		}
 		if r.state == "" && age < alertAgainAfter && c.alertedLately(ctx, r, now) {
@@ -408,37 +445,26 @@ func (c *Core) runAlerts(ctx context.Context) error {
 			line += "\n    " + validate.Clip(r.value, 300)
 		}
 		if r.level == health.Crit {
-			crit = append(crit, "🔴 "+line)
+			crit = append(crit, alertLine{only[own], "🔴 " + line})
 		} else {
-			warn = append(warn, "🟡 "+line)
+			warn = append(warn, alertLine{only[own], "🟡 " + line})
 		}
 	}
 	boot := c.rebooted(ctx)
 	if len(mark) == 0 && !boot {
 		return nil
 	}
-	subject := ""
-	switch n := len(crit) + len(warn); {
-	case n == 1:
-		subject = strings.TrimSpace(strings.SplitN(strings.TrimLeft(append(crit, warn...)[0], "🔴🟡 "), "\n", 2)[0])
-	case n > 1:
-		subject = fmt.Sprintf("%d sự cố", n)
-	case len(done) > 0:
-		subject = "đã hết sự cố"
-	case boot:
-		subject = "VPS vừa khởi động lại"
-	}
-	lines := append(append(crit, warn...), done...)
-	if len(lines) > alertLines {
-		lines = append(lines[:alertLines:alertLines], fmt.Sprintf("… và %d mục khác, xem trang Sự cố.", len(lines)-alertLines))
-	}
-	if boot {
-		lines = append([]string{"🔄 VPS vừa khởi động lại."}, lines...)
-	}
-	if len(lines) > 0 {
-		head := c.serverName() + ": " + subject
-		if err := c.sendAlert(ctx, a, head, "🖥 "+head+"\n\n"+strings.Join(lines, "\n")); err != nil {
+	sent := map[string]bool{}
+	if len(crit)+len(warn)+len(done) > 0 || boot {
+		if sent, err = c.sendEach(ctx, a, func(channel string) (string, string) {
+			return c.alertText(channel, crit, warn, done, boot)
+		}); err != nil {
 			return err
+		}
+	}
+	for id, channel := range by {
+		if channel != "" && !sent[channel] && len(sent) > 0 {
+			delete(mark, id) // its only channel did not take it: again next time
 		}
 	}
 	if boot {
@@ -454,12 +480,50 @@ func (c *Core) runAlerts(ctx context.Context) error {
 	}
 	return c.db.Tx(ctx, func(tx *sql.Tx) error {
 		for id, state := range mark {
-			if _, err := tx.ExecContext(ctx, "UPDATE incidents SET alerted = ?, fresh = 0 WHERE id = ?", state, id); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE incidents SET alerted = ?, fresh = 0, told = CASE WHEN told = 0 AND ? <> ? THEN ? ELSE told END WHERE id = ?",
+				state, state, alertClosed, now.Unix(), id); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// alertLine is a line of a message; channel "" = every one.
+type alertLine struct{ channel, text string }
+
+// alertText puts together what one channel is told; "" = nothing.
+func (c *Core) alertText(channel string, crit, warn, done []alertLine, boot bool) (subject, text string) {
+	pick := func(in []alertLine) (out []string) {
+		for _, l := range in {
+			if l.channel == "" || l.channel == channel {
+				out = append(out, l.text)
+			}
+		}
+		return out
+	}
+	bad, ok := append(pick(crit), pick(warn)...), pick(done)
+	switch n := len(bad); {
+	case n == 1:
+		subject = strings.TrimSpace(strings.SplitN(strings.TrimLeft(bad[0], "🔴🟡 "), "\n", 2)[0])
+	case n > 1:
+		subject = fmt.Sprintf("%d sự cố", n)
+	case len(ok) > 0:
+		subject = "đã hết sự cố"
+	case boot:
+		subject = "VPS vừa khởi động lại"
+	default:
+		return "", ""
+	}
+	lines := append(bad, ok...)
+	if len(lines) > alertLines {
+		lines = append(lines[:alertLines:alertLines], fmt.Sprintf("… và %d mục khác, xem trang Sự cố.", len(lines)-alertLines))
+	}
+	if boot {
+		lines = append([]string{"🔄 VPS vừa khởi động lại."}, lines...)
+	}
+	head := c.serverName() + ": " + subject
+	return head, "🖥 " + head + "\n\n" + strings.Join(lines, "\n")
 }
 
 func orOK(level string) string {

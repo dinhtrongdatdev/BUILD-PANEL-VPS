@@ -3,6 +3,13 @@
 
 import { get, post, upload, type RequestOptions, type UploadOptions } from './http'
 import type {
+  AlertPlan,
+  IncidentDetail,
+  IncidentLog,
+  ReportKind,
+  WatchItem,
+  WatchKind,
+  WatchUsage,
   ApiToken,
   ApiTokenCreateReq,
   ApiTokenCreateResp,
@@ -433,6 +440,10 @@ function webServer(w: WebServer | null | undefined): WebServer {
   }
 }
 
+function alertPlan(p: AlertPlan): AlertPlan {
+  return { ...p, rules: list(p.rules), channels: list(p.channels), maintenance: list(p.maintenance).map((m) => ({ ...m, targets: list(m.targets) })) }
+}
+
 /** a number field that was emptied holds '' */
 const alertsBody = (c: AlertsConf): AlertsConf => ({ ...c, smtp_port: Number(c.smtp_port) || 0 })
 
@@ -601,6 +612,42 @@ export const api = {
     return b
   },
 
+  watchItem: async (kind: WatchKind, name: string, range: BoardRange, opts?: RequestOptions): Promise<WatchItem> => {
+    const w = await get<WatchItem>('/api/monitor/item', { kind, name, range }, opts)
+    w.events = list(w.events)
+    w.incidents = list(w.incidents)
+    w.uptime = list(w.uptime)
+    return w
+  },
+  /** `from` and `to` in Unix seconds, within the last 30 days */
+  watchUsage: async (from: number, to: number, opts?: RequestOptions): Promise<WatchUsage> => {
+    const u = await get<WatchUsage>('/api/monitor/usage', { from: Math.round(from), to: Math.round(to) }, opts)
+    u.items = list(u.items)
+    return u
+  },
+  incident: async (id: number, opts?: RequestOptions): Promise<IncidentDetail> => {
+    const d = await get<IncidentDetail>('/api/health/incident', { id }, opts)
+    d.sites = list(d.sites)
+    d.changes = list(d.changes)
+    d.events = list(d.events)
+    d.usage.items = list(d.usage.items)
+    return d
+  },
+  /** what was logged from two minutes before an incident to ten minutes into it */
+  incidentLog: async (id: number, opts?: RequestOptions): Promise<IncidentLog> => {
+    const l = await get<IncidentLog>('/api/health/incident/log', { id }, opts)
+    l.entries = list(l.entries)
+    return l
+  },
+
+  // ---- the administrator's own thresholds, quiet hours, maintenance, reports ----
+  alertPlan: async (opts?: RequestOptions): Promise<AlertPlan> => alertPlan(await get<AlertPlan>('/api/alerts/plan', undefined, opts)),
+  /** Needs 2FA. The whole plan as it should be. */
+  alertPlanSet: async (p: AlertPlan): Promise<AlertPlan> => alertPlan(await post<AlertPlan>('/api/alerts/plan', p)),
+  report: (kind: ReportKind, opts?: RequestOptions) => get<{ subject: string; text: string }>('/api/alerts/report', { kind }, opts),
+  /** Needs 2FA. Sends it now. */
+  reportSend: (kind: ReportKind) => post<unknown>('/api/alerts/report', { kind }),
+
   // ---- health ----
   health: async (opts?: RequestOptions): Promise<HealthResp> => {
     const r = await get<HealthResp>('/api/health', undefined, opts)
@@ -613,6 +660,7 @@ export const api = {
       link: c.link || '',
       fix: c.fix?.id ? c.fix : null,
       since: c.since || 0,
+      incident: c.incident || 0,
       ignored: !!c.ignored,
       ignored_until: c.ignored_until || 0,
     }))

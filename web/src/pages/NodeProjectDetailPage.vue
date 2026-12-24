@@ -23,6 +23,7 @@ import NodeProjectForm from './node/NodeProjectForm.vue'
 import NodeSetupSteps from './node/NodeSetupSteps.vue'
 import { installRunning, needsInstall, nodeMissing, projectBadge, runLine, setupSteps } from './node/shared'
 import ProjectCopies from './projects/ProjectCopies.vue'
+import MonitorPanel from './monitor/MonitorPanel.vue'
 import ProjectDomains from './projects/ProjectDomains.vue'
 import ProjectWebsite from './projects/ProjectWebsite.vue'
 import ProjectRedis from './projects/ProjectRedis.vue'
@@ -277,6 +278,7 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
         <NodeSetupSteps v-if="settingUp" :project="project" :installing="busy === 'install'"
           :starting="busy === 'start'" @install="install" @start="act('start')" @show-job="job = project.job ?? null"
           @settings="select('settings')" />
+        <MonitorPanel v-if="!settingUp" kind="project" :name="project.name" />
         <BaseCard title="Trạng thái">
           <dl class="kv">
             <div><dt>Node.js</dt><dd>{{ project.node ? project.node_version || `${project.node} (chưa cài)` : 'Không dùng' }}</dd></div>

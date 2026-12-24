@@ -4,7 +4,7 @@ import 'uplot/dist/uPlot.min.css'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { theme } from '../../state/theme'
 import { byteScale, clock, dateTime, num, rate, shortDate } from '../../utils/format'
-import type { ChartKind, ChartMark, ChartSeries } from './types'
+import type { ChartKind, ChartLimit, ChartMark, ChartSeries } from './types'
 
 // Time-series line chart on uPlot. One y axis per chart (series share a unit).
 // Colours come from CSS custom properties, so the chart is rebuilt when the
@@ -22,7 +22,11 @@ const props = defineProps<{
   marks?: ChartMark[]
   /** after each value of a "number" chart: " ms" */
   unit?: string
+  limit?: ChartLimit
+  /** a click, or Enter at the cursor, picks that moment */
+  pickable?: boolean
 }>()
+const emit = defineEmits<{ pick: [t: number] }>()
 
 const HEIGHT = 208
 const host = ref<HTMLDivElement | null>(null)
@@ -127,7 +131,11 @@ function build(): void {
   }
 
   // Headroom above the largest value; a flat-zero series still gets an axis.
-  const yRange = (floor: number): uPlot.Range.Function => (_u, _min, max) => [0, Math.max(max * 1.15, floor)]
+  // A limit is shown once the line comes near half of it: how far it is says enough before.
+  const yRange = (floor: number): uPlot.Range.Function => (_u, _min, max) => {
+    const limit = props.limit?.value ?? 0
+    return [0, Math.max(max * 1.15, floor, max >= limit * 0.4 ? limit * 1.08 : 0)]
+  }
   const barPaths = props.bars ? uPlot.paths.bars?.({ size: [0.7, 24], gap: 1 }) : undefined
 
   const opts: uPlot.Options = {
@@ -195,6 +203,19 @@ function build(): void {
             ctx.stroke()
             ctx.restore()
           }
+          if (props.limit) {
+            const y = Math.round(u.valToPos(props.limit.value, 'y', true))
+            if (y >= bbox.top && y <= bbox.top + bbox.height) {
+              ctx.save()
+              ctx.strokeStyle = cssVar('--danger-solid')
+              ctx.lineWidth = Math.max(1, Math.round(uPlot.pxRatio))
+              ctx.beginPath()
+              ctx.moveTo(bbox.left, y)
+              ctx.lineTo(bbox.left + bbox.width, y)
+              ctx.stroke()
+              ctx.restore()
+            }
+          }
         },
       ],
       setCursor: [
@@ -207,6 +228,13 @@ function build(): void {
   }
 
   plot = new uPlot(opts, aligned(), el)
+  plot.over.addEventListener('click', pick)
+}
+
+function pick(e?: MouseEvent): void {
+  // where the click is, also when no move came before it (a tap)
+  const i = e && plot ? plot.posToIdx(e.clientX - plot.over.getBoundingClientRect().left) : hoverIdx.value
+  if (props.pickable && i !== null && props.time[i] !== undefined) emit('pick', props.time[i])
 }
 
 function clearCursor(): void {
@@ -222,6 +250,11 @@ function onKeydown(e: KeyboardEvent): void {
   if (!plot) return
   if (e.key === 'Escape') {
     clearCursor()
+    return
+  }
+  if (props.pickable && e.key === 'Enter' && hoverIdx.value !== null) {
+    e.preventDefault()
+    pick()
     return
   }
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return
@@ -276,13 +309,18 @@ onBeforeUnmount(() => {
         <span class="chart-key-label">{{ s.label }}</span>
         <span class="chart-key-value">{{ hasData ? formatValue(s.data[shownIdx]) : '–' }}</span>
       </span>
+      <span v-if="limit" class="chart-key">
+        <span class="chart-swatch" :style="{ '--swatch': 'var(--danger-solid)' }" aria-hidden="true" />
+        <span class="chart-key-label">{{ limit.label }}</span>
+      </span>
       <span v-if="nearMarks" class="chart-mark">{{ nearMarks }}</span>
     </figcaption>
     <div
       class="chart-plot"
+      :class="{ 'is-pickable': pickable }"
       role="group"
       tabindex="0"
-      :aria-label="`${label}. Dùng phím mũi tên trái, phải để xem giá trị theo thời gian.`"
+      :aria-label="`${label}. Dùng phím mũi tên trái, phải để xem giá trị theo thời gian${pickable ? ', phím Enter để chọn thời điểm đó' : ''}.`"
       @keydown="onKeydown"
       @focus="focused = true"
       @blur="onBlur"
@@ -353,6 +391,9 @@ onBeforeUnmount(() => {
   height: 208px;
   overflow: hidden;
   border-radius: var(--radius-sm);
+}
+.chart-plot.is-pickable :deep(.u-over) {
+  cursor: pointer;
 }
 .chart-host {
   width: 100%;

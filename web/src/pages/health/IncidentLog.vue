@@ -100,7 +100,7 @@ onBeforeUnmount(() => headCtl?.abort())
 <template>
   <BaseCard
     title="Nhật ký sự cố"
-    subtitle="Mỗi lần một kiểm tra chuyển sang cảnh báo hoặc nghiêm trọng, và kéo dài bao lâu"
+    subtitle="Bấm vào một sự cố để xem lúc đó có gì thay đổi và ai dùng nhiều nhất"
     flush
   >
     <EmptyState v-if="error && !loaded" icon="alert" title="Không tải được nhật ký sự cố">
@@ -114,7 +114,7 @@ onBeforeUnmount(() => headCtl?.abort())
 
     <template v-else>
       <div class="table-wrap" :aria-busy="!loaded">
-        <table class="table">
+        <table class="table folds" role="table">
           <thead>
             <tr>
               <th scope="col">Mức độ</th>
@@ -134,15 +134,15 @@ onBeforeUnmount(() => headCtl?.abort())
                   </BaseBadge>
                 </td>
                 <td class="is-wrap">
-                  <span class="is-strong">{{ i.where }}</span>
+                  <RouterLink class="is-strong" :to="{ name: 'incident', params: { id: i.id } }">{{ i.where }}</RouterLink>
                   <span class="cell-sub">{{ i.title }}</span>
                 </td>
-                <td class="is-wrap is-num-left">{{ i.value || '–' }}</td>
-                <td class="is-nowrap is-num-left">
+                <td class="is-wrap is-num-left" data-label="Giá trị">{{ i.value || '–' }}</td>
+                <td class="is-num-left" data-label="Bắt đầu">
                   {{ dateTime(i.started) }}
                   <span class="cell-sub">{{ since(i.started, now) }}</span>
                 </td>
-                <td class="is-nowrap is-num-left">
+                <td class="is-num-left" data-label="Kéo dài">
                   <template v-if="i.ended">
                     {{ lasted(i.started, i.ended) }}
                     <span class="cell-sub" :title="dateTime(i.ended)">{{ endedText(i) }}</span>

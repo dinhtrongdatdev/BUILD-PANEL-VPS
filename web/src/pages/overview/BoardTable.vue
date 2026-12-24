@@ -7,7 +7,7 @@ import BaseBadge from '../../components/ui/BaseBadge.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import SkeletonRows from '../../components/ui/SkeletonRows.vue'
 import type { IconName } from '../../components/ui/icons'
-import { fromMB, num } from '../../utils/format'
+import { dateTime, fromMB, num } from '../../utils/format'
 import { found } from '../../utils/search'
 import DayStrip from './DayStrip.vue'
 
@@ -30,9 +30,10 @@ const STATES: Record<BoardItem['state'], { label: string; tone: Tone; icon: Icon
   paused: { label: 'Tạm dừng', tone: 'neutral', icon: 'pause', rank: 4 },
   stopped: { label: 'Đã dừng', tone: 'neutral', icon: 'stop', rank: 4 },
 }
+const MAINT = { label: 'Đang bảo trì', tone: 'neutral' as Tone, icon: 'clock' as IconName, rank: 3 }
 const TYPES: Record<string, string> = { static: 'Web tĩnh', php: 'PHP', proxy: 'Chuyển tiếp', project: 'Website', go: 'Go', python: 'Python', node: 'Node.js' }
 
-const bad = (i: BoardItem): boolean => i.state === 'crit' || i.state === 'warn'
+const bad = (i: BoardItem): boolean => !i.maint && (i.state === 'crit' || i.state === 'warn')
 
 const traffic = computed(() => {
   const m = new Map<string, { req: number; bad: number; ms: number }>()
@@ -76,7 +77,7 @@ const matching = computed(() =>
       const req = i.kind === 'site' ? i.req : i.domains.length ? (t?.req ?? 0) : -1
       const err = t ? (100 * t.bad) / t.req : i.err
       const ms = t ? Math.round(t.ms / t.req) : i.ms
-      return { i, state: STATES[i.state] ?? STATES.unknown, req, err, ms, to: route(i) }
+      return { i, state: i.maint ? MAINT : (STATES[i.state] ?? STATES.unknown), why: i.maint ? `đến ${dateTime(i.maint)}` : i.problem, req, err, ms, to: route(i) }
     })
     .sort((a, b) => a.state.rank - b.state.rank || b.req - a.req || a.i.title.localeCompare(b.i.title)),
 )
@@ -122,7 +123,7 @@ const rows = computed(() => (all.value ? matching.value : matching.value.slice(0
               </td>
               <td role="cell" class="is-state">
                 <BaseBadge :tone="r.state.tone"><AppIcon :name="r.state.icon" :size="13" />{{ r.state.label }}</BaseBadge>
-                <span v-if="r.i.problem" class="cell-sub why" :title="r.i.problem">{{ r.i.problem }}</span>
+                <span v-if="r.why" class="cell-sub why" :title="r.why">{{ r.why }}</span>
               </td>
               <td role="cell" class="is-days" data-label="30 ngày qua">
                 <span class="days">

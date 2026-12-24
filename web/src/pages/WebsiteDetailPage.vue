@@ -15,6 +15,7 @@ import { useNow } from '../composables/useNow'
 import { usePolling } from '../composables/usePolling'
 import { toast } from '../state/toast'
 import { dateTime } from '../utils/format'
+import MonitorPanel from './monitor/MonitorPanel.vue'
 import SiteCustomDomains from './websites/SiteCustomDomains.vue'
 import SiteApis from './websites/SiteApis.vue'
 import SiteCloudflare from './websites/SiteCloudflare.vue'
@@ -306,6 +307,7 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
 
       <div v-if="tab === 'overview'" id="sitepanel-overview" role="tabpanel" aria-labelledby="sitetab-overview">
         <div class="stack">
+          <MonitorPanel kind="site" :name="site.name" />
           <BaseCard title="Thông tin">
             <dl class="kv info">
               <div>

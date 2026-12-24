@@ -28,7 +28,7 @@ const rows = computed(() =>
     value: g.checks.length > 1 ? '' : g.first.value,
     since: g.checks.length > 1 || !g.first.since ? '' : timeAgo(Math.min(g.first.since, now.value), now.value),
     meta: levelMeta(g.first.level),
-    to: g.checks.length > 1 ? null : panelRoute(g.first.link, g.first.key),
+    to: g.checks.length > 1 ? null : g.first.incident ? { name: 'incident', params: { id: g.first.incident } } : panelRoute(g.first.link, g.first.key),
   })),
 )
 const tone = computed(() => (healthCounts.value.crit ? 'danger' : healthCounts.value.warn ? 'warn' : 'ok'))
@@ -77,8 +77,8 @@ const checked = computed(() => (health.value ? `Kiểm tra lần cuối ${timeAg
           <span v-if="r.value" class="muted">({{ r.value }})</span>
         </span>
         <span v-if="r.since" class="when">{{ r.since }}</span>
-        <RouterLink v-if="r.to" class="btn btn-secondary btn-sm" :to="r.to" :aria-label="`Mở ${r.where}`">
-          <span class="btn-label">Mở</span>
+        <RouterLink v-if="r.to" class="btn btn-secondary btn-sm" :to="r.to" :aria-label="`Xem sự cố của ${r.where}`">
+          <span class="btn-label">Xem</span>
           <AppIcon name="chevron-right" :size="14" />
         </RouterLink>
       </li>

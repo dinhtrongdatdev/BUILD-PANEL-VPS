@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { errorMessage, isHandled } from '../api/http'
-import type { Board, BoardFigures, BoardRange, Overview } from '../api/types'
+import type { Board, BoardFigures, BoardRange, Overview, WatchUsage } from '../api/types'
 import BarMeter from '../components/BarMeter.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
@@ -13,6 +13,7 @@ import PageHeader from '../components/ui/PageHeader.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { usePolling } from '../composables/usePolling'
 import { clock, dateTime, duration, fromGB, fromMB, pct } from '../utils/format'
+import UsageCard from './monitor/UsageCard.vue'
 import BoardTable from './overview/BoardTable.vue'
 import EventList from './overview/EventList.vue'
 import KpiRow from './overview/KpiRow.vue'
@@ -110,8 +111,58 @@ const chart = computed(() => {
     series: [{ label: metric.value.label, color: '--chart-1', data: data.slice(from, end) }],
   }
 })
+// ---- who used the server the most: over the range, or around the moment picked on the chart ----
+
+const SPAN: Record<BoardRange, number> = { '1h': 3600, '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400 }
+const usage = shallowRef<WatchUsage | null>(null)
+const usageError = ref('')
+/** Unix seconds; 0 = the whole range */
+const moment = ref(0)
+const window_ = computed(() => {
+  const now = Math.floor(Date.now() / 1000)
+  if (!moment.value) return { from: now - SPAN[range.value], to: now }
+  // a point covers step_sec from its time on; a single minute says little
+  const step = Math.max(300, board.value?.step_sec ?? 300)
+  return { from: moment.value - (step === 300 ? 120 : 0), to: moment.value + step }
+})
+let useSeq = 0
+async function loadUsage(signal?: AbortSignal): Promise<void> {
+  const mine = ++useSeq
+  const w = window_.value
+  try {
+    const u = await api.watchUsage(w.from, w.to, { signal })
+    if (mine !== useSeq) return
+    usage.value = u
+    usageError.value = ''
+  } catch (e) {
+    if (mine === useSeq && !isHandled(e) && !usage.value) usageError.value = errorMessage(e)
+  }
+}
+usePolling(async (signal) => {
+  if (!moment.value || !usage.value) await loadUsage(signal)
+}, 60_000)
+watch(range, () => {
+  moment.value = 0
+  void loadUsage()
+})
+function pickMoment(t: number): void {
+  moment.value = t
+  void loadUsage()
+}
+function wholeRange(): void {
+  moment.value = 0
+  void loadUsage()
+}
+const usageSub = computed(() => {
+  if (!moment.value || !usage.value) return `Trong ${rangeLabel.value} qua. Bấm vào một thời điểm trên biểu đồ để xem riêng lúc đó.`
+  return `Từ ${dateTime(usage.value.from)} đến ${clock(usage.value.to)}`
+})
+
 const events = computed(() => (board.value?.events ?? []).map(eventView))
-const marks = computed(() => events.value.map(eventMark))
+const marks = computed(() => [
+  ...events.value.map(eventMark),
+  ...(moment.value ? [{ t: moment.value, color: '--chart-1', label: 'Thời điểm đang xem' }] : []),
+])
 /** websites are kept from the update on; say so while the chart is still short */
 const chartNote = computed(() => {
   const b = board.value
@@ -183,13 +234,21 @@ const serviceSummary = computed(() => {
                 :marks="marks"
                 :kind="metric.percent ? 'percent' : 'number'"
                 :unit="metric.unit"
+                pickable
                 :label="`Biểu đồ ${metric.title} trong ${rangeLabel} qua`"
+                @pick="pickMoment"
               />
               <SkeletonBlock v-else height="234px" />
             </div>
           </BaseCard>
           <EventList class="span-4 is-fill" :events="events" :range="rangeLabel" />
         </div>
+
+        <UsageCard :title="moment ? 'Dùng nhiều nhất lúc đó' : 'Dùng nhiều nhất'" :subtitle="usageSub" :usage="usage" :error="usageError">
+          <template #actions>
+            <BaseButton v-if="moment" size="sm" @click="wholeRange">Xem lại cả {{ rangeLabel }}</BaseButton>
+          </template>
+        </UsageCard>
 
         <BoardTable :items="board?.items ?? null" />
       </template>

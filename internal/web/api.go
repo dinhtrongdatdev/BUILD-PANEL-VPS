@@ -531,6 +531,22 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/monitor/board", query(s, rpc.MBoard, func(q url.Values, r *rpc.BoardReq) {
 		r.Range = q.Get("range")
 	}))
+	mux.Handle("GET /api/monitor/item", query(s, rpc.MWatchItem, func(q url.Values, r *rpc.WatchItemReq) {
+		r.Kind, r.Name, r.Range = q.Get("kind"), q.Get("name"), q.Get("range")
+	}))
+	mux.Handle("GET /api/monitor/usage", query(s, rpc.MWatchUsage, func(q url.Values, r *rpc.WatchUsageReq) {
+		r.From, _ = strconv.ParseInt(q.Get("from"), 10, 64)
+		r.To, _ = strconv.ParseInt(q.Get("to"), 10, 64)
+	}))
+	incident := func(q url.Values, r *rpc.IncidentReq) { r.ID, _ = strconv.ParseInt(q.Get("id"), 10, 64) }
+	mux.Handle("GET /api/health/incident", query(s, rpc.MIncident, incident))
+	mux.Handle("GET /api/health/incident/log", query(s, rpc.MIncidentLog, incident))
+	mux.Handle("GET /api/alerts/plan", get(s, rpc.MAlertPlan))
+	mux.Handle("POST /api/alerts/plan", post[rpc.AlertPlan](s, rpc.MAlertPlanTo))
+	mux.Handle("GET /api/alerts/report", query(s, rpc.MReport, func(q url.Values, r *rpc.ReportReq) {
+		r.Kind = q.Get("kind")
+	}))
+	mux.Handle("POST /api/alerts/report", post[rpc.ReportReq](s, rpc.MReportSend))
 	mux.Handle("POST /api/health/ignore", post[rpc.HealthIgnoreReq](s, rpc.MHealthIgnore))
 	mux.Handle("GET /api/alerts", get(s, rpc.MAlerts))
 	mux.Handle("POST /api/alerts", post[rpc.AlertsConf](s, rpc.MAlertsSet))

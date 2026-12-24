@@ -14,6 +14,12 @@ export interface ChartSeries {
  */
 export type ChartKind = 'percent' | 'rate' | 'count' | 'number'
 
+/** a level across the chart: a limit, a threshold */
+export interface ChartLimit {
+  value: number
+  label: string
+}
+
 export interface ChartMark {
   /** Unix seconds */
   t: number

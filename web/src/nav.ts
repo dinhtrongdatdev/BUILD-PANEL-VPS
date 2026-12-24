@@ -51,6 +51,7 @@ export const navItems: NavItem[] = [
     subPages: [
       { name: 'health-checks', path: 'health/checks', component: () => import('./pages/HealthChecksPage.vue') },
       { name: 'health-incidents', path: 'health/incidents', component: () => import('./pages/HealthIncidentsPage.vue') },
+      { name: 'incident', path: 'health/incidents/:id', component: () => import('./pages/IncidentPage.vue') },
     ],
     badge: () => {
       const { crit, warn, problems } = healthCounts.value

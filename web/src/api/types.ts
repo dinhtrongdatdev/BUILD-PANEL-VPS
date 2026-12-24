@@ -221,6 +221,8 @@ export interface BoardItem {
   cpu: number
   mem_mb: number
   mem_max_mb: number
+  /** under maintenance until then; 0 = not */
+  maint: number
 }
 
 export interface BoardEvent {
@@ -231,7 +233,154 @@ export interface BoardEvent {
   detail: string
   actor: string
   level: string
+  /** of the incident a "problem" or "solved" is about */
+  id: number
 }
+
+/** One value per step_sec from t[0] on; null = nothing was kept then. */
+export interface WatchSeries {
+  step_sec: number
+  t: number[]
+  /** requests per minute */
+  req: (number | null)[]
+  /** percent of the answers */
+  err4: (number | null)[]
+  err5: (number | null)[]
+  ms: (number | null)[]
+  /** percent of one core */
+  cpu: (number | null)[]
+  /** MB */
+  mem: (number | null)[]
+}
+
+export type WatchKind = 'site' | 'project'
+
+export interface WatchUp {
+  days: number
+  /** -1 = not watched yet */
+  up: number
+  down_min: number
+}
+
+export interface WatchItem extends WatchSeries {
+  item: BoardItem
+  /** the project whose CPU and memory a website's lines are; "" = its own */
+  used_by: string
+  has_use: boolean
+  mem_max_mb: number
+  uptime: WatchUp[]
+  events: BoardEvent[]
+  incidents: Incident[]
+  since: number
+}
+
+/** Who used the server over a time, the most CPU first. */
+export interface WatchUsage {
+  from: number
+  to: number
+  cores: number
+  /** the whole server, percent */
+  cpu: number | null
+  mem: number | null
+  load: number | null
+  items: WatchUser[]
+  since: number
+}
+
+export interface WatchUser {
+  kind: WatchKind | 'service'
+  name: string
+  title: string
+  type: string
+  project: string
+  domains: string[]
+  req: number
+  err: number
+  ms: number
+  /** how long its visitors waited for answers, all together */
+  work_sec: number
+  /** percent of one core; -1 = not known */
+  cpu: number
+  cpu_max: number
+  mem_mb: number
+}
+
+export interface IncidentDetail extends Incident {
+  detail: string
+  hint: string
+  link: string
+  /** when its first message went out; 0 = none */
+  told: number
+  /** "" = the server or a service */
+  kind: WatchKind | ''
+  name: string
+  sites: string[]
+  project: string
+  bad_req: number
+  mem_max_mb: number
+  series: WatchSeries
+  host_cpu: (number | null)[]
+  host_mem: (number | null)[]
+  changes: BoardEvent[]
+  events: BoardEvent[]
+  usage: WatchUsage
+  /** the same problem in the 30 days before */
+  again: number
+  has_log: boolean
+  ignored: boolean
+  resolved: boolean
+}
+
+export interface IncidentLog {
+  from: number
+  to: number
+  entries: SystemLogEntry[]
+}
+
+export type RuleMetric = 'ms' | 'err' | 'req' | 'none' | 'cpu' | 'mem' | 'disk'
+
+export interface AlertRule {
+  /** "" = a new one */
+  id: string
+  on: boolean
+  metric: RuleMetric
+  /** sites, projects, vps, site:<name>, project:<name> */
+  scope: string
+  value: number
+  minutes: number
+  level: 'warn' | 'crit'
+  /** "" = every channel that is on */
+  channel: '' | 'telegram' | 'email'
+}
+
+export interface Maintenance {
+  id: string
+  /** site:<name>, project:<name>; none = everything */
+  targets: string[]
+  from: number
+  until: number
+  note: string
+}
+
+export interface AlertPlan {
+  rules: AlertRule[]
+  quiet: { on: boolean; from: string; to: string }
+  maintenance: Maintenance[]
+  daily: boolean
+  weekly: boolean
+  /** 0 = Sunday */
+  weekday: number
+  hour: number
+  /** the server's clock */
+  now: number
+  zone: string
+  /** hh:mm there */
+  clock: string
+  /** those that are on */
+  channels: ('telegram' | 'email')[]
+}
+
+export type ReportKind = 'daily' | 'weekly'
 
 // ---- health: problems, attacks, history, incidents ----
 // The core re-evaluates every check once a minute.
@@ -258,6 +407,8 @@ export interface HealthCheck {
   fix: HealthFix | null
   /** when the current problem started; 0 when ok */
   since: number
+  /** the incident it opened; 0 = none */
+  incident: number
   /** the administrator chose to ignore it (until; 0 = until it is watched again) */
   ignored: boolean
   ignored_until: number

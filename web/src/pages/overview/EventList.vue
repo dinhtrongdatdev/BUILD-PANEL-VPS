@@ -7,12 +7,12 @@ import type { EventView } from './events'
 
 // "Vừa xảy ra": what was done on the panel and what broke or came back, newest
 // first. The same moments are the upright lines of the chart beside it.
-defineProps<{ events: EventView[]; range: string }>()
+withDefaults(defineProps<{ events: EventView[]; range: string; title?: string; none?: string }>(), { title: 'Vừa xảy ra', none: '' })
 const now = useNow(30_000)
 </script>
 
 <template>
-  <BaseCard title="Vừa xảy ra" flush>
+  <BaseCard :title="title" flush>
     <template #actions>
       <RouterLink class="all" :to="{ name: 'logs' }">Xem nhật ký</RouterLink>
     </template>
@@ -28,7 +28,7 @@ const now = useNow(30_000)
         </RouterLink>
       </li>
     </ul>
-    <p v-else class="none">Không có thao tác hay sự cố nào trong {{ range }} qua.</p>
+    <p v-else class="none">{{ none || `Không có thao tác hay sự cố nào trong ${range} qua.` }}</p>
   </BaseCard>
 </template>
 

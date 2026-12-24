@@ -111,6 +111,7 @@ function closeJob(): void {
                 <strong v-else>{{ m.where }}</strong>
                 <span v-if="m.value" class="member-value">{{ m.value }}</span>
                 <span v-if="m.since" class="problem-time">{{ since(m.since, now) }}</span>
+                <RouterLink v-if="m.incident" class="problem-time" :to="{ name: 'incident', params: { id: m.incident } }">Diễn biến</RouterLink>
                 <span v-if="!detail && m.detail" class="member-more">{{ m.detail }}</span>
                 <span v-if="!hint && m.hint" class="member-more">{{ m.hint }}</span>
               </span>
@@ -140,6 +141,10 @@ function closeJob(): void {
             <time class="problem-time" :datetime="new Date(c.since * 1000).toISOString()">({{ dateTime(c.since) }})</time>
           </span>
           <IgnoreButton class="problem-go" :checks="members" @changed="emit('changed')" />
+          <RouterLink v-if="!many && c.incident" class="btn btn-secondary btn-sm" :to="{ name: 'incident', params: { id: c.incident } }">
+            <span class="btn-label">Xem diễn biến</span>
+            <span class="sr-only">của {{ c.where }}, {{ c.title }}</span>
+          </RouterLink>
           <RouterLink v-if="to" class="btn btn-secondary btn-sm" :to="to">
             <span class="btn-label">Đi tới</span>
             <span class="sr-only">trang xử lý: {{ c.where }}, {{ c.title }}</span>

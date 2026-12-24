@@ -123,6 +123,8 @@ const LABELS: Record<string, string> = {
   'health.ignore': 'Bỏ qua hoặc theo dõi lại sự cố',
   'alerts.set': 'Đổi cài đặt cảnh báo',
   'alerts.test': 'Gửi thử cảnh báo',
+  'alerts.plan': 'Đổi ngưỡng, giờ yên lặng hoặc báo cáo',
+  'alerts.report': 'Gửi báo cáo',
 
   'system.upgrade': 'Cập nhật hệ điều hành',
   'system.reboot': 'Khởi động lại VPS',

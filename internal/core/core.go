@@ -70,6 +70,7 @@ type Core struct {
 	stepUp bool
 	plan   tuner.Plan
 	hw     tuner.Hardware
+	planMu sync.Mutex // one change of the alert plan at a time
 
 	svcMu    sync.Mutex
 	svcCache []sysinfo.Service
@@ -528,6 +529,14 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MHealthIncidents, rpc.LevelSession, c.healthIncidents)
 	rpc.Register(s, rpc.MHealthHistory, rpc.LevelSession, c.healthHistory)
 	rpc.Register(s, rpc.MBoard, rpc.LevelSession, c.board)
+	rpc.Register(s, rpc.MWatchItem, rpc.LevelSession, c.watchItem)
+	rpc.Register(s, rpc.MWatchUsage, rpc.LevelSession, c.watchUsage)
+	rpc.Register(s, rpc.MIncident, rpc.LevelSession, c.incident)
+	rpc.Register(s, rpc.MIncidentLog, rpc.LevelSession, c.incidentLog)
+	rpc.Register(s, rpc.MAlertPlan, rpc.LevelSession, c.planGet)
+	rpc.Register(s, rpc.MAlertPlanTo, rpc.LevelElevated, c.planSet)
+	rpc.Register(s, rpc.MReport, rpc.LevelSession, c.reportGet)
+	rpc.Register(s, rpc.MReportSend, rpc.LevelElevated, c.reportSend)
 	// The repairs are a fixed list that only puts back what the panel set
 	// up (time sync, the saved firewall); nothing the caller sends runs.
 	rpc.Register(s, rpc.MHealthIgnore, rpc.LevelElevated, c.healthIgnore)

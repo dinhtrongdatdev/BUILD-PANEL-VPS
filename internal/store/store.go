@@ -513,4 +513,13 @@ CREATE TABLE watch_days (
   PRIMARY KEY (kind, name, day)
 ) WITHOUT ROWID;
 `,
+	// incidents.link: the page of what had the problem; detail, hint: what
+	// the check said of it; told: when its first message went out.
+	`
+ALTER TABLE incidents ADD COLUMN link TEXT NOT NULL DEFAULT '';
+ALTER TABLE incidents ADD COLUMN detail TEXT NOT NULL DEFAULT '';
+ALTER TABLE incidents ADD COLUMN hint TEXT NOT NULL DEFAULT '';
+ALTER TABLE incidents ADD COLUMN told INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX incidents_started ON incidents(started);
+`,
 }

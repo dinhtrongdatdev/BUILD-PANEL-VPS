@@ -19,6 +19,7 @@ import { toast, toastError } from '../state/toast'
 import { dateTime, fromMB } from '../utils/format'
 import JobDialog from './database/JobDialog.vue'
 import ProjectCopies from './projects/ProjectCopies.vue'
+import MonitorPanel from './monitor/MonitorPanel.vue'
 import ProjectDomains from './projects/ProjectDomains.vue'
 import ProjectWebsite from './projects/ProjectWebsite.vue'
 import { cpuTime, isUp, uptime } from './projects/shared'
@@ -264,6 +265,7 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
         <PythonSetupSteps v-if="settingUp" :project="project" :installing="busy === 'install'"
           :starting="busy === 'start'" @install="install" @start="act('start')" @show-job="job = project.job ?? null"
           @settings="select('settings')" />
+        <MonitorPanel v-if="!settingUp" kind="project" :name="project.name" />
         <BaseCard title="Trạng thái">
           <dl class="kv">
             <div><dt>Python</dt><dd>{{ project.venv_python || `${project.python} (chưa tạo môi trường)` }}</dd></div>

@@ -23,6 +23,7 @@ import (
 const (
 	watchSite    = 0 // watch_points.kind
 	watchProject = 1
+	watchService = 2 // MariaDB, Redis, nginx: only what they used
 
 	watchFine     = int64(48 * 3600) // seconds the rows of a minute are kept
 	watchCoarse   = int64(900)
@@ -72,21 +73,7 @@ func (c *Core) noteUnits(now time.Time, units []health.Unit, states map[string]m
 			continue
 		}
 		st := states[phprt.UnitName(name)]
-		res := appRes{cpuPct: -1}
-		if n, err := strconv.ParseInt(st["CPUUsageNSec"], 10, 64); err == nil && n >= 0 && n < 1<<60 {
-			h := keep(append(m.phpCPU[name], tick{now, n}), tickAt, now)
-			if len(h) > 1 {
-				a, b := h[len(h)-2], h[len(h)-1]
-				if d := b.t.Sub(a.t); d > 0 && b.n >= a.n {
-					res.cpuPct = 100 * float64(b.n-a.n) / float64(d.Nanoseconds())
-				}
-			}
-			m.phpCPU[name] = h
-		}
-		if n, err := strconv.ParseInt(st["MemoryCurrent"], 10, 64); err == nil && n > 0 && n < 1<<60 {
-			res.memMB = float64(n) / (1 << 20)
-		}
-		php[name] = res
+		php[name] = unitCost(m.phpCPU, name, st, now)
 	}
 	for k := range m.phpCPU {
 		if _, ok := php[k]; !ok {
@@ -97,6 +84,42 @@ func (c *Core) noteUnits(now time.Time, units []health.Unit, states map[string]m
 	m.appUp, m.phpRes = up, php
 	m.mu.Unlock()
 }
+
+// unitCost is what a unit used since the check before, which seen keeps.
+func unitCost(seen map[string][]tick, name string, st map[string]string, now time.Time) appRes {
+	res := appRes{cpuPct: -1}
+	if n, err := strconv.ParseInt(st["CPUUsageNSec"], 10, 64); err == nil && n >= 0 && n < 1<<60 {
+		h := keep(append(seen[name], tick{now, n}), tickAt, now)
+		if len(h) > 1 {
+			a, b := h[len(h)-2], h[len(h)-1]
+			if d := b.t.Sub(a.t); d > 0 && b.n >= a.n {
+				res.cpuPct = 100 * float64(b.n-a.n) / float64(d.Nanoseconds())
+			}
+		}
+		seen[name] = h
+	}
+	if n, err := strconv.ParseInt(st["MemoryCurrent"], 10, 64); err == nil && n > 0 && n < 1<<60 {
+		res.memMB = float64(n) / (1 << 20)
+	}
+	return res
+}
+
+// noteServices keeps what the services every website shares used.
+func (c *Core) noteServices(now time.Time, units []watchedUnit, states map[string]map[string]string) {
+	m := c.mon
+	out := map[string]appRes{}
+	for _, u := range units {
+		name, ok := strings.CutPrefix(u.key, "svc:")
+		if _, shared := serviceNames[name]; ok && shared && unitState(states[u.unit]) == "running" {
+			out[name] = unitCost(m.svcCPU, name, states[u.unit], now)
+		}
+	}
+	m.mu.Lock()
+	m.svcRes = out
+	m.mu.Unlock()
+}
+
+var serviceNames = map[string]string{"mariadb": "MariaDB", "redis": "Redis", "nginx": "Nginx"}
 
 // storeWatch writes the minutes that ended since the last time. The websites'
 // logs are read every fifteen seconds, so the minute just over waits.
@@ -120,12 +143,13 @@ func (c *Core) storeWatch(ctx context.Context, now time.Time) {
 		return
 	}
 	c.mon.mu.Lock()
-	app, php, up := c.mon.appRes, c.mon.phpRes, c.mon.appUp
+	app, php, up, svc := c.mon.appRes, c.mon.phpRes, c.mon.appUp, c.mon.svcRes
 	apps := make(map[string]appRes, len(app))
 	for k, v := range app {
 		apps[k] = v
 	}
 	c.mon.mu.Unlock()
+	resting := c.maintained(ctx, now)
 
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -180,7 +204,7 @@ ON CONFLICT(kind, name, day) DO UPDATE SET minutes = minutes + 1, down = down + 
 					return err
 				}
 			}
-			if c.sitePaused(ctx, name) > 0 {
+			if c.sitePaused(ctx, name) > 0 || resting("site:"+name) > 0 {
 				continue
 			}
 			if up, known := c.sites.up(name); known {
@@ -197,10 +221,15 @@ ON CONFLICT(kind, name, day) DO UPDATE SET minutes = minutes + 1, down = down + 
 					return err
 				}
 			}
-			if counted {
+			if counted && resting("project:"+name) == 0 {
 				if err := seen(watchProject, name, running); err != nil {
 					return err
 				}
+			}
+		}
+		for name, res := range svc {
+			if err := put(watchService, name, upTo, 0, 0, 0, 0, 0, 0, res); err != nil {
+				return err
 			}
 		}
 		return tx.Commit()
@@ -213,6 +242,13 @@ ON CONFLICT(kind, name, day) DO UPDATE SET minutes = minutes + 1, down = down + 
 	}
 	w.last = upTo
 	c.watchSince(ctx, now)
+}
+
+// sinceOf is watchSince for those who only read.
+func (c *Core) sinceOf(ctx context.Context) int64 {
+	s, _, _ := c.db.Setting(ctx, store.KeyWatchSince)
+	n, _ := strconv.ParseInt(s, 10, 64)
+	return n
 }
 
 // watchSince is when the history began, noted the first time something was
@@ -237,6 +273,7 @@ func (c *Core) dropWatch(ctx context.Context, kind int, name string) {
 			c.log.Warn("history not deleted", "table", t, "name", name, "err", err)
 		}
 	}
+	c.planForget(ctx, kind, name)
 }
 
 // ---- the board ----
@@ -282,7 +319,7 @@ func (c *Core) board(ctx context.Context, _ *rpc.Call, req *rpc.BoardReq) (*rpc.
 	if timed > 0 {
 		out.Now.MS = r1(ms / timed)
 	}
-	if out.Events, err = c.boardEvents(ctx, c.now().Unix()-spec[0]); err != nil {
+	if out.Events, err = c.watchEvents(ctx, eventFilter{since: c.now().Unix() - spec[0]}); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -303,10 +340,7 @@ func (c *Core) boardSeries(ctx context.Context, name string, spec [3]int64) (rpc
 		return s.b, nil
 	}
 	span, step, from := spec[0], spec[1], spec[2]
-	var since int64
-	if s, _, _ := c.db.Setting(ctx, store.KeyWatchSince); s != "" {
-		since, _ = strconv.ParseInt(s, 10, 64)
-	}
+	since := c.sinceOf(ctx)
 	first := (now - span) / step * step
 	n := int((now-first)/step) + 1
 	b := rpc.Board{StepSec: int(step), T: make([]int64, n), Since: since}
@@ -480,6 +514,7 @@ func (c *Core) boardItems(ctx context.Context) ([]rpc.BoardItem, error) {
 			}
 		}
 	}
+	resting := c.maintained(ctx, c.now())
 	sum := c.traffic.Summary(boardRecent)
 	out := make([]rpc.BoardItem, 0, len(sites)+len(projects))
 	domains := map[string][]string{}
@@ -513,6 +548,7 @@ func (c *Core) boardItems(ctx context.Context) ([]rpc.BoardItem, error) {
 		case !known:
 			it.State = "unknown"
 		}
+		it.Maint = resting("site:" + name)
 		out = append(out, it)
 	}
 	for _, p := range projects {
@@ -538,6 +574,7 @@ func (c *Core) boardItems(ctx context.Context) ([]rpc.BoardItem, error) {
 		case !counted:
 			it.State = "stopped"
 		}
+		it.Maint = resting("project:" + name)
 		out = append(out, it)
 	}
 	return out, nil
@@ -560,14 +597,73 @@ var boardActions = []string{
 	"system.upgrade", "system.reboot", "panel.update",
 }
 
-func (c *Core) boardEvents(ctx context.Context, since int64) ([]rpc.BoardEvent, error) {
-	out := []rpc.BoardEvent{}
-	args := []any{since}
-	for _, a := range boardActions {
-		args = append(args, a)
+// sharedActions touch every website and project.
+var sharedActions = []string{
+	"service.upgrade", "service.start", "service.stop", "service.restart",
+	"nginx.config", "mariadb.config", "mariadb.tune", "mariadb.restore", "mariadb.import", "mariadb.index",
+	"redis.config", "redis.settings", "redis.flush", "php.config", "firewall.apply",
+	"system.upgrade", "system.reboot", "panel.update",
+}
+
+// eventFilter: when, and (with only) about which websites and projects; what
+// touches all of them counts too.
+type eventFilter struct {
+	since, until    int64 // until 0 = now
+	only            bool
+	sites, projects []string
+	quiet           bool // what was done only, no problems
+}
+
+func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?, ", n), ", ") }
+
+func anys(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, s := range ss {
+		out[i] = s
 	}
-	rows, err := c.db.QueryContext(ctx, `SELECT ts, action, target, detail, actor FROM audit WHERE ts >= ? AND ok = 1 AND action IN (?`+
-		strings.Repeat(", ?", len(boardActions)-1)+`) ORDER BY ts DESC LIMIT `+strconv.Itoa(boardEvents), args...)
+	return out
+}
+
+// incidentsOf picks the incidents about some websites and projects.
+func incidentsOf(sites, projects []string) (string, []any) {
+	var links, keys []string
+	for _, s := range sites {
+		links = append(links, "/websites/"+s, "/health/traffic?site="+s)
+		// those from before the link was kept
+		keys = append(keys, "web:down:"+s, "traffic:"+s, "ssl:"+s, "svc:php:"+s, "sec:php:"+s, "web:cloudflare:"+s)
+	}
+	for _, p := range projects {
+		links = append(links, "/projects/"+p)
+		keys = append(keys, "app:"+p, "sec:app:"+p)
+	}
+	return "(link IN (" + marks(len(links)) + ") OR key IN (" + marks(len(keys)) + "))", append(anys(links), anys(keys)...)
+}
+
+func (c *Core) watchEvents(ctx context.Context, f eventFilter) ([]rpc.BoardEvent, error) {
+	out := []rpc.BoardEvent{}
+	until := f.until
+	if until == 0 {
+		until = c.now().Unix() + 60
+	}
+	args := append([]any{f.since, until}, anys(boardActions)...)
+	q := "SELECT ts, action, target, detail, actor FROM audit WHERE ts >= ? AND ts < ? AND ok = 1 AND action IN (" + marks(len(boardActions)) + ")"
+	if f.only {
+		q += " AND (action IN (" + marks(len(sharedActions)) + ")"
+		args = append(args, anys(sharedActions)...)
+		if len(f.sites) > 0 {
+			// one name, several ("a, b"), or a name and a path of it
+			for _, s := range f.sites {
+				q += " OR (action LIKE 'site.%' AND (instr(', ' || target || ',', ', ' || ? || ',') > 0 OR instr(target, ? || ' /') = 1))"
+				args = append(args, s, s)
+			}
+		}
+		if len(f.projects) > 0 {
+			q += " OR (action LIKE 'project.%' AND target IN (" + marks(len(f.projects)) + "))"
+			args = append(args, anys(f.projects)...)
+		}
+		q += ")"
+	}
+	rows, err := c.db.QueryContext(ctx, q+" ORDER BY ts DESC LIMIT "+strconv.Itoa(boardEvents), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -580,25 +676,30 @@ func (c *Core) boardEvents(ctx context.Context, since int64) ([]rpc.BoardEvent, 
 		out = append(out, e)
 	}
 	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if err := rows.Err(); err != nil || f.quiet {
+		return out, err
 	}
-	rows, err = c.db.QueryContext(ctx, "SELECT level, place, title, started, ended FROM incidents WHERE started >= ?1 OR ended >= ?1 ORDER BY id DESC LIMIT ?2", since, boardEvents)
+	q, args = "SELECT id, level, place, title, started, ended FROM incidents WHERE (started >= ? OR ended >= ?) AND started < ?", []any{f.since, f.since, until}
+	if f.only {
+		cond, more := incidentsOf(f.sites, f.projects)
+		q, args = q+" AND "+cond, append(args, more...)
+	}
+	rows, err = c.db.QueryContext(ctx, q+" ORDER BY id DESC LIMIT "+strconv.Itoa(boardEvents), args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var level, place, title string
-		var started, ended int64
-		if err := rows.Scan(&level, &place, &title, &started, &ended); err != nil {
+		var id, started, ended int64
+		if err := rows.Scan(&id, &level, &place, &title, &started, &ended); err != nil {
 			return nil, err
 		}
-		if started >= since {
-			out = append(out, rpc.BoardEvent{T: started, Kind: "problem", Target: place, Detail: title, Level: level})
+		if started >= f.since {
+			out = append(out, rpc.BoardEvent{T: started, Kind: "problem", Target: place, Detail: title, Level: level, ID: id})
 		}
-		if ended >= since {
-			out = append(out, rpc.BoardEvent{T: ended, Kind: "solved", Target: place, Detail: title, Level: level})
+		if ended >= f.since && ended < until {
+			out = append(out, rpc.BoardEvent{T: ended, Kind: "solved", Target: place, Detail: title, Level: level, ID: id})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b rpc.BoardEvent) int { return int(b.T - a.T) })

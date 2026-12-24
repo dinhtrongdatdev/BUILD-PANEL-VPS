@@ -31,7 +31,7 @@ const ICONS: Record<string, IconName> = {
 }
 
 function link(e: BoardEvent): RouteLocationRaw {
-  if (e.kind !== 'audit') return { name: e.kind === 'problem' ? 'health' : 'health-incidents' }
+  if (e.kind !== 'audit') return e.id ? { name: 'incident', params: { id: e.id } } : { name: 'health-incidents' }
   if (!/\.delete$/.test(e.action)) {
     if (e.action.startsWith('site.')) return { name: 'website-detail', params: { name: e.target } }
     if (e.action.startsWith('project.')) return { name: 'project-detail', params: { name: e.target } }

@@ -101,10 +101,11 @@ func (c *Core) tellGuard(ctx context.Context) error {
 	c.alerts.mu.Lock()
 	wait := now.Sub(c.alerts.errAt) < alertRetry
 	c.alerts.mu.Unlock()
+	quiet := quietNow(c.loadPlan(ctx).Quiet, now) // the bans are told in the morning
 	g := &c.guard
 	g.mu.Lock()
 	lines, bans := slices.Clone(g.lines), maps.Clone(g.bans)
-	if len(lines) == 0 && now.Sub(g.sent) < newsEvery {
+	if len(lines) == 0 && (now.Sub(g.sent) < newsEvery || quiet) {
 		bans = nil
 	}
 	var domains []string

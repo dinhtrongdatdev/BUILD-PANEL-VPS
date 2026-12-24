@@ -22,6 +22,7 @@ import ProjectActions from './projects/ProjectActions.vue'
 import ProjectConfig from './projects/ProjectConfig.vue'
 import ProjectCopies from './projects/ProjectCopies.vue'
 import ProjectDanger from './projects/ProjectDanger.vue'
+import MonitorPanel from './monitor/MonitorPanel.vue'
 import ProjectDomains from './projects/ProjectDomains.vue'
 import ProjectWebsite from './projects/ProjectWebsite.vue'
 import ProjectRedis from './projects/ProjectRedis.vue'
@@ -347,6 +348,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
       <!-- kept mounted (v-show): the attached domains are not asked for again on every visit -->
       <div v-show="tab === 'overview'" id="projpanel-overview" role="tabpanel" aria-labelledby="projtab-overview">
         <div class="stack">
+          <MonitorPanel v-if="tab === 'overview'" kind="project" :name="project.name" />
           <div class="grid overview">
             <BaseCard class="span-5" title="Trạng thái">
               <template #actions>

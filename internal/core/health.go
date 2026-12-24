@@ -72,6 +72,9 @@ type monitor struct {
 	phpCPU   map[string][]tick            // CPUUsageNSec of each PHP website
 	phpRes   map[string]appRes            // what each PHP website used at the last check
 	appUp    map[string]bool              // projects that should run: whether they do
+	svcCPU   map[string][]tick            // CPUUsageNSec of MariaDB, Redis and nginx
+	svcRes   map[string]appRes            // what they used at the last check
+	useHist  map[string][]useAt           // each project's use over the last half hour; under runMu
 	oom      []tick
 	victims  []string
 	victimAt time.Time
@@ -112,6 +115,9 @@ func newMonitor() *monitor {
 		phpCPU:   map[string][]tick{},
 		phpRes:   map[string]appRes{},
 		appUp:    map[string]bool{},
+		svcCPU:   map[string][]tick{},
+		svcRes:   map[string]appRes{},
+		useHist:  map[string][]useAt{},
 		disks:    map[string][]tick{},
 		open:     map[string]openIncident{},
 		okRuns:   map[string]int{},
@@ -377,6 +383,7 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 			}
 		}
 		c.noteUnits(now, s.Units, states)
+		c.noteServices(now, units, states)
 		s.Apps = c.watchApps(ctx, now, states, ov.Host.Cores)
 		s.PHPSites = c.watchPHP(ctx, now)
 		s.Traffic = c.trafficWatch(ctx)
@@ -496,7 +503,7 @@ func (c *Core) checkHealth(ctx context.Context, store bool) *rpc.HealthResp {
 	defer m.runMu.Unlock()
 	now := c.now()
 	snap, dbConns, redisMem := c.gather(ctx, now)
-	checks := health.Evaluate(snap)
+	checks := append(health.Evaluate(snap), c.ruleChecks(ctx, now, snap)...)
 	c.trackIncidents(ctx, checks, now)
 	c.markIgnored(ctx, checks, now)
 	resp := &rpc.HealthResp{CheckedAt: now.Unix(), Level: health.WorstLevel(checks), Checks: checks}
@@ -539,7 +546,7 @@ func (c *Core) trackIncidents(ctx context.Context, checks []rpc.HealthCheck, now
 		problem[ch.Key] = true
 		delete(m.okRuns, ch.Key)
 		if o, ok := m.open[ch.Key]; ok {
-			ch.Since = o.started
+			ch.Since, ch.Incident = o.started, o.id
 			signs := slices.Clone(o.signs)
 			for _, s := range health.Signs(*ch) {
 				if !slices.Contains(signs, s) && len(signs) < 500 {
@@ -549,8 +556,8 @@ func (c *Core) trackIncidents(ctx context.Context, checks []rpc.HealthCheck, now
 			worse, more := health.Worse(ch.Level, o.level), len(signs) > len(o.signs)
 			if worse || (more && ch.Level == o.level) {
 				b, _ := json.Marshal(signs)
-				if _, err := c.db.ExecContext(ctx, "UPDATE incidents SET level = ?, title = ?, value = ?, signs = ?, fresh = 1 WHERE id = ?",
-					ch.Level, ch.Title, ch.Value, string(b), o.id); err == nil {
+				if _, err := c.db.ExecContext(ctx, "UPDATE incidents SET level = ?, title = ?, value = ?, signs = ?, detail = ?, hint = ?, fresh = 1 WHERE id = ?",
+					ch.Level, ch.Title, ch.Value, string(b), ch.Detail, ch.Hint, o.id); err == nil {
 					o.level, o.signs = ch.Level, signs
 				}
 			}
@@ -561,8 +568,8 @@ func (c *Core) trackIncidents(ctx context.Context, checks []rpc.HealthCheck, now
 		signs := health.Signs(*ch)
 		b, _ := json.Marshal(signs)
 		res, err := c.db.ExecContext(ctx,
-			"INSERT INTO incidents(key, level, place, title, value, started, signs) VALUES(?, ?, ?, ?, ?, ?, ?)",
-			ch.Key, ch.Level, ch.Where, ch.Title, ch.Value, now.Unix(), string(b))
+			"INSERT INTO incidents(key, level, place, title, value, started, signs, link, detail, hint) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			ch.Key, ch.Level, ch.Where, ch.Title, ch.Value, now.Unix(), string(b), ch.Link, ch.Detail, ch.Hint)
 		if err != nil {
 			if ctx.Err() == nil {
 				c.log.Warn("record incident failed", "err", err)
@@ -571,7 +578,7 @@ func (c *Core) trackIncidents(ctx context.Context, checks []rpc.HealthCheck, now
 		}
 		id, _ := res.LastInsertId()
 		m.open[ch.Key] = openIncident{id: id, level: ch.Level, started: now.Unix(), signs: signs, now: signs, nowLvl: ch.Level}
-		ch.Since = now.Unix()
+		ch.Since, ch.Incident = now.Unix(), id
 		c.log.Warn("health problem", "where", ch.Where, "title", ch.Title, "value", ch.Value, "level", ch.Level)
 	}
 	for key, o := range m.open {

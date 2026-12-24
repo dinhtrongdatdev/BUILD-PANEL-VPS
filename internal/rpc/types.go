@@ -1534,7 +1534,197 @@ const (
 
 // ---- the board: everything the overview page watches ----
 
-const MBoard = "Monitor.Board" // GET /api/monitor/board?range=1h|24h|7d|30d
+const (
+	MBoard       = "Monitor.Board"      // GET /api/monitor/board?range=1h|24h|7d|30d
+	MWatchItem   = "Monitor.Item"       // GET /api/monitor/item?kind=site|project&name=&range=
+	MWatchUsage  = "Monitor.Usage"      // GET /api/monitor/usage?from=&to=
+	MIncident    = "Health.Incident"    // GET /api/health/incident?id=
+	MIncidentLog = "Health.IncidentLog" // GET /api/health/incident/log?id=
+	MAlertPlan   = "Alerts.Plan"        // GET  /api/alerts/plan
+	MAlertPlanTo = "Alerts.PlanSet"     // POST /api/alerts/plan (2FA re-check)
+	MReport      = "Alerts.Report"      // GET  /api/alerts/report?kind=daily|weekly
+	MReportSend  = "Alerts.ReportSend"  // POST /api/alerts/report {kind} (2FA re-check)
+)
+
+// WatchSeries: a website's or project's lines, one value per StepSec from
+// T[0] on; null = nothing was kept then. Req is requests per minute, Err4 and
+// Err5 the share of such answers in percent, MS the average response time,
+// CPU percent of one core and Mem MB.
+type WatchSeries struct {
+	StepSec int        `json:"step_sec"`
+	T       []int64    `json:"t"`
+	Req     []*float64 `json:"req"`
+	Err4    []*float64 `json:"err4"`
+	Err5    []*float64 `json:"err5"`
+	MS      []*float64 `json:"ms"`
+	CPU     []*float64 `json:"cpu"`
+	Mem     []*float64 `json:"mem"`
+}
+
+type WatchItemReq struct {
+	Kind  string `json:"kind"` // site, project
+	Name  string `json:"name"`
+	Range string `json:"range"`
+}
+
+// WatchItem is all that is known of one website or project over a time.
+// UsedBy: whose CPU and memory the lines are ("" = its own; a website's
+// project); HasUse: there is any to tell. A project's requests are those of
+// its websites.
+type WatchItem struct {
+	WatchSeries
+	Item      BoardItem    `json:"item"`
+	UsedBy    string       `json:"used_by"`
+	HasUse    bool         `json:"has_use"`
+	MemMax    int          `json:"mem_max_mb"`
+	Uptime    []WatchUp    `json:"uptime"` // today, 7 and 30 days
+	Events    []BoardEvent `json:"events"`
+	Incidents []Incident   `json:"incidents"` // 30 days
+	Since     int64        `json:"since"`
+}
+
+// WatchUp: percent up over Days (-1 = not watched) and the minutes down.
+type WatchUp struct {
+	Days int     `json:"days"`
+	Up   float64 `json:"up"`
+	Down int     `json:"down_min"`
+}
+
+// WatchUsageReq: From and To in Unix seconds.
+type WatchUsageReq struct {
+	From int64 `json:"from"`
+	To   int64 `json:"to"`
+}
+
+// WatchUsage: who used the server over a time, the most CPU first. CPU and
+// Mem are the whole server's averages in percent.
+type WatchUsage struct {
+	From  int64       `json:"from"`
+	To    int64       `json:"to"`
+	Cores int         `json:"cores"`
+	CPU   *float64    `json:"cpu"`
+	Mem   *float64    `json:"mem"`
+	Load  *float64    `json:"load"`
+	Items []WatchUser `json:"items"`
+	Since int64       `json:"since"`
+}
+
+// WatchUser. CPU is percent of one core (-1 = not known: a website served by
+// nginx or a project), CPUMax its busiest minutes; WorkSec is how long
+// its visitors waited for answers, all together.
+type WatchUser struct {
+	Kind    string   `json:"kind"` // site, project, service
+	Name    string   `json:"name"`
+	Title   string   `json:"title"`
+	Type    string   `json:"type"`
+	Project string   `json:"project"`
+	Domains []string `json:"domains"`
+	Req     float64  `json:"req"` // per minute
+	Err     float64  `json:"err"`
+	MS      int      `json:"ms"` // -1 = none timed
+	WorkSec int      `json:"work_sec"`
+	CPU     float64  `json:"cpu"`
+	CPUMax  float64  `json:"cpu_max"`
+	MemMB   float64  `json:"mem_mb"`
+}
+
+type IncidentReq struct {
+	ID int64 `json:"id"`
+}
+
+// IncidentDetail gathers what surrounds an incident: Changes were made in
+// the hour before it, Events happened from then until its end, Users are who
+// used the server the most meanwhile. Kind and Name are "" when it is not
+// about a website or project. BadReq: 5xx answers during it.
+type IncidentDetail struct {
+	Incident
+	Detail   string       `json:"detail"`
+	Hint     string       `json:"hint"`
+	Link     string       `json:"link"`
+	Told     int64        `json:"told"`
+	Kind     string       `json:"kind"`
+	Name     string       `json:"name"`
+	Sites    []string     `json:"sites"` // the domains touched
+	Project  string       `json:"project"`
+	BadReq   int          `json:"bad_req"`
+	MemMax   int          `json:"mem_max_mb"`
+	Series   WatchSeries  `json:"series"`
+	HostCPU  []*float64   `json:"host_cpu"`
+	HostMem  []*float64   `json:"host_mem"`
+	Changes  []BoardEvent `json:"changes"`
+	Events   []BoardEvent `json:"events"`
+	Usage    WatchUsage   `json:"usage"`
+	Again    int          `json:"again"` // the same problem in the 30 days before
+	HasLog   bool         `json:"has_log"`
+	Ignored  bool         `json:"ignored"`
+	Resolved bool         `json:"resolved"`
+}
+
+type IncidentLogResp struct {
+	From    int64            `json:"from"`
+	To      int64            `json:"to"`
+	Entries []SystemLogEntry `json:"entries"`
+}
+
+// AlertPlan: the administrator's own thresholds, when to keep quiet, what is
+// under maintenance and the reports. Now and Zone are the server's clock.
+type AlertPlan struct {
+	Rules       []AlertRule   `json:"rules"`
+	Quiet       QuietHours    `json:"quiet"`
+	Maintenance []Maintenance `json:"maintenance"`
+	Daily       bool          `json:"daily"`
+	Weekly      bool          `json:"weekly"`
+	Weekday     int           `json:"weekday"` // of the weekly report; 0 = Sunday
+	Hour        int           `json:"hour"`    // of both reports
+	Now         int64         `json:"now"`
+	Zone        string        `json:"zone"`
+	Clock       string        `json:"clock"`    // hh:mm there
+	Channels    []string      `json:"channels"` // those that are on
+}
+
+// AlertRule watches Metric over the last Minutes. Metric: ms (average
+// response time above Value), err (5xx answers above Value percent), req
+// (more than Value requests per minute) and none (no request) for websites;
+// cpu (percent of one core) and mem (percent of its limit) for projects; cpu,
+// mem and disk (percent) for the server. Scope: sites, projects, vps,
+// site:<name> or project:<name>. Channel: "" (all), telegram, email.
+type AlertRule struct {
+	ID      string  `json:"id"`
+	On      bool    `json:"on"`
+	Metric  string  `json:"metric"`
+	Scope   string  `json:"scope"`
+	Value   float64 `json:"value"`
+	Minutes int     `json:"minutes"`
+	Level   string  `json:"level"`
+	Channel string  `json:"channel"`
+}
+
+// QuietHours: from From to To (hh:mm, the server's clock) only what is
+// critical is sent.
+type QuietHours struct {
+	On   bool   `json:"on"`
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// Maintenance: nothing is sent about Targets (site:<name>, project:<name>;
+// none = everything) until Until, and the time does not count as down.
+type Maintenance struct {
+	ID      string   `json:"id"`
+	Targets []string `json:"targets"`
+	From    int64    `json:"from"`
+	Until   int64    `json:"until"`
+	Note    string   `json:"note"`
+}
+
+type ReportReq struct {
+	Kind string `json:"kind"` // daily, weekly
+}
+
+type Report struct {
+	Subject string `json:"subject"`
+	Text    string `json:"text"`
+}
 
 type BoardReq struct {
 	Range string `json:"range"`
@@ -1592,6 +1782,7 @@ type BoardItem struct {
 	CPU     float64   `json:"cpu"` // percent of one core
 	MemMB   float64   `json:"mem_mb"`
 	MemMax  int       `json:"mem_max_mb"`
+	Maint   int64     `json:"maint"` // under maintenance until then; 0 = not
 }
 
 // BoardEvent: something the administrator did (Kind "audit": Action, Target,
@@ -1605,6 +1796,7 @@ type BoardEvent struct {
 	Detail string `json:"detail"`
 	Actor  string `json:"actor"`
 	Level  string `json:"level"`
+	ID     int64  `json:"id"` // of the incident
 }
 
 // HealthIgnoreReq hides problems (On) for Hours (0 = until they are watched
@@ -1686,6 +1878,8 @@ type HealthCheck struct {
 	Fix *HealthFix `json:"fix,omitempty"`
 	// Since is when the current problem started (0 when ok).
 	Since int64 `json:"since"`
+	// Incident is the number of the incident it opened (0 = none).
+	Incident int64 `json:"incident"`
 	// Ignored: the administrator knows of it (IgnoredUntil: 0 = for good).
 	Ignored      bool  `json:"ignored,omitempty"`
 	IgnoredUntil int64 `json:"ignored_until,omitempty"`

@@ -271,6 +271,31 @@ func describe(s rpc.ProjectSettings) string {
 	return "chạy " + s.Exec + " trong " + s.Dir + ", port " + strconv.Itoa(s.Port) + ", sandbox " + s.Sandbox
 }
 
+// changedIn names the limits an update changed: what most often explains
+// trouble right after it.
+func changedIn(a, b rpc.ProjectSettings) string {
+	out := ""
+	limit := func(name string, x, y int, unit string) {
+		text := func(n int) string {
+			if n == 0 {
+				return "không giới hạn"
+			}
+			return strconv.Itoa(n) + unit
+		}
+		if x != y {
+			out += name + " " + text(x) + " → " + text(y) + "; "
+		}
+	}
+	limit("RAM", a.MemoryMaxMB, b.MemoryMaxMB, " MB")
+	limit("CPU", a.CPUQuotaPct, b.CPUQuotaPct, "%")
+	limit("port", a.Port, b.Port, "")
+	limit("số worker", a.Workers, b.Workers, "")
+	if !slices.Equal(a.Env, b.Env) {
+		out += "đổi biến môi trường; "
+	}
+	return out
+}
+
 func (c *Core) projectsCreate(ctx context.Context, call *rpc.Call, req *rpc.ProjectSettings) (*rpc.Project, error) {
 	c.projMu.Lock()
 	defer c.projMu.Unlock()
@@ -339,7 +364,7 @@ func (c *Core) projectsUpdate(ctx context.Context, call *rpc.Call, req *rpc.Proj
 	if prev.Dir != req.Dir {
 		c.closeFolder(ctx, *req)
 	}
-	c.record(ctx, call, "project.update", req.Name, describe(*req), true)
+	c.record(ctx, call, "project.update", req.Name, changedIn(prev, *req)+describe(*req), true)
 	c.recordBinary(ctx, *req)
 	if prev.Port != req.Port {
 		_ = c.reapplyProjectSites(ctx, req.Name)
