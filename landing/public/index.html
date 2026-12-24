@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="vi" prefix="og: https://ogp.me/ns#">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VPanel: panel quản trị VPS Ubuntu tiếng Việt, có trợ lý AI</title>
+<meta name="description" content="VPanel quản lý website, Node.js, Go, Python, PHP, MariaDB và Redis trên VPS Ubuntu. Giám sát mỗi phút, chặn IP tấn công, trợ lý AI chỉ ra lỗi và cách sửa.">
+<link rel="canonical" href="https://vpanel.example.com/">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="theme-color" content="#1f5fd1">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="vi_VN">
+<meta property="og:site_name" content="VPanel">
+<meta property="og:url" content="https://vpanel.example.com/">
+<meta property="og:title" content="VPanel: panel quản trị VPS Ubuntu tiếng Việt, có trợ lý AI">
+<meta property="og:description" content="Một panel để chạy và trông chừng cả VPS. Khi có gì hỏng, VPanel nói hỏng ở đâu, vì sao và sửa thế nào.">
+<meta property="og:image" content="https://vpanel.example.com/img/vpanel-og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Logo VPanel cạnh trang Tổng quan của panel quản trị VPS">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600&display=swap">
+<link rel="preload" as="image" type="image/webp" href="img/tong-quan-1440.webp" imagesrcset="img/tong-quan-1440.webp 1440w, img/tong-quan-2880.webp 2880w" imagesizes="(max-width: 1000px) 92vw, 1040px" media="(min-width: 701px)" fetchpriority="high">
+<link rel="preload" as="image" type="image/webp" href="img/tong-quan-dien-thoai.webp" media="(max-width: 700px)" fetchpriority="high">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://vpanel.example.com/#website",
+      "url": "https://vpanel.example.com/",
+      "name": "VPanel",
+      "inLanguage": "vi"
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://vpanel.example.com/#app",
+      "name": "VPanel",
+      "url": "https://vpanel.example.com/",
+      "description": "Panel quản trị VPS Ubuntu bằng tiếng Việt: website, project, database, giám sát, bảo mật và trợ lý AI.",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Ubuntu 24.04 LTS, Ubuntu 26.04 LTS",
+      "inLanguage": "vi",
+      "image": "https://vpanel.example.com/img/vpanel-og.jpg",
+      "screenshot": "https://vpanel.example.com/img/tong-quan-2880.webp",
+      "downloadUrl": "https://github.com/dinhtrongdatdev/BUILD-PANEL-VPS/releases/latest",
+      "sameAs": "https://github.com/dinhtrongdatdev/BUILD-PANEL-VPS"
+    }
+  ]
+}
+</script>
+<style>
+:root{--blue:#1f5fd1;--blue2:#184fb3;--night:#0d1b3a;--ink:#101a30;--soft:#4a5672;--pale:#eaf1fd;--line:#d3def2;--lamp:#5fe08a;--red:#ff8b7e}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:84px;-webkit-text-size-adjust:100%}
+body{margin:0;background:#fff;color:var(--ink);font:400 17px/1.6 Lexend,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+picture{display:block}img,svg{display:block;max-width:100%;height:auto}
+a{color:inherit}
+h1,h2,h3{margin:0;font-weight:600;line-height:1.14;letter-spacing:-.018em;text-wrap:balance}
+h1{font-size:clamp(35px,4.5vw,60px)}
+h2{font-size:clamp(28px,3.4vw,44px)}
+h3{font-size:20px;letter-spacing:-.01em;line-height:1.3}
+p{margin:0;text-wrap:pretty}
+code,pre{font-family:ui-monospace,"Cascadia Mono","SF Mono",Consolas,monospace}
+:focus-visible{outline:3px solid var(--lamp);outline-offset:3px;border-radius:8px}
+.w{width:min(1240px,100% - clamp(36px,9vw,112px));margin-inline:auto}
+.band{padding-block:clamp(64px,8.5vw,124px)}
+.lead{font-size:clamp(17px,1.4vw,20px);max-width:58ch;margin-top:18px;color:var(--soft)}
+.blue{background:var(--blue);color:#fff}.night{background:var(--night);color:#fff}.pale{background:var(--pale)}
+.blue .lead{color:#dce8ff}.night .lead{color:#c3d0ec}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:50px;padding:0 24px;border:0;border-radius:99px;background:#fff;color:#123c8a;font-family:inherit;font-size:16px;font-weight:500;line-height:1.2;text-decoration:none;cursor:pointer;white-space:nowrap}
+.btn:hover{background:#e4edff}
+.btn.line{background:transparent;color:#fff;box-shadow:inset 0 0 0 2px #ffffff80}
+.btn.line:hover{background:#ffffff1f}
+.shot{border-radius:14px;box-shadow:0 30px 70px -22px #0d1b3a80,0 0 0 1px #0d1b3a1f;width:100%}
+.skip{position:absolute;left:16px;top:-60px;z-index:20;background:#fff;color:var(--ink);padding:10px 16px;border-radius:8px}.skip:focus{top:12px}
+
+header{position:sticky;top:0;z-index:10;background:var(--blue);color:#fff}
+header .w{display:flex;align-items:center;gap:30px;min-height:70px}
+header a{text-decoration:none}
+.logo{display:flex;align-items:center;gap:11px;margin-right:auto}
+.logo svg:last-child{height:18px;width:auto}
+nav{display:flex;gap:26px;font-size:15px}
+nav a{padding:10px 0}nav a:hover{text-decoration:underline;text-underline-offset:6px;text-decoration-thickness:2px}
+header .btn{min-height:42px;font-size:15px;padding:0 18px}
+
+.hero{position:relative;overflow:hidden;padding-block:clamp(36px,5vw,76px) clamp(64px,8vw,110px)}
+.hero .w{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:clamp(32px,4.5vw,72px);align-items:center;position:relative}
+.bigv{position:absolute;left:-7%;top:-8%;width:min(980px,76vw);max-width:none}
+.pic{position:relative}
+.pic .shot{width:1040px;max-width:none}
+.pic .phone{position:absolute;left:-54px;bottom:-46px;width:196px}
+.phone{border-radius:26px;border:6px solid #060d1d;background:#060d1d;box-shadow:0 26px 60px -16px #060d1da6;width:100%}
+.cmd{display:flex;align-items:center;gap:8px;margin-top:30px;padding:7px 7px 7px 20px;border-radius:16px;background:var(--night);color:#fff}
+.cmd code{flex:1;overflow-x:auto;white-space:nowrap;font-size:14px;line-height:44px;scrollbar-width:none}
+.cmd code::-webkit-scrollbar{display:none}
+.cmd .btn{min-height:44px;border-radius:11px;padding:0 18px;font-size:15px;min-width:100px}
+.row{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;margin-top:20px;font-size:15px;color:#dce8ff}
+
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:36px;padding-block:44px}
+.facts b{display:block;font-weight:600;font-size:clamp(26px,2.7vw,36px);line-height:1.15;letter-spacing:-.02em;color:var(--blue)}
+.facts span{display:block;margin-top:7px;font-size:15px;line-height:1.5;color:var(--soft)}
+
+.split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(32px,5vw,76px);align-items:center;margin-top:clamp(36px,4.5vw,60px)}
+.split.top{align-items:start}
+.flow{list-style:none;margin:0;padding:0;position:relative}
+.flow:before{content:"";position:absolute;left:9px;top:14px;bottom:26px;width:4px;border-radius:4px;background:var(--line)}
+.flow li{position:relative;padding:0 0 26px 42px}
+.flow li:last-child{padding-bottom:0}
+.flow li:before{content:"";position:absolute;left:0;top:4px;width:22px;height:22px;border-radius:50%;background:#fff;border:5px solid var(--blue)}
+.flow .bad:before{border-color:#d43c2c}.flow .ok:before{border-color:#1c9a52}
+.flow time{font-weight:600;font-variant-numeric:tabular-nums;color:var(--blue)}
+.flow .bad time{color:#bd2f20}.flow .ok time{color:#157a40}
+.flow p{color:var(--soft);font-size:16px}
+.flow strong{color:var(--ink);font-weight:500}
+.note{margin-top:16px;font-size:14px;color:var(--soft)}.night .note{color:#a9b9dc}.blue .note{color:#dce8ff}
+
+.mask{display:grid;grid-template-columns:minmax(0,1fr) 92px minmax(0,1fr);align-items:center;margin-top:clamp(40px,5vw,68px)}
+.paper{background:#fff;color:var(--ink);border-radius:18px;padding:22px 24px}
+.paper h3{font-size:17px}
+.paper pre{margin:14px 0 0;font-size:13.5px;line-height:2;white-space:pre-wrap;overflow-wrap:anywhere}
+.paper mark{background:#ffd9d4;color:#8a1c10;border-radius:5px;padding:2px 5px}
+.paper i{font-style:normal;background:var(--night);color:#fff;border-radius:5px;padding:2px 7px}
+.never{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px;margin:40px 0 0;padding:0;list-style:none;font-size:16px}
+.never li{display:flex;gap:12px;align-items:flex-start}
+.never svg{flex:none;margin-top:1px}
+
+.scenes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:26px;margin:clamp(40px,5vw,64px) 0 0;padding:0;list-style:none}
+.scenes svg{width:100%;border-radius:22px;background:var(--blue2)}
+.scenes h3{margin-top:20px}
+.scenes p{margin-top:7px;font-size:16px;color:#dce8ff}
+
+.list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:46px 56px;margin-top:clamp(36px,4.5vw,60px)}
+.list svg{width:72px;height:72px;margin-bottom:16px}
+.list p{margin-top:8px;color:var(--soft);font-size:16px}
+
+.duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;max-width:520px;margin-inline:auto}
+.duo img:last-child{margin-top:44px}
+
+.steps{counter-reset:s;list-style:none;margin:34px 0 0;padding:0;display:grid;gap:20px}
+.steps li{display:grid;grid-template-columns:42px minmax(0,1fr);gap:16px;counter-increment:s}
+.steps li:before{content:counter(s);display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:#ffffff26;font-weight:600}
+.steps p{color:#dce8ff;font-size:16px}
+.rack{width:100%;max-width:560px;margin-inline:auto}
+
+.faq{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:clamp(28px,5vw,76px)}
+details{border-bottom:1px solid var(--line)}
+details:first-child{border-top:1px solid var(--line)}
+summary{display:flex;justify-content:space-between;gap:20px;align-items:center;padding:20px 0;font-weight:500;font-size:18px;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"";flex:none;width:11px;height:11px;border:solid var(--blue);border-width:0 3px 3px 0;border-radius:2px;transform:translateY(-3px) rotate(45deg)}
+details[open] summary:after{transform:translateY(3px) rotate(225deg)}
+details p{padding:0 40px 22px 0;color:var(--soft);max-width:68ch}
+details code{background:var(--pale);padding:2px 7px;border-radius:6px;font-size:14px;overflow-wrap:anywhere}
+
+footer{background:var(--night);color:#c3d0ec;padding-block:52px;font-size:15px}
+footer .w{display:flex;flex-wrap:wrap;gap:24px 48px;align-items:center}
+footer .logo{color:#fff}
+footer nav{flex-wrap:wrap;gap:4px 26px}
+
+.lampon{animation:on 2.8s ease-in-out infinite}
+@keyframes on{50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.lampon{animation:none}html{scroll-behavior:auto}}
+
+@media (max-width:1000px){
+ header nav{display:none}
+ .hero .w,.split,.faq{grid-template-columns:minmax(0,1fr)}
+ .hero .shot{width:100%}
+ .pic .phone{left:auto;right:-8px;bottom:-34px;width:150px}
+ .facts,.never,.scenes{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .list{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .split picture{order:2}
+ .bigv{width:900px;left:-160px;top:auto;bottom:-120px}
+ .mask{grid-template-columns:minmax(0,1fr);justify-items:center;gap:12px}
+ .mask>svg{transform:rotate(90deg)}
+ .paper{width:100%}
+}
+@media (max-width:700px){
+ body{font-size:16px}
+ .pic{display:grid;justify-items:center}
+ .pic .shot{display:none}
+ .pic .phone{position:static;width:min(270px,76vw);margin-bottom:-150px}
+ .hero{padding-bottom:0}
+ .facts,.never,.list{grid-template-columns:minmax(0,1fr);gap:26px}
+ .scenes{gap:34px;grid-template-columns:minmax(0,1fr)}
+ .cmd{flex-direction:column;align-items:stretch;padding:8px 14px 14px}
+ .hero .btn.line{flex:1}
+ .duo{gap:12px}
+ picture .shot{max-width:330px;margin-inline:auto}
+ details p{padding-right:0}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#noi-dung">Tới nội dung</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="mark" viewBox="0 0 32 32"><path d="M7.6 9l7.6 14.2l4.6-8.4" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23.7" cy="8.9" r="3.6" fill="#5fe08a"/></symbol>
+  <symbol id="word" viewBox="0 2.3 102 23.4"><path d="M2 4l7.7 20L17.4 4M24.5 24V4h6.6a5.9 5.9 0 0 1 0 11.8h-6.6M54.5 10v14M40.5 17a7 7 0 1 0 14 0a7 7 0 1 0-14 0M61.5 24V10M61.5 16a6 6 0 0 1 12 0v8M80 17h14a7 7 0 1 0-2.2 5.1M100 4v20" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="no" viewBox="0 0 26 26"><circle cx="13" cy="13" r="10.5" fill="none" stroke="#ff8b7e" stroke-width="3"/><path d="M5.8 20.2L20.2 5.8" stroke="#ff8b7e" stroke-width="3"/></symbol>
+  <symbol id="unit" viewBox="0 0 400 84"><rect width="400" height="84" rx="16" fill="#e9f0fd"/><path d="M0 58h400v10a16 16 0 0 1-16 16H16a16 16 0 0 1-16-16z" fill="#bfd0f0"/><g fill="#8ea8d8"><rect x="26" y="20" width="16" height="30" rx="5"/><rect x="52" y="20" width="16" height="30" rx="5"/><rect x="78" y="20" width="16" height="30" rx="5"/><rect x="104" y="20" width="16" height="30" rx="5"/></g><rect x="152" y="30" width="136" height="10" rx="5" fill="#bfd0f0"/></symbol>
+</svg>
+
+<header>
+  <div class="w">
+    <a class="logo" href="/" aria-label="VPanel, trang chủ"><svg width="36" height="36" aria-hidden="true"><use href="#mark"/></svg><svg viewBox="0 2.3 102 23.4" width="78" height="18" aria-hidden="true"><use href="#word" width="102" height="23.4" y="2.3"/></svg></a>
+    <nav aria-label="Các phần của trang">
+      <a href="#giam-sat">Giám sát</a><a href="#tro-ly-ai">Trợ lý AI</a><a href="#bao-mat">Bảo mật</a><a href="#tinh-nang">Tính năng</a><a href="#hoi-dap">Hỏi đáp</a>
+    </nav>
+    <a class="btn" href="#cai-dat">Cài đặt</a>
+  </div>
+</header>
+
+<main id="noi-dung">
+<section class="hero blue">
+  <svg class="bigv" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 6l9.2 18.4l5.4-10" fill="none" stroke="#184fb3" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <div class="w">
+    <div>
+      <h1>Panel quản trị VPS biết nói chỗ nào đang hỏng</h1>
+      <p class="lead">Chạy website, Node.js, Go, Python, PHP, MariaDB và Redis trong một giao diện tiếng Việt. Khi có sự cố, VPanel cho biết hỏng ở đâu, vì sao và sửa thế nào.</p>
+      <div class="cmd"><code id="lenh" tabindex="0" aria-label="Lệnh cài VPanel">curl -fsSL https://raw.githubusercontent.com/dinhtrongdatdev/BUILD-PANEL-VPS/main/deploy/install.sh | sudo bash</code><button class="btn" type="button" data-copy="lenh">Sao chép</button></div>
+      <div class="row"><a class="btn line" href="https://github.com/dinhtrongdatdev/BUILD-PANEL-VPS" rel="noopener">Xem trên GitHub</a><span>Ubuntu 24.04 và 26.04, amd64 và arm64</span></div>
+    </div>
+    <div class="pic">
+      <img class="shot" src="img/tong-quan-1440.webp" srcset="img/tong-quan-1440.webp 1440w, img/tong-quan-2880.webp 2880w" sizes="(max-width: 1000px) 92vw, 1040px" width="1440" height="900" fetchpriority="high" alt="Trang Tổng quan của VPanel: 2 việc cần xử lý, 6 chỉ số so với hôm qua và biểu đồ request mỗi phút">
+      <img class="phone" src="img/tong-quan-dien-thoai.webp" width="780" height="1688" alt="Trang Tổng quan của VPanel trên điện thoại">
+    </div>
+  </div>
+</section>
+
+<section class="w facts" aria-label="VPanel trong vài con số">
+  <div><b>1 file chạy</b><span>Viết bằng Go. Không cần cài PHP, Docker hay Node.js để chạy panel.</span></div>
+  <div><b>Dưới 60 MB</b><span>Bộ nhớ riêng của panel, là ngưỡng bắt buộc trong bài test cài đặt.</span></div>
+  <div><b>Mỗi phút</b><span>Một lượt kiểm tra ổ đĩa, RAM, dịch vụ, database và tường lửa.</span></div>
+  <div><b>30 ngày</b><span>Biểu đồ và tỉ lệ hoạt động của từng website, từng project.</span></div>
+</section>
+
+<section class="band pale" id="giam-sat">
+  <div class="w">
+    <h2>Website lỗi 502 lúc 18:31. Vì sao?</h2>
+    <p class="lead">Mỗi sự cố có một trang riêng, ghép sẵn những gì vừa thay đổi, ai đang dùng nhiều tài nguyên và nhật ký đúng khoảng đó. Dưới đây là một ví dụ với dữ liệu mẫu.</p>
+    <div class="split">
+      <ol class="flow">
+        <li><time>18:27</time><p><strong>Có người sửa project shop.</strong> Giới hạn RAM giảm từ 1024 MB xuống 512 MB.</p></li>
+        <li><time>18:28</time><p><strong>Project khởi động lại.</strong> Chạy được vài phút rồi hết RAM.</p></li>
+        <li class="bad"><time>18:31</time><p><strong>shop.example.com trả lỗi 502.</strong> VPanel tự mở thử website nên biết cả khi chưa có khách nào báo.</p></li>
+        <li class="bad"><time>18:32</time><p><strong>Bạn nhận tin Telegram hoặc email.</strong> Sự cố nghiêm trọng được gửi ngay.</p></li>
+        <li class="ok"><time>Mở tin nhắn</time><p><strong>Thấy ngay thay đổi lúc 18:27.</strong> Trả lại 1024 MB là xong, không phải dò từng file nhật ký.</p></li>
+      </ol>
+      <picture><source media="(max-width: 700px)" srcset="img/su-co-dien-thoai.webp" width="780" height="1520"><img class="shot" loading="lazy" decoding="async" src="img/su-co-1120.webp" srcset="img/su-co-1120.webp 1120w, img/su-co-2240.webp 2240w" sizes="(max-width: 1000px) 92vw, 680px" width="1120" height="790" alt="Trang diễn biến sự cố trong VPanel: thay đổi ngay trước đó và project dùng nhiều CPU nhất lúc website không hoạt động"></picture>
+    </div>
+  </div>
+</section>
+
+<section class="band night" id="tro-ly-ai">
+  <div class="w">
+    <h2>Trợ lý AI đọc số liệu, bạn quyết định</h2>
+    <p class="lead">Hỏi bằng tiếng Việt: “Vì sao website chậm?”. AI tự xem lưu lượng, nhật ký, database và các thay đổi gần đây, rồi xếp vấn đề theo mức nặng nhẹ kèm từng bước xử lý.</p>
+    <picture style="margin-top:clamp(36px,4.5vw,60px)"><source media="(max-width: 700px)" srcset="img/tro-ly-ai-dien-thoai.webp" width="780" height="1688"><img class="shot" loading="lazy" decoding="async" src="img/tro-ly-ai-1440.webp" srcset="img/tro-ly-ai-1440.webp 1440w, img/tro-ly-ai-2880.webp 2880w" sizes="(max-width: 1000px) 92vw, 1240px" width="1440" height="900" alt="Trợ lý AI của VPanel tìm thấy 3 vấn đề và hướng dẫn cách xử lý từng việc ở cột bên phải"></picture>
+    <div class="mask">
+      <div class="paper"><h3>Nhật ký trên VPS của bạn</h3><pre>POST /login password=<mark>mua-he-2026</mark>
+mysql://shop:<mark>Tr0ngKhoa88</mark>@db/shop
+Authorization: <mark>Bearer eyJhbGciOi…</mark>
+[error] connect() failed (111)</pre></div>
+      <svg width="64" height="44" viewBox="0 0 64 44" aria-hidden="true"><path d="M6 22h48M38 7l16 15l-16 15" fill="none" stroke="#5fe08a" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div class="paper"><h3>Phần AI nhận được</h3><pre>POST /login password=<i>[đã che]</i>
+mysql://shop:<i>[đã che]</i>@db/shop
+Authorization: <i>[đã che]</i>
+[error] connect() failed (111)</pre></div>
+    </div>
+    <p class="note">VPanel che mật khẩu, khóa, token, cookie và email mà nó nhận ra. Tên website và IP khách vẫn được gửi để AI phân tích; bạn tắt được phần đọc nhật ký.</p>
+    <ul class="never">
+      <li><svg width="26" height="26" aria-hidden="true"><use href="#no"/></svg><span>Không chạy lệnh Terminal hay câu lệnh SQL</span></li>
+      <li><svg width="26" height="26" aria-hidden="true"><use href="#no"/></svg><span>Không đổi cài đặt, không xóa gì trên VPS</span></li>
+      <li><svg width="26" height="26" aria-hidden="true"><use href="#no"/></svg><span>Không đọc file .env và biến môi trường</span></li>
+      <li><svg width="26" height="26" aria-hidden="true"><use href="#no"/></svg><span>Không đọc mã nguồn và dữ liệu trong bảng</span></li>
+    </ul>
+    <p class="lead" style="margin-top:40px">Dùng khóa API của bạn ở OpenRouter, OpenAI, Google Gemini, hoặc một model chạy ngay trên VPS. Có giới hạn token mỗi ngày, và giới hạn chi phí khi nhà cung cấp có báo giá.</p>
+  </div>
+</section>
+
+<section class="band" id="luu-luong">
+  <div class="w">
+    <h2>Nhận ra IP tấn công vì nó khác khách thật</h2>
+    <p class="lead">VPanel học mức truy cập bình thường của từng website theo giờ trong ngày. IP nào gửi vượt xa khách bận nhất, dồn vào một đường dẫn hay bị trả lỗi liên tục sẽ được chỉ ra kèm lý do.</p>
+    <picture style="margin-top:clamp(36px,4.5vw,60px)"><source media="(max-width: 700px)" srcset="img/luu-luong-dien-thoai.webp" width="780" height="1520"><img class="shot" loading="lazy" decoding="async" src="img/luu-luong-1440.webp" srcset="img/luu-luong-1440.webp 1440w, img/luu-luong-2880.webp 2880w" sizes="(max-width: 1000px) 92vw, 1240px" width="1440" height="540" alt="Trang Lưu lượng của VPanel: một website tăng từ 310 lên 1.820 request mỗi phút, 46% đến từ một IP"></picture>
+    <div class="list">
+      <div><h3>Chặn đúng chỗ</h3><p>IP vào thẳng bị chặn ở tường lửa, IP đi qua Cloudflare bị chặn ở nginx. Nối API Token thì lệnh chặn được đẩy lên Cloudflare trong khoảng 15 giây.</p></div>
+      <div><h3>Tự chặn nếu bạn muốn</h3><p>Mặc định tắt, bật theo từng website. Lần đầu chặn 1 giờ, tái phạm thì 6 giờ, 1 ngày rồi 7 ngày. Googlebot và Bingbot thật được nhận ra qua DNS.</p></div>
+      <div><h3>Giữ chỗ cho API quan trọng</h3><p>Đặt giới hạn hoặc mức ưu tiên cho từng API, đệm kết quả từ 1 giây đến 5 phút, chạy một project thành nhiều bản để chia tải.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band pale" id="database">
+  <div class="w split" style="margin-top:0">
+    <div>
+      <h2>Truy vấn nào làm chậm cả VPS</h2>
+      <p class="lead">VPanel gộp các truy vấn giống nhau và xếp theo tổng thời gian máy chủ phải bỏ ra. Thiếu index thì có nút tạo ngay, website vẫn đọc ghi được trong lúc tạo.</p>
+      <p class="lead">Mọi database được sao lưu lúc 03:00 hằng ngày và giữ 7 bản. Có thể chép thêm lên S3, Cloudflare R2, Backblaze B2, Wasabi hoặc MinIO.</p>
+    </div>
+    <picture><source media="(max-width: 700px)" srcset="img/truy-van-cham-dien-thoai.webp" width="780" height="1520"><img class="shot" loading="lazy" decoding="async" src="img/truy-van-cham-1120.webp" srcset="img/truy-van-cham-1120.webp 1120w, img/truy-van-cham-2240.webp 2240w" sizes="(max-width: 1000px) 92vw, 680px" width="1120" height="700" alt="Trang Truy vấn chậm của MariaDB trong VPanel, gợi ý index còn thiếu kèm nút Tạo index"></picture>
+  </div>
+</section>
+
+<section class="band blue" id="bao-mat">
+  <div class="w">
+    <h2>Tầng ra Internet không giữ chìa khóa</h2>
+    <p class="lead">Panel nào cũng cần quyền root. VPanel tách phần hứng Internet khỏi phần có quyền, để một lỗi ở ngoài không tự chạm được vào trong.</p>
+    <ol class="scenes">
+      <li>
+        <svg viewBox="0 0 260 200" role="img" aria-label="Tường gạch chỉ mở một cổng nhỏ, bot bị chặn bên ngoài"><g fill="#3f7be6"><rect x="96" y="26" width="70" height="28" rx="6"/><rect x="172" y="26" width="70" height="28" rx="6"/><rect x="96" y="60" width="34" height="28" rx="6"/><rect x="136" y="60" width="70" height="28" rx="6"/><rect x="212" y="60" width="30" height="28" rx="6"/><rect x="96" y="94" width="50" height="28" rx="6"/><rect x="214" y="94" width="28" height="28" rx="6"/><rect x="96" y="128" width="50" height="28" rx="6"/><rect x="214" y="128" width="28" height="28" rx="6"/><rect x="96" y="162" width="50" height="22" rx="6"/><rect x="214" y="162" width="28" height="22" rx="6"/></g><path d="M152 184v-56a28 28 0 0 1 56 0v56z" fill="#0d1b3a"/><circle cx="180" cy="112" r="6" fill="#5fe08a" class="lampon"/><g fill="#ff8b7e"><circle cx="34" cy="60" r="15"/><circle cx="58" cy="104" r="15"/></g><g stroke="#0d1b3a" stroke-width="3.5" stroke-linecap="round"><path d="M28 57l4 3M41 57l-4 3M52 101l4 3M65 101l-4 3M29 68h10M53 112h10"/></g><circle cx="38" cy="160" r="15" fill="#fff"/><path d="M33 157v1M43 157v1M32 164q6 6 12 0" fill="none" stroke="#0d1b3a" stroke-width="3.5" stroke-linecap="round"/><path d="M64 162h66M118 151l13 11l-13 11" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <h3>Tường lửa đóng sẵn</h3><p>Chỉ mở web, SSH và port của panel. IP dò mật khẩu bị chặn mọi port.</p>
+      </li>
+      <li>
+        <svg viewBox="0 0 260 200" role="img" aria-label="Cửa có ba khóa: đường dẫn bí mật, mật khẩu và mã 2FA"><rect x="78" y="18" width="104" height="166" rx="14" fill="#e9f0fd"/><path d="M130 18h38a14 14 0 0 1 14 14v138a14 14 0 0 1-14 14h-38z" fill="#c9d9f5"/><g fill="#1f5fd1"><circle cx="154" cy="58" r="13"/><circle cx="154" cy="101" r="13"/><circle cx="154" cy="144" r="13"/></g><g fill="#fff"><path d="M154 52a4 4 0 0 1 2.4 7.2l1.6 6h-8l1.600-6A4 4 0 0 1 154 52zM154 95a4 4 0 0 1 2.400 7.200l1.600 6h-8l1.600-6A4 4 0 0 1 154 95zM154 138a4 4 0 0 1 2.400 7.200l1.600 6h-8l1.600-6A4 4 0 0 1 154 138z"/></g><rect x="14" y="184" width="232" height="6" rx="3" fill="#0d1b3a"/><rect x="194" y="82" width="46" height="78" rx="9" fill="#0d1b3a"/><rect x="200" y="90" width="34" height="56" rx="4" fill="#5fe08a"/><g fill="#0d1b3a"><circle cx="208" cy="118" r="3.500"/><circle cx="217" cy="118" r="3.500"/><circle cx="226" cy="118" r="3.500"/></g><path d="M20 118h26a10 10 0 1 1 0 6M28 124v8M20 124v8" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <h3>Ba lớp trước khi vào</h3><p>Đường dẫn bí mật, mật khẩu, rồi mã 2FA bắt buộc. Sai đường dẫn chỉ thấy trang 404.</p>
+      </li>
+      <li>
+        <svg viewBox="0 0 260 200" role="img" aria-label="Quầy tiếp nhận yêu cầu, chỉ chuyển vé vào trong"><rect x="28" y="40" width="204" height="30" rx="8" fill="#e9f0fd"/><g fill="#3f7be6"><path d="M28 48a8 8 0 0 1 8-8h26v30H28zM96 40h34v30H96zM164 40h34v30h-34z"/></g><rect x="40" y="70" width="180" height="78" fill="#0d1b3a"/><circle cx="112" cy="104" r="17" fill="#fff"/><path d="M82 148a30 26 0 0 1 60 0z" fill="#fff"/><path d="M106 101v1M118 101v1M105 109q7 6 14 0" fill="none" stroke="#0d1b3a" stroke-width="3.500" stroke-linecap="round"/><rect x="28" y="146" width="204" height="38" rx="8" fill="#e9f0fd"/><path d="M28 168h204v8a8 8 0 0 1-8 8H36a8 8 0 0 1-8-8z" fill="#bfd0f0"/><g transform="rotate(-9 184 128)"><path d="M154 112h62v10a7 7 0 0 0 0 14v10h-62v-10a7 7 0 0 0 0-14z" fill="#5fe08a"/><path d="M200 116v26" stroke="#0d1b3a" stroke-width="3" stroke-dasharray="3 5"/><path d="M166 124h22M166 133h16" stroke="#0d1b3a" stroke-width="4" stroke-linecap="round"/></g></svg>
+        <h3>Tầng web chỉ chuyển lời</h3><p>Chạy bằng user không quyền, không giữ bí mật, không đọc được database của panel.</p>
+      </li>
+      <li>
+        <svg viewBox="0 0 260 200" role="img" aria-label="Két sắt khóa kín, đèn xanh đang sáng"><rect x="44" y="20" width="172" height="154" rx="18" fill="#e9f0fd"/><path d="M44 146h172v10a18 18 0 0 1-18 18H62a18 18 0 0 1-18-18z" fill="#bfd0f0"/><rect x="62" y="36" width="136" height="110" rx="10" fill="#0d1b3a"/><circle cx="122" cy="91" r="36" fill="#1f5fd1"/><circle cx="122" cy="91" r="36" fill="none" stroke="#7fa8f2" stroke-width="6"/><path d="M122 64v54M95 91h54M103 72l38 38M141 72l-38 38" stroke="#fff" stroke-width="6" stroke-linecap="round"/><circle cx="122" cy="91" r="10" fill="#fff"/><circle cx="180" cy="54" r="8" fill="#5fe08a" class="lampon"/><rect x="66" y="174" width="26" height="12" rx="4" fill="#0d1b3a"/><rect x="168" y="174" width="26" height="12" rx="4" fill="#0d1b3a"/></svg>
+        <h3>Tầng lõi kiểm tra từng lệnh</h3><p>Có quyền root nhưng không nghe mạng. Lệnh nào cũng phải kèm vé đăng nhập hợp lệ.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="band" id="tinh-nang">
+  <div class="w">
+    <h2>Việc hằng ngày trên VPS, làm trong một chỗ</h2>
+    <div class="list">
+      <div><svg viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" rx="18" fill="#eaf1fd"/><rect x="12" y="17" width="48" height="38" rx="7" fill="#1f5fd1"/><path d="M12 28h48v20a7 7 0 0 1-7 7H19a7 7 0 0 1-7-7z" fill="#fff" stroke="#1f5fd1" stroke-width="4"/><circle cx="20" cy="22.500" r="2.500" fill="#5fe08a"/><path d="M22 38h18M22 46h28" stroke="#1f5fd1" stroke-width="4" stroke-linecap="round"/></svg><h3>Website và SSL</h3><p>PHP, website tĩnh, reverse proxy trên nginx. Let’s Encrypt tự cấp và tự gia hạn. Cấu hình lỗi thì tự quay về bản cũ.</p></div>
+      <div><svg viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" rx="18" fill="#eaf1fd"/><path d="M36 12l22 12v24L36 60L14 48V24z" fill="#1f5fd1"/><path d="M36 36l22-12v24L36 60z" fill="#184fb3"/><path d="M36 12l22 12l-22 12L14 24z" fill="#7fa8f2"/><circle cx="36" cy="24" r="5" fill="#5fe08a"/></svg><h3>Project Node.js, Go, Python</h3><p>Mỗi project một user riêng, có giới hạn RAM và CPU, tự chạy lại khi chết. Chạy được cả Rust và file biên dịch sẵn.</p></div>
+      <div><svg viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" rx="18" fill="#eaf1fd"/><path d="M15 21v30c0 5 9 9 21 9s21-4 21-9V21z" fill="#1f5fd1"/><path d="M15 36c0 5 9 9 21 9s21-4 21-9" fill="none" stroke="#7fa8f2" stroke-width="4"/><ellipse cx="36" cy="21" rx="21" ry="9" fill="#7fa8f2"/><circle cx="48" cy="52" r="4" fill="#5fe08a"/></svg><h3>MariaDB và Redis</h3><p>Cài từ kho chính thức, tự chỉnh theo RAM của VPS, chỉ nghe trong máy. Tìm, xem và xóa khóa Redis ngay trên trang.</p></div>
+      <div><svg viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" rx="18" fill="#eaf1fd"/><path d="M12 22a6 6 0 0 1 6-6h12l6 7h18a6 6 0 0 1 6 6v4H12z" fill="#184fb3"/><rect x="12" y="28" width="48" height="29" rx="6" fill="#1f5fd1"/><path d="M36 51V37M29 43l7-7l7 7" fill="none" stroke="#fff" stroke-width="4.500" stroke-linecap="round" stroke-linejoin="round"/></svg><h3>Quản lý file</h3><p>Kéo thả tải lên, sửa file, nén và giải nén, phân quyền. File xóa nhầm nằm trong thùng rác 30 ngày.</p></div>
+      <div><svg viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" rx="18" fill="#eaf1fd"/><circle cx="36" cy="37" r="23" fill="#1f5fd1"/><circle cx="36" cy="37" r="16" fill="#fff"/><path d="M36 27v10l7 5" fill="none" stroke="#1f5fd1" stroke-width="4.500" stroke-linecap="round" stroke-linejoin="round"/><circle cx="55" cy="18" r="6" fill="#5fe08a"/></svg><h3>Tác vụ định kỳ và sao lưu</h3><p>Đặt lịch bằng form hoặc cron, xem lại 50 lần chạy gần nhất. Khôi phục bản sao lưu ngay trong panel.</p></div>
+      <div><svg viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" rx="18" fill="#eaf1fd"/><rect x="11" y="15" width="50" height="42" rx="8" fill="#0d1b3a"/><path d="M20 28l8 7l-8 7" fill="none" stroke="#5fe08a" stroke-width="4.500" stroke-linecap="round" stroke-linejoin="round"/><path d="M34 43h15" stroke="#fff" stroke-width="4.500" stroke-linecap="round"/></svg><h3>Terminal và API</h3><p>Mở shell ngay trên trình duyệt. Có API để ứng dụng của bạn tự thêm tên miền khách và cấp SSL.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band pale">
+  <div class="w split" style="margin-top:0">
+    <div>
+      <h2>Xử lý sự cố khi chỉ có điện thoại</h2>
+      <p class="lead">Mọi trang đều dùng được trên màn hình nhỏ: xem biểu đồ, khởi động lại project, chặn IP, hỏi AI.</p>
+      <p class="lead">Ban đêm chỉ nhận sự cố nghiêm trọng. Đang bảo trì thì hẹn giờ để không bị nhắn tin và không tính là gián đoạn.</p>
+    </div>
+    <div class="duo"><img class="phone" loading="lazy" decoding="async" src="img/tro-ly-ai-dien-thoai.webp" width="780" height="1688" alt="Hỏi trợ lý AI của VPanel trên điện thoại"><img class="phone" loading="lazy" src="img/tong-quan-dien-thoai.webp" width="780" height="1688" alt="Xem tình trạng VPS trên điện thoại bằng VPanel"></div>
+  </div>
+</section>
+
+<section class="band blue" id="cai-dat">
+  <div class="w split" style="margin-top:0">
+    <div>
+      <h2>Cài VPanel bằng một lệnh</h2>
+      <ol class="steps">
+        <li><div><h3>Chuẩn bị VPS Ubuntu 24.04 hoặc 26.04</h3><p>Nên dùng VPS mới, vì bộ cài bật tường lửa và chỉ giữ các port cần thiết. Mở sẵn một phiên SSH dự phòng.</p></div></li>
+        <li><div><h3>Chạy lệnh cài</h3><p>Bộ cài tải bản mới nhất từ GitHub và kiểm tra SHA-256 trước khi cài.</p></div></li>
+        <li><div><h3>Mở địa chỉ vừa in ra</h3><p>Lưu lại mật khẩu, vì nó chỉ hiện một lần. Lần đăng nhập đầu sẽ thiết lập 2FA.</p></div></li>
+      </ol>
+      <div class="cmd"><code id="lenh2" tabindex="0" aria-label="Lệnh cài VPanel">curl -fsSL https://raw.githubusercontent.com/dinhtrongdatdev/BUILD-PANEL-VPS/main/deploy/install.sh | sudo bash</code><button class="btn" type="button" data-copy="lenh2">Sao chép</button></div>
+      <div class="row"><a class="btn line" href="https://github.com/dinhtrongdatdev/BUILD-PANEL-VPS/releases/latest" rel="noopener">Xem bản phát hành</a></div>
+    </div>
+    <svg class="rack" viewBox="0 0 520 520" role="img" aria-label="Tủ máy chủ với bốn máy đang chạy, đèn xanh sáng đều"><rect x="34" y="18" width="452" height="466" rx="34" fill="#0d1b3a"/><path d="M34 440h452v10a34 34 0 0 1-34 34H68a34 34 0 0 1-34-34z" fill="#081229"/><rect x="74" y="484" width="60" height="20" rx="8" fill="#081229"/><rect x="386" y="484" width="60" height="20" rx="8" fill="#081229"/><g><use href="#unit" x="60" y="48" width="400" height="84"/><use href="#unit" x="60" y="146" width="400" height="84"/><use href="#unit" x="60" y="244" width="400" height="84"/><use href="#unit" x="60" y="342" width="400" height="84"/></g><g fill="#1c9a52"><circle cx="420" cy="82" r="14"/><circle cx="420" cy="180" r="14"/><circle cx="420" cy="278" r="14"/><circle cx="420" cy="376" r="14"/></g><g fill="#5fe08a"><circle cx="420" cy="82" r="9"/><circle cx="420" cy="180" r="9" class="lampon"/><circle cx="420" cy="278" r="9"/><circle cx="420" cy="376" r="9"/></g></svg>
+  </div>
+</section>
+
+<section class="band" id="hoi-dap">
+  <div class="w faq">
+    <h2>Câu hỏi thường gặp</h2>
+    <div>
+      <details open><summary>VPanel có làm nặng VPS không?</summary><p>Panel gồm hai tiến trình nhỏ. Trên máy test, chúng chiếm khoảng 34 MB và 44 MB RAM, tính cả file chạy. Bài test cài đặt sẽ báo lỗi nếu phần bộ nhớ riêng vượt khoảng 60 MB.</p></details>
+      <details><summary>Cập nhật panel có làm website bị ngắt không?</summary><p>Không. Chỉ panel khởi động lại, khoảng 30 giây; website, project và database vẫn chạy. Bản cũ được giữ lại, và nếu bản mới không chạy ổn định thì panel tự quay về.</p></details>
+      <details><summary>Trợ lý AI có tự sửa VPS không?</summary><p>Không. AI chỉ xem số liệu và hướng dẫn, bạn là người bấm. AI có thể phân tích sai, nên hãy xem lại số liệu đi kèm trước khi làm theo. Chi phí tính theo khóa API của bạn.</p></details>
+      <details><summary>Quên mật khẩu hoặc tự khóa mình thì sao?</summary><p>Đăng nhập SSH bằng root rồi chạy <code>vpanel reset-password</code>, <code>vpanel reset-2fa</code> hoặc <code>vpanel unban &lt;ip&gt;</code>. Lệnh <code>vpanel doctor</code> tự kiểm tra toàn bộ bản cài.</p></details>
+      <details><summary>VPanel có chống được DDoS không?</summary><p>VPanel giới hạn và chặn các IP gửi dồn dập vào website. Tấn công lớn làm nghẽn cả đường mạng thì phải dùng Cloudflare hoặc dịch vụ chống DDoS của nhà cung cấp VPS. VPanel nối được với Cloudflare và có thể chỉ nhận truy cập đi qua đó.</p></details>
+      <details><summary>Đang chạy website trên VPS cũ có cài được không?</summary><p>Nên cài trên VPS mới rồi chuyển website sang. Bộ cài thay đổi tường lửa và cấu hình hệ thống, có thể ảnh hưởng tới dịch vụ đang chạy sẵn.</p></details>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="w">
+    <a class="logo" href="/" aria-label="VPanel, về đầu trang" style="text-decoration:none"><svg width="36" height="36" aria-hidden="true"><use href="#mark"/></svg><svg viewBox="0 2.3 102 23.4" width="78" height="18" aria-hidden="true"><use href="#word" width="102" height="23.4" y="2.3"/></svg></a>
+    <nav aria-label="Liên kết cuối trang"><a href="https://github.com/dinhtrongdatdev/BUILD-PANEL-VPS" rel="noopener">Mã nguồn</a><a href="https://github.com/dinhtrongdatdev/BUILD-PANEL-VPS/releases" rel="noopener">Bản phát hành</a><a href="https://github.com/dinhtrongdatdev/BUILD-PANEL-VPS/blob/main/docs/api.md" rel="noopener">Tài liệu API</a><a href="#hoi-dap">Hỏi đáp</a></nav>
+    <span>Ảnh chụp dùng dữ liệu mẫu.</span>
+  </div>
+</footer>
+<script>
+document.querySelectorAll('[data-copy]').forEach(function (b) {
+  b.addEventListener('click', async function () {
+    var c = document.getElementById(b.dataset.copy), t = b.textContent
+    try { await navigator.clipboard.writeText(c.textContent); b.textContent = 'Đã chép' }
+    catch (e) { getSelection().selectAllChildren(c); b.textContent = 'Nhấn Ctrl+C' }
+    setTimeout(function () { b.textContent = t }, 2000)
+  })
+})
+</script>
+</body>
+</html>

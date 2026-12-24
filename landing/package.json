@@ -1,0 +1,11 @@
+{
+  "name": "vpanel-landing",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "ten-mien": "node ten-mien.mjs",
+    "dev": "npx wrangler dev",
+    "predeploy": "node ten-mien.mjs --kiem-tra",
+    "deploy": "npx wrangler deploy"
+  }
+}

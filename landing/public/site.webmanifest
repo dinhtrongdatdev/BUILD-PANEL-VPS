@@ -1,0 +1,13 @@
+{
+  "name": "VPanel",
+  "short_name": "VPanel",
+  "lang": "vi",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#1f5fd1",
+  "theme_color": "#1f5fd1",
+  "icons": [
+    { "src": "/favicon.svg", "type": "image/svg+xml", "sizes": "any" },
+    { "src": "/img/icon-512.png", "type": "image/png", "sizes": "512x512" }
+  ]
+}

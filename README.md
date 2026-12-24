@@ -65,8 +65,6 @@ Hệ điều hành hỗ trợ: **Ubuntu 24.04 / 26.04 LTS**.
 - **API từ xa** (Cài đặt → API cho ứng dụng): token cho ứng dụng khác (ví dụ một SaaS) tự thêm tên miền của khách vào website và cấp SSL, giới hạn được theo website và IP. Tài liệu có ngay trong trang, kèm mã mẫu cURL, Node.js, PHP, Python và nút **Sao chép cho AI**; công cụ có token tự đọc được ở `/papi/v1/docs` (Markdown) và `/papi/v1/openapi.json`. Bản đọc trên GitHub: [docs/api.md](docs/api.md).
 - **Terminal trên trình duyệt**: shell root của VPS ngay trong panel, không cần SSH (xterm.js đóng gói sẵn, không tải từ CDN). Mở phiên cần nhập lại mã 2FA khi chế độ xác nhận lại 2FA đang bật; websocket chỉ nhận từ chính trang panel (kiểm tra Origin) và đi qua tiến trình web như mọi API khác, shell do tiến trình core mở. Tối đa 3 phiên cùng lúc; phiên tự đóng khi rời trang, khi đăng xuất hay phiên đăng nhập hết hạn, hoặc sau 30 phút không gõ và không có dữ liệu in ra. Lúc mở và lúc đóng (ai, IP nào, lý do) được ghi vào nhật ký thao tác; nội dung gõ vào không được lưu. Lệnh cần chạy tiếp sau khi đóng phiên hãy dùng `nohup`/`tmux`.
 
-Chưa có (theo thứ tự sẽ làm): phpMyAdmin, báo cáo ngày/tuần.
-
 Go app nghe ở `127.0.0.1:$PORT` (panel đặt biến `PORT`). Để mở ra Internet, gắn tên miền cho nó trong Website (hoặc thẻ "Tên miền" của project).
 
 ## Kiến trúc
@@ -130,6 +128,10 @@ Cài từ gói đã tải sẵn (không cần mạng tới GitHub): giải nén 
 | `vpanel unban <ip>` | Gỡ chặn một IP |
 | `vpanel firewall apply --confirm 60` | Nạp lại tường lửa, tự khôi phục sau 60 giây nếu không `vpanel firewall confirm` |
 | `vpanel firewall disable` | Tắt hẳn tường lửa (khi tự khóa mình) |
+
+## Trang giới thiệu
+
+Trang landing (HTML tĩnh, chạy trên Cloudflare Workers) và cách đẩy lên: [landing/README.md](landing/README.md).
 
 ## Phát triển
 
