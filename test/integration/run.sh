@@ -1429,6 +1429,14 @@ check  "everyone else can still connect"  obs "nc -z -w 3 $IP $PORT"
 ov="$(vps bash /root/vpanel/inside.sh "$PORT" "$ENTRANCE" "$NEWPASS" 2>&1)" && ok "sign-in works after the reboot" || bad "sign-in after reboot failed: $ov"
 expect "audit chain is still intact" '"ok":true' "$(api /api/audit/verify)"
 
+# why <unit>: on CI, the state and the last lines of a unit that is not up.
+why() {
+  vps systemctl is-active --quiet "$1" && return
+  local w; w="$(vsh "systemctl show $1 -p ActiveState,SubState,Result,ExecMainStatus,NRestarts; journalctl -u $1 --no-pager -n 45 -o short-monotonic; free -m; df -h / /tmp /run" 2>&1)"
+  sed 's/^/   | /' <<<"$w"
+  [[ "${GITHUB_ACTIONS:-}" == "true" ]] && echo "::warning title=$1 is not running ($2, Ubuntu ${UBUNTU})::$(annot <<<"$w")"
+}
+why mariadb "after the reboot"
 check  "MariaDB is running again after the reboot"   vps systemctl is-active --quiet mariadb
 expect "with the data"                              "42" "$(vsh "MYSQL_PWD='$NEWPW' mariadb -h 127.0.0.1 -u shop -N -B shop -e 'SELECT id FROM t'")"
 check  "Redis is running again after the reboot"    vsh 'systemctl is-active --quiet redis-server || systemctl is-active --quiet valkey-server'
@@ -1548,7 +1556,11 @@ for _ in $(seq 1 180); do
   sleep 5
 done
 expect "the upgrade finished well"                 '"mode":"security"' "$SU"
-if grep -q '"ok":true' <<<"$SU"; then ok "it succeeded"; else bad "the upgrade failed: $(grep -oE '"error":"[^"]{0,300}' <<<"$SU")"; fi
+if grep -q '"ok":true' <<<"$SU"; then ok "it succeeded"; else
+  bad "the upgrade failed: $(grep -oE '"error":".{0,300}' <<<"$SU")"
+  why mariadb "after the upgrade"
+  [[ "${GITHUB_ACTIONS:-}" == "true" ]] && echo "::warning title=upgrade log (Ubuntu ${UBUNTU})::$(papi GET '/api/system/upgrade/log?lines=60' | sed 's/\\n/\n/g' | annot)"
+fi
 expect "its log is in the panel"                   'apt-get' "$(papi GET '/api/system/upgrade/log?lines=2000')"
 expect "it ran outside the panel"                  'system.upgrade' "$(api '/api/audit?q=system.upgrade')"
 check  "the panel is still up"                     vps systemctl is-active --quiet vpanel-core
