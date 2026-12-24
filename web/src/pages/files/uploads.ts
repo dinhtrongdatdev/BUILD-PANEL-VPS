@@ -104,8 +104,14 @@ export function enqueue(dir: string, files: File[]): void {
   if (!files.length) return
   // what the last round left behind has been seen; a question stays
   if (!uploads.some(isActive)) uploads.splice(0, uploads.length, ...uploads.filter((u) => u.status === 'exists'))
+  // The same file picked again while it is on its way is not sent twice; one
+  // that waits for an answer or failed gives way to the new pick.
+  const before = [...uploads]
   const added: number[] = []
   for (const file of files) {
+    const same = before.filter((u) => u.dir === dir && u.name === file.name)
+    if (same.some((u) => isActive(u) && u.file.size === file.size && u.file.lastModified === file.lastModified)) continue
+    for (const u of same) if (u.status === 'exists' || u.status === 'error' || u.status === 'cancelled') dismiss(u.id)
     const tooBig = file.size > MAX_UPLOAD_BYTES
     if (!tooBig) added.push(seq + 1)
     uploads.push({

@@ -132,6 +132,9 @@ function onDragOver(e: DragEvent): void {
   e.preventDefault()
 }
 function onDrop(e: DragEvent): void {
+  // A drop on the file list opens this dialog before the event has reached
+  // the window: the page has taken those files already.
+  if (e.defaultPrevented) return
   e.preventDefault()
   if (e.dataTransfer) emit('drop', e.dataTransfer)
 }
