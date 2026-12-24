@@ -142,7 +142,7 @@ async function start(): Promise<void> {
       </form>
 
       <template #footer>
-        <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+        <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
         <BaseButton variant="danger" :loading="busy" :disabled="!confirmed" @click="start">
           {{ keepData ? 'Gỡ cài đặt' : 'Gỡ và xóa dữ liệu' }}
         </BaseButton>

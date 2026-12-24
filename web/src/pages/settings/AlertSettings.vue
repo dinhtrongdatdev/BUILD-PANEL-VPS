@@ -215,7 +215,7 @@ const chatText = computed(() => form.telegram_chat_name || form.telegram_chat)
       </fieldset>
       <label class="check"><input v-model="form.resolved" type="checkbox" /> Báo cả khi sự cố đã hết</label>
       <p class="note">
-        Sự cố nghiêm trọng được gửi ngay, cảnh báo thường gửi sau 3 phút nếu vẫn còn. Mục bạn đã bỏ qua ở trang Giám sát
+        Sự cố nghiêm trọng được gửi ngay, cảnh báo thường gửi sau 3 phút nếu vẫn còn. Mục bạn đã bỏ qua ở trang Sự cố
         thì không gửi. Nếu cả VPS mất mạng hay tắt nguồn, panel không gửi được tin lúc đó; khi VPS chạy lại panel sẽ báo.
       </p>
       <p v-if="form.last_sent" class="note">Tin gần nhất: {{ dateTime(form.last_sent) }}</p>

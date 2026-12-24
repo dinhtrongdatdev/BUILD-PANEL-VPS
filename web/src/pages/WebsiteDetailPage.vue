@@ -28,18 +28,22 @@ import SiteRateLimit from './websites/SiteRateLimit.vue'
 import SiteSettingsCard from './websites/SiteSettingsCard.vue'
 import SiteSsl from './websites/SiteSsl.vue'
 import SiteSslBadge from './websites/SiteSslBadge.vue'
+import { rateText } from './websites/rateLimit'
 import { KINDS, LOG_SOURCES, siteLink } from './websites/shared'
 
-// One website (/websites/<name>): tabs Tổng quan, API, SSL, Tên miền khách, Cấu hình nginx and
-// Nhật ký (?tab=apis|ssl|customers|redis|nginx|logs). ?issue=1 with the SSL tab opens the Let's Encrypt dialog
+// One website (/websites/<name>), a tab per question: Tổng quan (what it is),
+// Cài đặt (change, pause, delete it), Bảo vệ (who may open it, how fast), then
+// ?tab=ssl|customers|apis|redis|nginx|logs. ?issue=1 with the SSL tab opens the Let's Encrypt dialog
 // once (from "Xin SSL miễn phí ngay" after creating the site).
 
-type TabId = 'overview' | 'apis' | 'ssl' | 'customers' | 'redis' | 'nginx' | 'logs'
+type TabId = 'overview' | 'settings' | 'protect' | 'apis' | 'ssl' | 'customers' | 'redis' | 'nginx' | 'logs'
 const ALL_TABS: { id: TabId; label: string }[] = [
   { id: 'overview', label: 'Tổng quan' },
-  { id: 'apis', label: 'API' },
+  { id: 'settings', label: 'Cài đặt' },
+  { id: 'protect', label: 'Bảo vệ' },
   { id: 'ssl', label: 'SSL' },
   { id: 'customers', label: 'Tên miền khách' },
+  { id: 'apis', label: 'Theo dõi API' },
   { id: 'redis', label: 'Redis' },
   { id: 'nginx', label: 'Cấu hình nginx' },
   { id: 'logs', label: 'Nhật ký' },
@@ -77,7 +81,7 @@ const poll = usePolling(async (signal) => {
     const first = !site.value
     site.value = s
     error.value = ''
-    // the link "Xoá website" leads to a card that was not there yet
+    // the link "Xóa website" leads to a card that was not there yet
     if (first && route.hash === '#xoa-website') {
       await nextTick()
       document.querySelector(route.hash)?.scrollIntoView({ block: 'center' })
@@ -145,7 +149,7 @@ function onDeleted(): void {
   // a late answer must not flash "not found" on the way out
   epoch++
   gone = true
-  toast.success(`Đã xoá website ${main.value}`)
+  toast.success(`Đã xóa website ${main.value}`)
   void router.replace({ name: 'websites' })
 }
 
@@ -153,13 +157,15 @@ function onDeleted(): void {
 
 const tab = computed<TabId>(() => {
   const q = String(route.query.tab ?? '')
+  // the link "Xóa website" names the card, not the tab it is on
+  if (!q && route.hash === '#xoa-website') return 'settings'
   return TABS.value.find((t) => t.id === q)?.id ?? 'overview'
 })
 
 async function select(id: TabId): Promise<void> {
   if (id === tab.value) return
   const { issue: _issue, ...rest } = route.query
-  await router.replace({ query: { ...rest, tab: id === 'overview' ? undefined : id } })
+  await router.replace({ query: { ...rest, tab: id === 'overview' ? undefined : id }, hash: '' })
 }
 
 const tablist = ref<HTMLElement | null>(null)
@@ -240,14 +246,14 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
           rel="noopener noreferrer"
         >
           <AppIcon name="external" :size="14" />
-          <span class="btn-label">Mở site</span>
+          <span class="btn-label">Mở website</span>
         </a>
       </div>
     </header>
 
     <div v-if="missing" class="card">
       <EmptyState icon="globe" title="Không tìm thấy website">
-        Không có website nào tên “{{ name }}”. Có thể nó đã bị xoá.
+        Không có website nào tên “{{ name }}”. Có thể nó đã bị xóa.
         <template #actions>
           <RouterLink class="btn btn-secondary btn-md" :to="{ name: 'websites' }">Về danh sách website</RouterLink>
         </template>
@@ -298,8 +304,7 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
         </button>
       </div>
 
-      <!-- kept mounted (v-show) so an edited settings form survives a look at another tab -->
-      <div v-show="tab === 'overview'" id="sitepanel-overview" role="tabpanel" aria-labelledby="sitetab-overview">
+      <div v-if="tab === 'overview'" id="sitepanel-overview" role="tabpanel" aria-labelledby="sitetab-overview">
         <div class="stack">
           <BaseCard title="Thông tin">
             <dl class="kv info">
@@ -357,6 +362,24 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
                   <button type="button" class="link side-link" @click="select('ssl')">Quản lý SSL</button>
                 </dd>
               </div>
+              <div v-if="site.kind === 'php'">
+                <dt>PHP</dt>
+                <dd>
+                  {{ site.php || '–' }}
+                  <button type="button" class="link side-link" @click="select('settings')">Đổi trong Cài đặt</button>
+                </dd>
+              </div>
+              <div>
+                <dt>Giới hạn tốc độ</dt>
+                <dd>
+                  {{ site.rate_limit.rate ? rateText(site.rate_limit) : 'Chưa bật' }}
+                  <button type="button" class="link side-link" @click="select('protect')">Mở Bảo vệ</button>
+                </dd>
+              </div>
+              <div>
+                <dt>Chỉ nhận từ Cloudflare</dt>
+                <dd>{{ site.cloudflare_only ? 'Đang bật' : 'Đang tắt' }}</dd>
+              </div>
               <div>
                 <dt>Tên cấu hình</dt>
                 <dd>
@@ -370,21 +393,31 @@ const loadLogs: LogLoader = (p, opts) => api.siteLogs(name.value, p, opts)
             </dl>
           </BaseCard>
 
-          <SitePhpCard v-if="site.kind === 'php'" :site="site" @changed="refresh" />
+        </div>
+      </div>
+
+      <!-- kept mounted (v-show) so an edited form survives a look at another tab -->
+      <div v-show="tab === 'settings'" id="sitepanel-settings" role="tabpanel" aria-labelledby="sitetab-settings">
+        <div class="grid">
+          <SiteSettingsCard
+            :key="`settings-${site.name}`"
+            class="span-8"
+            :site="site"
+            :server-ips="server?.server_ips ?? []"
+            @saved="apply"
+          />
+          <div class="stack span-4">
+            <SitePhpCard v-if="site.kind === 'php'" :site="site" @changed="refresh" />
+            <SitePause v-if="!site.paused_at && !site.detached_at" :site="site" @changed="refresh" />
+            <SiteDanger :site="site" @deleted="onDeleted" />
+          </div>
+        </div>
+      </div>
+
+      <div v-if="tab === 'protect'" id="sitepanel-protect" role="tabpanel" aria-labelledby="sitetab-protect">
+        <div class="stack">
           <SiteRateLimit :key="`rate-${site.name}`" :site="site" @changed="refresh" />
           <SiteCloudflare :key="`cf-${site.name}`" :site="site" @changed="refresh" />
-          <SitePause v-if="!site.paused_at && !site.detached_at" :site="site" @changed="refresh" />
-
-          <div class="grid">
-            <SiteSettingsCard
-              :key="`settings-${site.name}`"
-              class="span-8"
-              :site="site"
-              :server-ips="server?.server_ips ?? []"
-              @saved="apply"
-            />
-            <SiteDanger class="span-4" :site="site" @deleted="onDeleted" />
-          </div>
         </div>
       </div>
 

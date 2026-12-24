@@ -227,7 +227,7 @@ function aliases(s: Site): string {
                       v-if="s.detached_at"
                       class="cf"
                       tone="warn"
-                      :title="`Đã gỡ khỏi project ${s.project} nhưng website vẫn còn: mở Quản lý để gắn lại hoặc xoá`"
+                      :title="`Đã gỡ khỏi project ${s.project} nhưng website vẫn còn: mở Quản lý để gắn lại hoặc xóa`"
                       >Đã gỡ khỏi project</BaseBadge
                     >
                     <BaseBadge v-if="s.cloudflare_only" class="cf" tone="neutral" title="Chỉ nhận khách đi qua Cloudflare">Cloudflare</BaseBadge>
@@ -246,14 +246,14 @@ function aliases(s: Site): string {
                         :aria-label="`Mở ${s.domains[0]} trong thẻ mới`"
                       >
                         <AppIcon name="external" :size="14" />
-                        <span class="btn-label">Mở site</span>
+                        <span class="btn-label">Mở website</span>
                       </a>
                       <RouterLink
                         class="btn btn-secondary btn-sm"
                         :to="{ name: 'website-detail', params: { name: s.name } }"
                         :aria-label="`Quản lý ${s.domains[0] || s.name}`"
                       >
-                        <AppIcon name="settings" :size="14" />
+                        <AppIcon name="sliders" :size="14" />
                         <span class="btn-label">Quản lý</span>
                       </RouterLink>
                     </div>

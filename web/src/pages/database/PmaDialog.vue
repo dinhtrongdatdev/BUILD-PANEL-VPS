@@ -184,7 +184,7 @@ function close(): void {
       </p>
     </form>
     <template #footer>
-      <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+      <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
       <BaseButton variant="primary" :loading="busy" :disabled="missing.length > 0" @click="submit">
         {{ mode === 'install' ? 'Cài phpMyAdmin' : 'Lưu' }}
       </BaseButton>

@@ -8,7 +8,10 @@ export const icons = {
   apps: 'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M17 14v6 M14 17h6',
   shield: 'M12 3l7 3v5c0 4.6-3 8.3-7 10c-4-1.7-7-5.4-7-10V6z M9 12l2 2l4-4',
   logs: 'M6 3h9l4 4v14H6z M15 3v4h4 M9 12h7 M9 16h7',
-  settings: 'M4 7h9 M17 7h3 M13 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M4 17h3 M11 17h9 M7 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+  /** the panel's own settings */
+  settings: 'M10.4 5.3L10.7 2.8L13.3 2.8L13.6 5.3L15.7 6.1L17.6 4.6L19.4 6.4L17.9 8.3L18.7 10.4L21.2 10.7L21.2 13.3L18.7 13.6L17.9 15.7L19.4 17.6L17.6 19.4L15.7 17.9L13.6 18.7L13.3 21.2L10.7 21.2L10.4 18.7L8.3 17.9L6.4 19.4L4.6 17.6L6.1 15.7L5.3 13.6L2.8 13.3L2.8 10.7L5.3 10.4L6.1 8.3L4.6 6.4L6.4 4.6L8.3 6.1z M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
+  /** open something to manage or configure it */
+  sliders: 'M4 7h9 M17 7h3 M13 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M4 17h3 M11 17h9 M7 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
   list: 'M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01',
   grid: 'M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z',
   tiles: 'M4 5h6v6H4z M13 6.5h7 M13 9.5h4.5 M4 14h6v6H4z M13 15.5h7 M13 18.5h4.5',
@@ -28,7 +31,16 @@ export const icons = {
   copy: 'M9 9h11v11H9z M5 15H4V4h11v1',
   download: 'M12 4v11 M7 11l5 5l5-5 M5 20h14',
   search: 'M5 11a6 6 0 1 0 12 0a6 6 0 1 0-12 0 M15.5 15.5L20 20',
+  /** read again; see `restart` for a service */
   refresh: 'M20 12a8 8 0 1 1-2.3-5.6 M20 4v4h-4',
+  /** stop and start a service, a project or the VPS */
+  restart: 'M20 12a8 8 0 1 1-2.3-5.6 M20 4v4h-4 M10.3 9l4.7 3l-4.7 3z',
+  /** who owns a folder and may write to it */
+  permissions: 'M10 19H3V6h6l2 2h10v3 M13.5 15.5h7.5V21h-7.5z M15.2 15.5V14a2 2 0 0 1 4 0v1.5',
+  history: 'M4 12a8 8 0 1 0 2.3-5.6 M4 4v4h4 M12 8v4.5l3 1.5',
+  bars: 'M4 20h16 M6 20v-7 M11 20V5 M16 20v-10',
+  cloud: 'M7 18h10.2a4 4 0 0 0 .5-7.96A6 6 0 0 0 6.1 9.6A4.3 4.3 0 0 0 7 18z',
+  gauge: 'M5 18a9 9 0 1 1 14 0 M12 14l4-5 M12 14h.01',
   server: 'M4 5h16v6H4z M4 13h16v6H4z M8 8h.01 M8 16h.01',
   cpu: 'M7 7h10v10H7z M10 10h4v4h-4z M10 3v4 M14 3v4 M10 17v4 M14 17v4 M3 10h4 M3 14h4 M17 10h4 M17 14h4',
   memory: 'M3 8h18v8H3z M7 16v3 M12 16v3 M17 16v3 M8 11v2 M12 11v2 M16 11v2',

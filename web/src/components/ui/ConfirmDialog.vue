@@ -11,7 +11,7 @@ import BaseModal from './BaseModal.vue'
     <template #footer>
       <!-- A destructive confirm starts on "cancel" so Enter cannot trigger it by accident. -->
       <BaseButton :data-autofocus="confirmState.options.danger ? '' : undefined" @click="settleConfirm(false)">
-        {{ confirmState.options.cancelText ?? 'Huỷ' }}
+        {{ confirmState.options.cancelText ?? 'Hủy' }}
       </BaseButton>
       <BaseButton
         :variant="confirmState.options.danger ? 'danger' : 'primary'"

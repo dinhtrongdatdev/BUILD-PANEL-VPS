@@ -10,18 +10,18 @@ import BaseBadge from '../components/ui/BaseBadge.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import RouteTabs from '../components/ui/RouteTabs.vue'
 import SkeletonRows from '../components/ui/SkeletonRows.vue'
 import { usePolling } from '../composables/usePolling'
 import { bytes, duration, fromMB, num } from '../utils/format'
-import HealthTabs from './health/HealthTabs.vue'
+import { trafficTabs } from './health/tabs'
 import TrafficBars from './health/TrafficBars.vue'
-import SuspectsCard from './health/SuspectsCard.vue'
 import GuardDialog from './health/GuardDialog.vue'
 import RateLimitDialog from './health/RateLimitDialog.vue'
 import TrafficSiteDialog from './health/TrafficSiteDialog.vue'
 import { rpm, share } from './health/traffic'
 
-// "Giám sát", tab "Lưu lượng" (/health/traffic): every website side by side,
+// "Lưu lượng", tab "Lưu lượng website" (/health/traffic): every website side by side,
 // busiest first, from their nginx access logs, so that among many websites
 // the one under load (and who is sending it) shows at once. ?site=<name>
 // opens a website's detail; the health checks link there.
@@ -106,8 +106,6 @@ const partial = computed(() => {
 const errBad = (s: TrafficSite): boolean => s.req >= 20 && s.s5 / s.req >= 0.2
 const topBad = (s: TrafficSite): boolean => s.top_ip_req >= 100 && s.top_ip_req / s.req >= 0.5
 
-const suspects = ref<InstanceType<typeof SuspectsCard> | null>(null)
-
 // ---- detail ----
 const open = computed(() => String(route.query.site ?? ''))
 function show(s: TrafficSite): void {
@@ -151,8 +149,8 @@ function projectRoute(s: TrafficSite) {
 <template>
   <div class="page">
     <PageHeader
-      title="Giám sát"
-      description="Những gì đang bất thường trên VPS, ở đâu và cách xử lý. Panel tự kiểm tra lại mỗi phút."
+      title="Lưu lượng"
+      description="Khách đang gửi bao nhiêu request vào từng website, có lỗi hay chậm không."
     >
       <span v-if="stale" class="stale" role="status">
         <span class="stale-dot" aria-hidden="true" />
@@ -160,10 +158,10 @@ function projectRoute(s: TrafficSite) {
       </span>
       <BaseButton :disabled="!data?.sites.length" @click="guardOpen = true">
         <template #icon><AppIcon name="ban" :size="14" /></template>
-        Tự chặn…
+        Tự chặn IP…
       </BaseButton>
       <BaseButton :disabled="!data?.sites.length" @click="rateOpen = true">
-        <template #icon><AppIcon name="shield" :size="14" /></template>
+        <template #icon><AppIcon name="gauge" :size="14" /></template>
         Giới hạn tốc độ…
       </BaseButton>
       <BaseButton :disabled="!data && !error" @click="poll.refresh()">
@@ -172,7 +170,7 @@ function projectRoute(s: TrafficSite) {
       </BaseButton>
     </PageHeader>
 
-    <HealthTabs />
+    <RouteTabs label="Các phần của Lưu lượng" :tabs="trafficTabs" />
 
     <div v-if="!data && error" class="card">
       <EmptyState icon="alert" title="Không tải được lưu lượng">
@@ -185,8 +183,6 @@ function projectRoute(s: TrafficSite) {
       <AlertBox v-if="data && !data.logging" tone="info">
         Chưa cài nginx nên chưa có website nào để theo dõi. Cài nginx trong Ứng dụng, rồi thêm website.
       </AlertBox>
-
-      <SuspectsCard ref="suspects" @banned="poll.refresh()" />
 
       <section class="card">
         <div class="bar">
@@ -285,7 +281,7 @@ function projectRoute(s: TrafficSite) {
       </p>
     </div>
 
-    <TrafficSiteDialog :name="open" :window="win" @close="close" @limit="limitOne" @guard="guardOne" @banned="suspects?.refresh()" />
+    <TrafficSiteDialog :name="open" :window="win" @close="close" @limit="limitOne" @guard="guardOne" />
     <GuardDialog :open="guardOpen" :sites="data?.sites ?? []" :preselect="guardPick" @close="closeGuard"
       @done="closeGuard(); poll.refresh()" />
     <RateLimitDialog :open="rateOpen" :sites="data?.sites ?? []" :preselect="ratePick" @close="closeRate"

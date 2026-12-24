@@ -214,7 +214,7 @@ func (c *Core) keepBan(ctx context.Context, call *rpc.Call, raw string, hours in
 		return addr, rpc.Invalid("IP này của quản trị viên (đã đăng nhập thành công trong 30 ngày qua), không chặn")
 	}
 	if n, ok := c.neverBanned(ctx, addr); ok {
-		return addr, rpc.Invalid("IP này nằm trong danh sách không bao giờ chặn" + n + ": hãy bỏ nó khỏi danh sách trước (Giám sát → Lưu lượng)")
+		return addr, rpc.Invalid("IP này nằm trong danh sách không bao giờ chặn" + n + ": hãy bỏ nó khỏi danh sách trước (Lưu lượng → IP nghi tấn công)")
 	}
 	reason = validate.Clip(strings.TrimSpace(reason), 120)
 	if reason == "" {

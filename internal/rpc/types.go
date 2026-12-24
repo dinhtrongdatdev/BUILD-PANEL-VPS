@@ -1532,6 +1532,81 @@ const (
 	MAlertsChats     = "Alerts.Chats"     // POST /api/alerts/telegram-chats (2FA re-check)
 )
 
+// ---- the board: everything the overview page watches ----
+
+const MBoard = "Monitor.Board" // GET /api/monitor/board?range=1h|24h|7d|30d
+
+type BoardReq struct {
+	Range string `json:"range"`
+}
+
+// Board. The series have one value per StepSec from T[0] on; null = nothing
+// was kept then. Req is requests per minute over all websites, Err the share
+// of 5xx answers in percent, MS the average response time. Now and Before
+// are the last five minutes and the same time a day earlier.
+type Board struct {
+	StepSec int          `json:"step_sec"`
+	T       []int64      `json:"t"`
+	Req     []*float64   `json:"req"`
+	Err     []*float64   `json:"err"`
+	MS      []*float64   `json:"ms"`
+	CPU     []*float64   `json:"cpu"`
+	Mem     []*float64   `json:"mem"`
+	Disk    []*float64   `json:"disk"`
+	Now     BoardFigures `json:"now"`
+	Before  BoardFigures `json:"before"`
+	Items   []BoardItem  `json:"items"`
+	Events  []BoardEvent `json:"events"`
+	Since   int64        `json:"since"` // when websites and projects began to be kept
+}
+
+type BoardFigures struct {
+	Req  *float64 `json:"req"`
+	Err  *float64 `json:"err"`
+	MS   *float64 `json:"ms"`
+	CPU  *float64 `json:"cpu"`
+	Mem  *float64 `json:"mem"`
+	Disk *float64 `json:"disk"`
+}
+
+// BoardItem is a website or a project now. State: ok, warn, crit, paused
+// (a website), stopped (a project the administrator stopped) or unknown (not
+// opened yet, or only a wildcard name). Problem: what is wrong. Days: percent
+// of each of the last 30 days it was up, the last one today; -1 = not
+// watched. Up: over all of them, -1 = not watched. Req and CPU are -1 when
+// there is none to tell.
+type BoardItem struct {
+	Kind    string    `json:"kind"` // site, project
+	Name    string    `json:"name"`
+	Title   string    `json:"title"`
+	Type    string    `json:"type"`    // the website's kind, or the project's runtime
+	Project string    `json:"project"` // the project behind a website
+	Domains []string  `json:"domains"` // of a project: its websites' names
+	State   string    `json:"state"`
+	Problem string    `json:"problem"`
+	Days    []float64 `json:"days"`
+	Up      float64   `json:"up"`
+	Req     float64   `json:"req"` // per minute, last five minutes
+	Err     float64   `json:"err"` // percent
+	MS      int       `json:"ms"`
+	CPU     float64   `json:"cpu"` // percent of one core
+	MemMB   float64   `json:"mem_mb"`
+	MemMax  int       `json:"mem_max_mb"`
+}
+
+// BoardEvent: something the administrator did (Kind "audit": Action, Target,
+// Detail, Actor) or a problem (Kind "problem", or "solved" when it ended:
+// Target is the place, Detail the title, Level).
+type BoardEvent struct {
+	T      int64  `json:"t"`
+	Kind   string `json:"kind"`
+	Action string `json:"action"`
+	Target string `json:"target"`
+	Detail string `json:"detail"`
+	Actor  string `json:"actor"`
+	Level  string `json:"level"`
+}
+
 // HealthIgnoreReq hides problems (On) for Hours (0 = until they are watched
 // again), or watches them again.
 type HealthIgnoreReq struct {

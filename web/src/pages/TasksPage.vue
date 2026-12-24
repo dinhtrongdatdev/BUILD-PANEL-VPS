@@ -173,7 +173,7 @@ function onHistoryClose(): void {
   <div class="page">
     <PageHeader
       title="Tác vụ định kỳ"
-      description="Chạy lệnh, gọi URL hay sao lưu theo lịch. Mỗi lần chạy được lưu lại kèm kết quả; tác vụ thất bại hiện trên trang Giám sát."
+      description="Chạy lệnh, gọi URL hay sao lưu theo lịch. Mỗi lần chạy được lưu lại kèm kết quả; tác vụ thất bại hiện trên trang Sự cố."
     >
       <span v-if="stale" class="stale" role="status">
         <span class="stale-dot" aria-hidden="true" />

@@ -21,7 +21,6 @@ import { confirmDialog } from '../state/confirm'
 import { refreshSession, session } from '../state/session'
 import { toast, toastError } from '../state/toast'
 import { dateTime, timeAgo, userAgentShort } from '../utils/format'
-import AlertSettings from './settings/AlertSettings.vue'
 import ApiDocs from './settings/ApiDocs.vue'
 import ApiTokens from './settings/ApiTokens.vue'
 import PanelUpdate from './settings/PanelUpdate.vue'
@@ -31,18 +30,17 @@ const MIN_PASSWORD = 12
 const now = useNow()
 
 // ---- tabs (?tab=account), as on the database and logs pages ----
-// The old anchors still work: /settings#cap-nhat (from "Giám sát") opens the
+// The old anchors still work: /settings#cap-nhat (from "Sự cố") opens the
 // update tab, /settings#mat-khau-root the server tab.
 
-type TabId = 'update' | 'alerts' | 'account' | 'sessions' | 'api' | 'server'
+type TabId = 'update' | 'account' | 'sessions' | 'api' | 'server'
 
 const TABS: { id: TabId; label: string }[] = [
-  { id: 'update', label: 'Cập nhật' },
-  { id: 'alerts', label: 'Cảnh báo' },
-  { id: 'account', label: 'Tài khoản' },
+  { id: 'update', label: 'Cập nhật VPanel' },
+  { id: 'account', label: 'Mật khẩu và 2FA' },
   { id: 'sessions', label: 'Phiên đăng nhập' },
-  { id: 'api', label: 'API' },
-  { id: 'server', label: 'Máy chủ' },
+  { id: 'api', label: 'API cho ứng dụng' },
+  { id: 'server', label: 'Mật khẩu root VPS' },
 ]
 
 const route = useRoute()
@@ -284,7 +282,7 @@ onMounted(() => {
   <div class="page">
     <PageHeader
       title="Cài đặt"
-      description="Cập nhật panel, cảnh báo qua Telegram và email, tài khoản quản trị (mật khẩu, mã khôi phục, phiên đăng nhập) và mật khẩu root của máy chủ."
+      description="Cập nhật VPanel, tài khoản quản trị, phiên đăng nhập, API và mật khẩu root của VPS."
     />
 
     <div ref="tablist" class="tabs settings-tabs" role="tablist" aria-label="Nhóm cài đặt" @keydown="onTabKeydown">
@@ -307,11 +305,6 @@ onMounted(() => {
     <!-- Panel update (the health page links here: /settings#cap-nhat) -->
     <div v-show="tab === 'update'" id="tabpanel-update" class="tabpanel" role="tabpanel" aria-labelledby="tab-update">
       <PanelUpdate id="cap-nhat" />
-    </div>
-
-    <!-- Problems sent to Telegram or by email -->
-    <div v-if="tab === 'alerts'" id="tabpanel-alerts" class="tabpanel" role="tabpanel" aria-labelledby="tab-alerts">
-      <AlertSettings />
     </div>
 
     <!-- The panel's admin account: password and recovery codes -->
@@ -392,7 +385,7 @@ onMounted(() => {
             Mã khôi phục dùng để đăng nhập khi bạn không có ứng dụng xác thực. Mỗi mã chỉ dùng được một lần.
           </p>
           <AlertBox v-if="recoveryLeft <= 2" tone="warn">
-            Sắp hết mã khôi phục. Hãy tạo bộ mã mới để không bị khoá ngoài panel.
+            Sắp hết mã khôi phục. Hãy tạo bộ mã mới để không bị khóa ngoài panel.
           </AlertBox>
           <div class="form-actions">
             <BaseButton @click="openRegen">
@@ -418,7 +411,7 @@ onMounted(() => {
             <span class="switch-text">
               <span class="switch-label">Hỏi lại mã 2FA trước thao tác nhạy cảm</span>
               <span class="switch-hint">
-                Khi bật, các thao tác như xoá website, cài/gỡ ứng dụng, đổi tường lửa, chạy lệnh bằng root… sẽ hỏi lại
+                Khi bật, các thao tác như xóa website, cài/gỡ ứng dụng, đổi tường lửa, chạy lệnh bằng root… sẽ hỏi lại
                 mã 2FA (mỗi lần nhập có hiệu lực 15 phút). Đăng nhập thì luôn bắt buộc 2FA, dù bật hay tắt.
               </span>
             </span>
@@ -448,33 +441,33 @@ onMounted(() => {
         </EmptyState>
         <EmptyState v-else-if="sessions && sessions.length === 0" icon="devices" title="Không có phiên đăng nhập nào" />
         <div v-else class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th scope="col">IP</th>
-                <th scope="col">Trình duyệt</th>
-                <th scope="col">Tạo lúc</th>
-                <th scope="col">Hoạt động gần nhất</th>
-                <th scope="col" class="is-action">
+          <table role="table" class="table folds">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">IP</th>
+                <th role="columnheader" scope="col">Trình duyệt</th>
+                <th role="columnheader" scope="col">Tạo lúc</th>
+                <th role="columnheader" scope="col">Hoạt động gần nhất</th>
+                <th role="columnheader" scope="col" class="is-action">
                   <span class="sr-only">Thao tác</span>
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               <template v-if="sessions">
-                <tr v-for="s in sessions" :key="s.id">
-                  <td class="is-mono is-strong">{{ s.ip }}</td>
-                  <td :title="s.user_agent || undefined">
+                <tr role="row" v-for="s in sessions" :key="s.id">
+                  <td role="cell" class="is-mono is-strong">{{ s.ip }}</td>
+                  <td role="cell" :title="s.user_agent || undefined" data-label="Trình duyệt">
                     {{ userAgentShort(s.user_agent) }}
                   </td>
-                  <td class="is-nowrap is-num-left">
+                  <td role="cell" class="is-nowrap is-num-left" data-label="Tạo lúc">
                     {{ dateTime(s.created_at) }}
                   </td>
-                  <td class="is-nowrap is-num-left">
+                  <td role="cell" class="is-nowrap is-num-left" data-label="Hoạt động gần nhất">
                     {{ dateTime(s.last_seen) }}
                     <span class="cell-sub">{{ timeAgo(s.last_seen, now) }}</span>
                   </td>
-                  <td class="is-action">
+                  <td role="cell" class="is-action">
                     <BaseBadge v-if="s.current" tone="accent">Phiên này</BaseBadge>
                     <BaseButton
                       v-else
@@ -521,7 +514,7 @@ onMounted(() => {
         </p>
         <template v-else>
           <AlertBox tone="warn">
-            Khi tắt, ai đang dùng được phiên đăng nhập này (ví dụ máy bạn bỏ quên chưa khoá) sẽ làm được mọi thao tác
+            Khi tắt, ai đang dùng được phiên đăng nhập này (ví dụ máy bạn bỏ quên chưa khóa) sẽ làm được mọi thao tác
             nhạy cảm mà không cần mã 2FA.
           </AlertBox>
           <p class="modal-text">Nhập mã 2FA để xác nhận.</p>
@@ -538,7 +531,7 @@ onMounted(() => {
         </FormField>
       </form>
       <template #footer>
-        <BaseButton :disabled="su.busy" @click="closeStepUp">Huỷ</BaseButton>
+        <BaseButton :disabled="su.busy" @click="closeStepUp">Hủy</BaseButton>
         <BaseButton :variant="su.enable ? 'primary' : 'danger'" :loading="su.busy" @click="saveStepUp">
           {{ su.enable ? 'Bật' : 'Tắt' }}
         </BaseButton>
@@ -579,7 +572,7 @@ onMounted(() => {
           <BaseButton variant="primary" @click="closeRegen">Tôi đã lưu, đóng</BaseButton>
         </template>
         <template v-else>
-          <BaseButton :disabled="regen.busy" @click="closeRegen">Huỷ</BaseButton>
+          <BaseButton :disabled="regen.busy" @click="closeRegen">Hủy</BaseButton>
           <BaseButton variant="primary" :loading="regen.busy" @click="regenerate">Tạo mã mới</BaseButton>
         </template>
       </template>

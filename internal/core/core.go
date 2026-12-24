@@ -120,6 +120,7 @@ type Core struct {
 	cf      cfWatch
 	alerts  alertsState
 	sites   siteChecks
+	watch   watchState
 }
 
 // NewRunner returns the command runner with every program the core may start.
@@ -526,6 +527,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MUpdateSettings, rpc.LevelElevated, c.updateSettingsSet)
 	rpc.Register(s, rpc.MHealthIncidents, rpc.LevelSession, c.healthIncidents)
 	rpc.Register(s, rpc.MHealthHistory, rpc.LevelSession, c.healthHistory)
+	rpc.Register(s, rpc.MBoard, rpc.LevelSession, c.board)
 	// The repairs are a fixed list that only puts back what the panel set
 	// up (time sync, the saved firewall); nothing the caller sends runs.
 	rpc.Register(s, rpc.MHealthIgnore, rpc.LevelElevated, c.healthIgnore)
@@ -651,6 +653,9 @@ func (c *Core) prune(ctx context.Context) {
 		{"DELETE FROM bans WHERE until < ?", []any{now - 7*86400}},
 		{"DELETE FROM site_hours WHERE hour < ?", []any{now/3600 - traffic.LearnDays*24}},
 		{"DELETE FROM traffic_suspects WHERE last < ?", []any{now - 7*86400}},
+		{"DELETE FROM watch_points WHERE step = 60 AND t < ?", []any{now - watchFine}},
+		{"DELETE FROM watch_points WHERE step = 900 AND t < ?", []any{now - int64(metricsKeep.Seconds())}},
+		{"DELETE FROM watch_days WHERE day < ?", []any{dayOf(c.now()) - watchDaysKeep}},
 		{"DELETE FROM metrics WHERE t < ?", []any{now - int64(metricsKeep.Seconds())}},
 		{"DELETE FROM incidents WHERE ended > 0 AND ended < ?", []any{now - int64(incidentsKeep.Seconds())}},
 		{"DELETE FROM incidents WHERE id <= (SELECT MAX(id) FROM incidents) - ?", []any{20000}},

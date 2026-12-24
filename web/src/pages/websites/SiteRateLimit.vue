@@ -57,7 +57,7 @@ async function save(): Promise<void> {
       <p class="now" :class="{ off: !site.rate_limit.rate }">{{ rateText(site.rate_limit) }}</p>
       <p class="muted">
         Xem IP nào đang gửi nhiều nhất ở
-        <RouterLink :to="{ name: 'health-traffic', query: { site: site.name } }">Giám sát → Lưu lượng</RouterLink>.
+        <RouterLink :to="{ name: 'health-traffic', query: { site: site.name } }">trang Lưu lượng</RouterLink>.
       </p>
     </template>
     <form v-else class="form" novalidate @submit.prevent="save">

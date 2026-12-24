@@ -95,7 +95,7 @@ async function cancel(): Promise<void> {
 
       <div class="form-actions">
         <BaseButton variant="danger" :disabled="upgrading || at > 0" @click="emit('ask', 0)">
-          <template #icon><AppIcon name="restore" :size="14" /></template>
+          <template #icon><AppIcon name="restart" :size="14" /></template>
           Khởi động lại ngay
         </BaseButton>
         <BaseButton :disabled="upgrading || at > 0" @click="emit('ask', 300)">

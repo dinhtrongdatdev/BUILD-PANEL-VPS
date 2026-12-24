@@ -14,7 +14,7 @@ import (
 )
 
 // Traffic: what reached each website over the last hour, read from the
-// websites' nginx access logs every few seconds ("Giám sát" → "Lưu lượng"),
+// websites' nginx access logs every few seconds (page "Lưu lượng"),
 // and the signs of a website under load or flooded.
 
 const trafficEvery = 15 * time.Second

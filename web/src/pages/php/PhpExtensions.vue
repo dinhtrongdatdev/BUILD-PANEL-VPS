@@ -69,30 +69,30 @@ defineExpose({ reload: load })
   >
     <EmptyState v-if="error && !items" icon="alert" title="Không tải được danh sách extension">{{ error }}</EmptyState>
     <div v-else class="table-wrap">
-      <table class="table">
-        <thead>
-          <tr>
-            <th scope="col">Extension</th>
-            <th scope="col">Trạng thái</th>
-            <th scope="col">Gói</th>
-            <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+      <table role="table" class="table folds">
+        <thead role="rowgroup">
+          <tr role="row">
+            <th role="columnheader" scope="col">Extension</th>
+            <th role="columnheader" scope="col">Trạng thái</th>
+            <th role="columnheader" scope="col">Gói</th>
+            <th role="columnheader" scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           <template v-if="items">
-            <tr v-for="x in items" :key="x.module">
-              <td>
+            <tr role="row" v-for="x in items" :key="x.module">
+              <td role="cell">
                 <span class="is-strong mono">{{ x.module }}</span>
                 <span class="cell-sub">{{ x.label }}</span>
               </td>
-              <td>
+              <td role="cell" data-label="Trạng thái">
                 <BaseBadge v-if="x.builtin" tone="ok">Dựng sẵn</BaseBadge>
                 <BaseBadge v-else-if="x.enabled" tone="ok">Đang bật</BaseBadge>
                 <BaseBadge v-else-if="x.installed" tone="neutral">Đã tắt</BaseBadge>
                 <BaseBadge v-else tone="neutral">Chưa cài</BaseBadge>
               </td>
-              <td class="mono muted">{{ x.package || '–' }}</td>
-              <td class="is-action">
+              <td role="cell" class="mono muted" data-label="Gói">{{ x.package || '–' }}</td>
+              <td role="cell" class="is-action">
                 <BaseButton
                   v-if="!x.builtin"
                   size="sm"

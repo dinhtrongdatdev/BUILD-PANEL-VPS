@@ -73,6 +73,8 @@ export const router = createRouter({
 // login can only see its own screen and a signed-in user never sees /login.
 router.beforeEach(async (to) => {
   await ensureSession()
+  // the alerts were a tab of the settings; messages already sent link there
+  if (to.name === 'settings' && to.query.tab === 'alerts') return { name: 'alerts', replace: true }
   const stage = currentStage()
   const required = to.meta.stage ?? 'full'
   if (required === stage) return true

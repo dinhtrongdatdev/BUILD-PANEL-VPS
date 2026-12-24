@@ -207,7 +207,7 @@ function close(): void {
       <BaseButton variant="ghost" class="reset" :disabled="busy || !current" @click="resetDefaults">
         Khôi phục mặc định
       </BaseButton>
-      <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+      <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
       <BaseButton variant="primary" :loading="busy" @click="submit">Lưu</BaseButton>
     </template>
   </BaseModal>

@@ -50,7 +50,7 @@ const full = computed(() => props.openCount >= props.max)
       Đã có {{ openCount }}/{{ max }} phiên đang mở. Đóng bớt một phiên trong danh sách bên dưới rồi mở lại.
     </AlertBox>
     <template #footer>
-      <BaseButton @click="emit('close')">Huỷ</BaseButton>
+      <BaseButton @click="emit('close')">Hủy</BaseButton>
       <BaseButton variant="primary" :disabled="full" @click="emit('confirm')">Mở terminal</BaseButton>
     </template>
   </BaseModal>

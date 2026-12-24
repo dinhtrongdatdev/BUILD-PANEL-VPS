@@ -1,4 +1,4 @@
-// How the "Giám sát" page shows a level or a group. Every level has its own
+// How the "Sự cố" pages show a level or a group. Every level has its own
 // icon and word, so none of them is told apart by colour alone.
 
 import type { HealthGroup, HealthLevel } from '../../api/types'

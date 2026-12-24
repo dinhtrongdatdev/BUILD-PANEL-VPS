@@ -186,7 +186,7 @@ function goNext(): void {
 
     <template #footer>
       <template v-if="step === 'plan'">
-        <BaseButton :disabled="starting" @click="close">Huỷ</BaseButton>
+        <BaseButton :disabled="starting" @click="close">Hủy</BaseButton>
         <BaseButton type="submit" :form="formId" variant="primary" :loading="starting" data-autofocus>
           <template #icon><AppIcon name="download" :size="14" /></template>
           Cài đặt {{ what }}

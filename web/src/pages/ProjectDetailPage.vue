@@ -35,7 +35,7 @@ type TabId = 'overview' | 'web' | 'config' | 'redis' | 'logs'
 const TABS: { id: TabId; label: string }[] = [
   { id: 'overview', label: 'Tổng quan' },
   { id: 'web', label: 'Website' },
-  { id: 'config', label: 'Cấu hình' },
+  { id: 'config', label: 'Cài đặt' },
   { id: 'redis', label: 'Redis' },
   { id: 'logs', label: 'Nhật ký' },
 ]
@@ -66,7 +66,7 @@ const poll = usePolling(async (signal) => {
   try {
     const p = await api.project(wanted, { signal })
     if (wanted !== name.value || mine !== epoch) return
-    // Links that only know a project's name (a website's, Giám sát's) lead
+    // Links that only know a project's name (a website's, Sự cố's) lead
     // here whatever it is: Python and Node.js projects have their own page.
     if (p.runtime === 'python' || p.runtime === 'node') {
       gone = true
@@ -186,7 +186,7 @@ function onDeleted(): void {
   // a late answer must not flash "not found" on the way out
   epoch++
   gone = true
-  toast.success(`Đã xoá project ${name.value}`)
+  toast.success(`Đã xóa project ${name.value}`)
   void router.replace({ name: 'projects' })
 }
 
@@ -270,7 +270,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
 
     <div v-if="missing" class="card">
       <EmptyState icon="box" title="Không tìm thấy project">
-        Không có project nào tên “{{ name }}”. Có thể nó đã bị xoá.
+        Không có project nào tên “{{ name }}”. Có thể nó đã bị xóa.
         <template #actions>
           <RouterLink class="btn btn-secondary btn-md" :to="{ name: 'projects' }">Về danh sách project</RouterLink>
         </template>
@@ -298,7 +298,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
           </p>
           <p class="problem-text">
             Đưa đúng file vào chỗ bằng trang File, hoặc sửa “File chạy” ở thẻ
-            <button type="button" class="link" @click="select('config')">Cấu hình</button>.
+            <button type="button" class="link" @click="select('config')">Cài đặt</button>.
             <RouterLink :to="{ name: 'files', query: { path: runDir } }">Mở thư mục</RouterLink>
           </p>
         </AlertBox>
@@ -423,7 +423,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
                   <dt>Giới hạn</dt>
                   <dd>
                     {{ limits }}
-                    <button type="button" class="link side-link" @click="select('config')">Đổi trong Cấu hình</button>
+                    <button type="button" class="link side-link" @click="select('config')">Đổi trong Cài đặt</button>
                   </dd>
                 </div>
                 <div>
@@ -431,21 +431,8 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
                   <dd>{{ dateTime(project.created_at) }}</dd>
                 </div>
               </dl>
-
-              <div class="perms">
-                <BaseButton size="sm" :loading="fixing" @click="fixPermissions">
-                  <template #icon><AppIcon name="key" :size="14" /></template>
-                  Sửa quyền thư mục
-                </BaseButton>
-                <p class="perms-text">
-                  Giao lại thư mục chạy cho user <code>{{ project.user || 'của project' }}</code> và đặt quyền chạy cho
-                  file chạy. Dùng sau khi bạn tải lên hoặc chép vào các tệp thuộc user khác.
-                </p>
-              </div>
             </BaseCard>
           </div>
-
-          <ProjectCopies :key="`copies-${project.name}`" :project="project" :cores="projectDefaults?.cpu_cores ?? 0" @saved="apply" />
 
           <ProjectDomains :key="`domains-${project.name}`" :project="project.name" :port="project.port" />
         </div>
@@ -461,7 +448,22 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
             :cores="projectDefaults?.cpu_cores ?? 0"
             @saved="apply"
           />
-          <ProjectDanger class="span-4" :name="project.name" :user="project.user" :dir="runDir" @deleted="onDeleted" />
+          <div class="stack span-4">
+            <ProjectCopies :key="`copies-${project.name}`" :project="project" :cores="projectDefaults?.cpu_cores ?? 0" @saved="apply" />
+            <BaseCard title="Quyền thư mục">
+              <div class="perms">
+                <BaseButton size="sm" :loading="fixing" @click="fixPermissions">
+                  <template #icon><AppIcon name="permissions" :size="14" /></template>
+                  Sửa quyền thư mục
+                </BaseButton>
+                <p class="perms-text">
+                  Giao lại thư mục chạy cho user <code>{{ project.user || 'của project' }}</code> và đặt quyền chạy cho
+                  file chạy. Dùng sau khi bạn tải lên hoặc chép vào các tệp thuộc user khác.
+                </p>
+              </div>
+            </BaseCard>
+            <ProjectDanger :name="project.name" :user="project.user" :dir="runDir" @deleted="onDeleted" />
+          </div>
         </div>
       </div>
 
@@ -635,9 +637,6 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 14px;
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
 }
 .perms-text {
   flex: 1 1 280px;

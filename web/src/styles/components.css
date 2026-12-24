@@ -563,6 +563,64 @@
   white-space: nowrap;
 }
 
+/* on a phone each row of a .folds table is a card: the first cell on top, the
+   others with their column's name (data-label), the buttons below, all in sight */
+@container page (max-width: 760px) {
+  .table.folds,
+  .table.folds tbody {
+    display: block;
+  }
+
+  .table.folds thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+
+  .table.folds tbody tr:not(.skeleton-row) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .table.folds tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .table.folds tbody tr:not(.skeleton-row) td:nth-child(n) {
+    display: block;
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  .table.folds tbody tr:not(.skeleton-row) td:is(:first-child, .is-action) {
+    flex: 1 1 100%;
+  }
+
+  .table.folds td.is-action > div {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .table.folds td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: 400;
+    color: var(--text-2);
+  }
+}
+
 .cell-sub {
   display: block;
   font-size: var(--fs-xs);
@@ -705,7 +763,7 @@
   color: var(--danger);
 }
 
-/* ---- meters (RingMeter, BarMeter) ---- */
+/* ---- meters (BarMeter) ---- */
 
 .meter {
   --meter-fill: var(--meter-ok);

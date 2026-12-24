@@ -191,7 +191,7 @@ watch(
                       :to="{ name: 'project-detail', params: { name: p.name } }"
                       :aria-label="`Quản lý ${p.name}`"
                     >
-                      <AppIcon name="settings" :size="14" />
+                      <AppIcon name="sliders" :size="14" />
                       <span class="btn-label">Quản lý</span>
                     </RouterLink>
                   </div>

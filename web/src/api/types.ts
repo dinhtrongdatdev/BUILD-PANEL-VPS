@@ -161,6 +161,78 @@ export interface History {
   disk_write: number[]
 }
 
+// ---- the board: what the overview page watches ----
+
+export type BoardRange = '1h' | '24h' | '7d' | '30d'
+
+export interface BoardFigures {
+  req: number | null
+  err: number | null
+  ms: number | null
+  cpu: number | null
+  mem: number | null
+  disk: number | null
+}
+
+/** Columnar, like History; null = nothing was kept then. */
+export interface Board {
+  step_sec: number
+  t: number[]
+  /** requests per minute over all websites */
+  req: (number | null)[]
+  /** percent of the answers that were 5xx */
+  err: (number | null)[]
+  /** average response time */
+  ms: (number | null)[]
+  cpu: (number | null)[]
+  mem: (number | null)[]
+  disk: (number | null)[]
+  /** the websites in the last five minutes (cpu, mem and disk: see Overview) */
+  now: BoardFigures
+  /** the same time yesterday */
+  before: BoardFigures
+  items: BoardItem[]
+  events: BoardEvent[]
+  /** when websites and projects began to be kept; 0 = not yet */
+  since: number
+}
+
+/** A website or a project now. -1 = nothing to tell. */
+export interface BoardItem {
+  kind: 'site' | 'project'
+  name: string
+  title: string
+  /** the website's kind (static, php, proxy, project) or the project's runtime (go, python, node) */
+  type: string
+  /** the project behind a website */
+  project: string
+  /** of a project: its websites */
+  domains: string[]
+  /** unknown: not opened by the panel (yet), such as a wildcard domain */
+  state: 'ok' | 'warn' | 'crit' | 'paused' | 'stopped' | 'unknown'
+  problem: string
+  /** percent up on each of the last 30 days, today last */
+  days: number[]
+  up: number
+  req: number
+  err: number
+  ms: number
+  /** percent of one core */
+  cpu: number
+  mem_mb: number
+  mem_max_mb: number
+}
+
+export interface BoardEvent {
+  t: number
+  kind: 'audit' | 'problem' | 'solved'
+  action: string
+  target: string
+  detail: string
+  actor: string
+  level: string
+}
+
 // ---- health: problems, attacks, history, incidents ----
 // The core re-evaluates every check once a minute.
 

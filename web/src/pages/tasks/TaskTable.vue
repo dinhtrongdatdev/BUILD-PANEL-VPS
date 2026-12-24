@@ -85,23 +85,24 @@ function nextText(t: Task): string {
                   size="sm"
                   variant="ghost"
                   :aria-label="`Lịch sử chạy ${t.name}`"
-                  title="Lịch sử chạy"
                   @click="emit('history', t)"
                 >
-                  <template #icon><AppIcon name="logs" :size="14" /></template>
+                  <template #icon><AppIcon name="history" :size="14" /></template>
+                  Lịch sử
                 </BaseButton>
-                <BaseButton size="sm" variant="ghost" :aria-label="`Sửa ${t.name}`" title="Sửa" @click="emit('edit', t)">
+                <BaseButton size="sm" variant="ghost" :aria-label="`Sửa ${t.name}`" @click="emit('edit', t)">
                   <template #icon><AppIcon name="edit" :size="14" /></template>
+                  Sửa
                 </BaseButton>
                 <BaseButton
                   size="sm"
                   variant="ghost"
                   :disabled="busy.has(t.id)"
                   :aria-label="`Xóa ${t.name}`"
-                  title="Xóa"
                   @click="emit('remove', t)"
                 >
                   <template #icon><AppIcon name="trash" :size="14" /></template>
+                  Xóa
                 </BaseButton>
               </div>
             </td>

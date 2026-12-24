@@ -167,7 +167,7 @@ function close(): void {
       </FormField>
     </form>
     <template #footer>
-      <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+      <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
       <BaseButton variant="danger" :loading="busy" :disabled="!ips.length && !all" @click="submit">
         {{ one ? 'Chặn IP' : `Chặn ${count} IP` }}
       </BaseButton>

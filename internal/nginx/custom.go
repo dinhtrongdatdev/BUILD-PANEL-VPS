@@ -349,7 +349,7 @@ func CheckFull(text string, c Check, hasCert bool) (warnings []string, err error
 		case "server_name":
 			for _, n := range s.args {
 				if !domains[strings.ToLower(n)] {
-					return nil, fmt.Errorf("dòng %d: tên miền %s chưa thuộc website này: thêm nó ở tab Tổng quan trước", s.line, n)
+					return nil, fmt.Errorf("dòng %d: tên miền %s chưa thuộc website này: thêm nó ở tab Cài đặt trước", s.line, n)
 				}
 			}
 		case "location":

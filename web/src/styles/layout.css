@@ -226,6 +226,49 @@
   color: var(--text);
 }
 
+/* looks like a field, opens the search dialog */
+.quick {
+  display: flex;
+  flex: 0 1 320px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 36px;
+  margin: 0 auto;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.quick:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.quick-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quick-key {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.bell {
+  position: relative;
+}
+
 .topbar-tools {
   display: flex;
   align-items: center;
@@ -566,6 +609,27 @@
   .topbar {
     gap: 4px;
     padding: 0 6px;
+  }
+
+  /* only the glass: the host's name needs the room */
+  .quick {
+    flex: none;
+    justify-content: center;
+    width: var(--tap);
+    height: var(--tap);
+    margin: 0 0 0 auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .quick-text,
+  .quick-key {
+    display: none;
+  }
+
+  .topbar-tools {
+    margin-left: 0;
   }
 
   .avatar {

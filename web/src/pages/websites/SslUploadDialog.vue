@@ -74,13 +74,13 @@ function check(): boolean {
         ? `Chứng chỉ quá dài (tối đa ${MAX_CERT / 1024} KB).`
         : ''
   keyError.value = !k
-    ? 'Dán khoá riêng (PEM) hoặc chọn file.'
+    ? 'Dán khóa riêng (PEM) hoặc chọn file.'
     : !/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(k)
-      ? 'Cần khoá riêng dạng PEM, bắt đầu bằng -----BEGIN … PRIVATE KEY-----.'
+      ? 'Cần khóa riêng dạng PEM, bắt đầu bằng -----BEGIN … PRIVATE KEY-----.'
       : k.includes('ENCRYPTED')
-        ? 'Khoá riêng đang được mã hoá bằng mật khẩu; cần bản không mã hoá.'
+        ? 'Khóa riêng đang được mã hóa bằng mật khẩu; cần bản không mã hóa.'
         : k.length > MAX_KEY
-          ? `Khoá riêng quá dài (tối đa ${MAX_KEY / 1024} KB).`
+          ? `Khóa riêng quá dài (tối đa ${MAX_KEY / 1024} KB).`
           : ''
   return !certError.value && !keyError.value
 }
@@ -116,7 +116,7 @@ function close(): void {
   >
     <form :id="formId" novalidate @submit.prevent="save">
       <p class="modal-text">
-        Dùng chứng chỉ mua ở nơi khác (hoặc của Cloudflare Origin…). Panel kiểm tra chứng chỉ khớp với khoá riêng và còn
+        Dùng chứng chỉ mua ở nơi khác (hoặc của Cloudflare Origin…). Panel kiểm tra chứng chỉ khớp với khóa riêng và còn
         hạn. Chứng chỉ tải lên <strong>không tự gia hạn</strong>: hãy tải bản mới lên trước khi nó hết hạn.
       </p>
       <AlertBox v-if="site.cert.mode === 'letsencrypt'" tone="warn">
@@ -161,9 +161,9 @@ function close(): void {
 
       <FormField
         v-slot="f"
-        label="Khoá riêng (PEM)"
+        label="Khóa riêng (PEM)"
         :error="keyError"
-        hint="Khoá không mã hoá đi cùng chứng chỉ (thường là privkey.pem hoặc .key). Chỉ được gửi tới máy chủ của bạn."
+        hint="Khóa không mã hóa đi cùng chứng chỉ (thường là privkey.pem hoặc .key). Chỉ được gửi tới máy chủ của bạn."
       >
         <textarea
           :id="f.id"
@@ -198,7 +198,7 @@ function close(): void {
       <AlertBox v-if="error" tone="danger">{{ error }}</AlertBox>
     </form>
     <template #footer>
-      <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+      <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
       <BaseButton type="submit" :form="formId" variant="primary" :loading="busy">
         <template #icon><AppIcon name="upload" :size="14" /></template>
         Cài chứng chỉ

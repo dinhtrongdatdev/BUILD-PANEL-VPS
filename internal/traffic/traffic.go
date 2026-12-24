@@ -547,6 +547,33 @@ func (t *Tracker) Proxied(name, ip string) bool {
 	return false
 }
 
+// MinuteStat is what a website received in one minute. Dur is the sum of the
+// response times, in seconds, of the Timed requests.
+type MinuteStat struct {
+	At                 int64 // Unix minute
+	Req, S4, S5, Timed int
+	Bytes              int64
+	Dur                float64
+}
+
+// Minutes lists a website's minutes after `after`, up to and including `to`
+// (Unix minutes), oldest first. One without requests is left out.
+func (t *Tracker) Minutes(name string, after, to int64) []MinuteStat {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := t.sites[name]
+	if s == nil {
+		return nil
+	}
+	var out []MinuteStat
+	for _, m := range s.mins {
+		if m.at > after && m.at <= to {
+			out = append(out, MinuteStat{At: m.at, Req: m.req, S4: m.s4, S5: m.s5, Timed: m.durN, Bytes: m.bytes, Dur: m.dur})
+		}
+	}
+	return out
+}
+
 // Baseline is a website's average requests per minute over the minutes of
 // the window before the last `recent`, counting only minutes since
 // counting started; ok is false while fewer than `need` such minutes exist.

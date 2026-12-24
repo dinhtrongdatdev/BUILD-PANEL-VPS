@@ -156,6 +156,7 @@ const (
 	KeyTLSCert      = "panel.tls_cert"
 	KeyTLSKey       = "panel.tls_key"
 	KeySessionIdle  = "panel.session_idle_sec"
+	KeyWatchSince   = "watch.since"       // when the panel began to keep watch_points
 	KeyStepUp       = "panel.step_up_2fa" // "1": sensitive actions re-ask the 2FA code
 	KeyHardware     = "tuner.hardware"
 	KeyPlan         = "tuner.plan"
@@ -479,6 +480,37 @@ CREATE TABLE cf_rules (
   own     INTEGER NOT NULL,
   created INTEGER NOT NULL,
   PRIMARY KEY (zone, ipkey)
+) WITHOUT ROWID;
+`,
+	// watch_points: what each website (kind 0) and project (kind 1) received
+	// and used, a row per step seconds (60 for two days, 900 for thirty);
+	// n: how many minutes a row covers, ms: the sum of the response times of
+	// the requests counted in timed. cpu and mem are averages; -1 = unknown.
+	// watch_days: minutes watched and minutes down; day: the server's own.
+	`
+CREATE TABLE watch_points (
+  step  INTEGER NOT NULL,
+  t     INTEGER NOT NULL,
+  kind  INTEGER NOT NULL,
+  name  TEXT NOT NULL,
+  n     INTEGER NOT NULL,
+  req   INTEGER NOT NULL,
+  s4    INTEGER NOT NULL,
+  s5    INTEGER NOT NULL,
+  bytes INTEGER NOT NULL,
+  ms    REAL NOT NULL,
+  timed INTEGER NOT NULL,
+  cpu   REAL NOT NULL,
+  mem   REAL NOT NULL,
+  PRIMARY KEY (step, t, kind, name)
+) WITHOUT ROWID;
+CREATE TABLE watch_days (
+  kind    INTEGER NOT NULL,
+  name    TEXT NOT NULL,
+  day     INTEGER NOT NULL,
+  minutes INTEGER NOT NULL,
+  down    INTEGER NOT NULL,
+  PRIMARY KEY (kind, name, day)
 ) WITHOUT ROWID;
 `,
 }

@@ -41,6 +41,8 @@ import type {
   GuardSettingsResp,
   AlertsChat,
   AlertsConf,
+  Board,
+  BoardRange,
   HealthHistory,
   HealthRange,
   HealthResp,
@@ -590,6 +592,14 @@ export const api = {
   updateApply: async (version: string) => (await post<JobStartResp>('/api/update/apply', { version })).job,
   updateSettings: async (settings: UpdateSettings) =>
     updateStatus(await post<UpdateStatus>('/api/update/settings', settings)),
+
+  // ---- the overview page ----
+  board: async (range: BoardRange, opts?: RequestOptions): Promise<Board> => {
+    const b = await get<Board>('/api/monitor/board', { range }, opts)
+    b.items = list(b.items)
+    b.events = list(b.events)
+    return b
+  },
 
   // ---- health ----
   health: async (opts?: RequestOptions): Promise<HealthResp> => {

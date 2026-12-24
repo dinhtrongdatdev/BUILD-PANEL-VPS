@@ -414,7 +414,7 @@ async function submit(): Promise<void> {
     </form>
 
     <template #footer>
-      <BaseButton :disabled="busy" @click="emit('close')">Huỷ</BaseButton>
+      <BaseButton :disabled="busy" @click="emit('close')">Hủy</BaseButton>
       <BaseButton type="submit" :form="formId" variant="primary" :loading="busy">
         {{ task ? 'Lưu' : 'Thêm tác vụ' }}
       </BaseButton>

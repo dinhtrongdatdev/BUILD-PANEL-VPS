@@ -64,7 +64,7 @@ function close(): void {
 <template>
   <BaseModal
     :open="!!database"
-    :title="`Xoá database ${name}?`"
+    :title="`Xóa database ${name}?`"
     size="md"
     :dismissible="!busy"
     :close-on-backdrop="false"
@@ -72,7 +72,7 @@ function close(): void {
   >
     <form class="dropform" novalidate @submit.prevent="remove">
       <p class="modal-text">
-        Mọi bảng và dữ liệu trong <code>{{ name }}</code> sẽ bị xoá vĩnh viễn. Các bản sao lưu đã có vẫn được giữ lại.
+        Mọi bảng và dữ liệu trong <code>{{ name }}</code> sẽ bị xóa vĩnh viễn. Các bản sao lưu đã có vẫn được giữ lại.
       </p>
       <label class="check">
         <input v-model="dropUsers" type="checkbox" :disabled="busy" />
@@ -80,7 +80,7 @@ function close(): void {
       </label>
       <p class="drop-users">
         <template v-if="onlyHere.length">
-          {{ dropUsers ? 'Sẽ xoá' : 'Sẽ giữ lại' }}: <code v-for="u in onlyHere" :key="u">{{ u }}</code>
+          {{ dropUsers ? 'Sẽ xóa' : 'Sẽ giữ lại' }}: <code v-for="u in onlyHere" :key="u">{{ u }}</code>
         </template>
         <template v-else>Không có user nào chỉ dùng cho database này.</template>
         <template v-if="shared.length">
@@ -105,9 +105,9 @@ function close(): void {
       </FormField>
     </form>
     <template #footer>
-      <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+      <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
       <BaseButton variant="danger" :loading="busy" :disabled="typed.trim() !== name" @click="remove">
-        Xoá vĩnh viễn
+        Xóa vĩnh viễn
       </BaseButton>
     </template>
   </BaseModal>

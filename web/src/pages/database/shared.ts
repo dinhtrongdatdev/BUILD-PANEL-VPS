@@ -93,31 +93,31 @@ export const REDIS_POLICIES: PolicyInfo[] = [
   {
     value: 'noeviction',
     label: 'noeviction',
-    hint: 'Không xoá khoá nào: khi đầy bộ nhớ, lệnh ghi mới bị từ chối. Hợp khi Redis giữ dữ liệu không được mất (hàng đợi, phiên).',
+    hint: 'Không xóa khóa nào: khi đầy bộ nhớ, lệnh ghi mới bị từ chối. Hợp khi Redis giữ dữ liệu không được mất (hàng đợi, phiên).',
   },
   {
     value: 'allkeys-lru',
     label: 'allkeys-lru',
-    hint: 'Xoá các khoá lâu nhất không được dùng, trong mọi khoá. Lựa chọn phổ biến khi Redis làm bộ nhớ đệm (cache).',
+    hint: 'Xóa các khóa lâu nhất không được dùng, trong mọi khóa. Lựa chọn phổ biến khi Redis làm bộ nhớ đệm (cache).',
   },
   {
     value: 'volatile-lru',
     label: 'volatile-lru',
-    hint: 'Như allkeys-lru nhưng chỉ xoá các khoá có thời hạn (TTL); khoá không có TTL được giữ lại.',
+    hint: 'Như allkeys-lru nhưng chỉ xóa các khóa có thời hạn (TTL); khóa không có TTL được giữ lại.',
   },
   {
     value: 'allkeys-lfu',
     label: 'allkeys-lfu',
-    hint: 'Xoá các khoá ít được dùng nhất, trong mọi khoá. Giữ lại tốt hơn những khoá được đọc thường xuyên.',
+    hint: 'Xóa các khóa ít được dùng nhất, trong mọi khóa. Giữ lại tốt hơn những khóa được đọc thường xuyên.',
   },
   {
     value: 'volatile-lfu',
     label: 'volatile-lfu',
-    hint: 'Như allkeys-lfu nhưng chỉ xoá các khoá có thời hạn (TTL).',
+    hint: 'Như allkeys-lfu nhưng chỉ xóa các khóa có thời hạn (TTL).',
   },
   {
     value: 'volatile-ttl',
     label: 'volatile-ttl',
-    hint: 'Xoá trước các khoá có thời hạn sắp hết nhất.',
+    hint: 'Xóa trước các khóa có thời hạn sắp hết nhất.',
   },
 ]

@@ -603,6 +603,7 @@ func (c *Core) dropSiteState(ctx context.Context, name string) {
 			c.log.Warn("website's traffic not deleted", "table", t, "err", err)
 		}
 	}
+	c.dropWatch(ctx, watchSite, name)
 	c.usual.forget(name)
 }
 

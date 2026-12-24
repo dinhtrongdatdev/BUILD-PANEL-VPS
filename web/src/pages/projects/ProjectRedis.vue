@@ -478,7 +478,7 @@ async function remove(): Promise<void> {
           <AlertBox v-if="rotateError" tone="danger">{{ rotateError }}</AlertBox>
         </form>
         <template #footer>
-          <BaseButton :disabled="action === 'rotate'" @click="closeRotate">Huỷ</BaseButton>
+          <BaseButton :disabled="action === 'rotate'" @click="closeRotate">Hủy</BaseButton>
           <BaseButton variant="primary" :loading="action === 'rotate'" @click="rotate">Đổi mật khẩu</BaseButton>
         </template>
       </BaseModal>

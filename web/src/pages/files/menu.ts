@@ -91,7 +91,7 @@ export function entryMenu(list: FileEntry[], o: { clip: number; pasteInto: strin
   if (one?.type === 'file' && isArchive(one.name)) archive.push({ id: 'extract', label: 'Giải nén', icon: 'archive' })
 
   if (one) {
-    info.push({ id: 'perms', label: 'Phân quyền', icon: 'key' })
+    info.push({ id: 'perms', label: 'Phân quyền', icon: 'permissions' })
     info.push({ id: 'owner', label: 'Chủ sở hữu', icon: 'user' })
   }
   if (one) info.push({ id: 'label', label: 'Tag và ghi chú', icon: 'edit' })

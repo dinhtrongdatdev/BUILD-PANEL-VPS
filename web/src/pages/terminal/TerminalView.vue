@@ -148,7 +148,7 @@ async function refused(payload: Uint8Array): Promise<void> {
       connect()
       return
     }
-    message = 'Đã huỷ xác nhận 2FA'
+    message = 'Đã hủy xác nhận 2FA'
   } else if (code === 'unauthorized') {
     // Any API call now answers 401, which signs the page out properly.
     void api.terminalSessions().catch(() => {})

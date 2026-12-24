@@ -235,8 +235,8 @@ watch(
           <button
             type="button"
             class="icon-btn env-remove"
-            :aria-label="`Xoá biến ${row.key || i + 1}`"
-            title="Xoá biến này"
+            :aria-label="`Xóa biến ${row.key || i + 1}`"
+            title="Xóa biến này"
             @click="removeEnv(i)"
           >
             <AppIcon name="trash" />

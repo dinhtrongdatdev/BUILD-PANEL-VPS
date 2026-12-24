@@ -1,97 +1,123 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { errorMessage, isHandled } from '../api/http'
-import type { History, Overview, TuningResp } from '../api/types'
+import type { Board, BoardFigures, BoardRange, Overview } from '../api/types'
 import BarMeter from '../components/BarMeter.vue'
-import StatTile from '../components/StatTile.vue'
-import type { ChartSeries } from '../components/charts/types'
 import AppIcon from '../components/ui/AppIcon.vue'
-import BaseBadge from '../components/ui/BaseBadge.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
 import BaseCard from '../components/ui/BaseCard.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { usePolling } from '../composables/usePolling'
-import { bytes, clock, dateTime, duration, fromGB, fromMB, num, pct, rate } from '../utils/format'
-import HealthSummaryCard from './health/HealthSummaryCard.vue'
+import { clock, dateTime, duration, fromGB, fromMB, pct } from '../utils/format'
+import BoardTable from './overview/BoardTable.vue'
+import EventList from './overview/EventList.vue'
+import KpiRow from './overview/KpiRow.vue'
+import VerdictCard from './overview/VerdictCard.vue'
+import { eventMark, eventView } from './overview/events'
+import { METRICS, type MetricId } from './overview/metrics'
 
-// uPlot is only needed here, and only once there is something to draw.
+// "Tổng quan", read from the top: is anything wrong, the six figures, how one
+// of them went with what happened meanwhile, then every website and project.
+// The server's hardware and its own charts are under "Hệ thống".
+
+// uPlot is only needed once there is something to draw.
 const TimeChart = defineAsyncComponent(() => import('../components/charts/TimeChart.vue'))
 
+const RANGES: { id: BoardRange; label: string }[] = [
+  { id: '1h', label: '1 giờ' },
+  { id: '24h', label: '24 giờ' },
+  { id: '7d', label: '7 ngày' },
+  { id: '30d', label: '30 ngày' },
+]
+const route = useRoute()
+const router = useRouter()
+const range = computed<BoardRange>(() => RANGES.find((r) => r.id === route.query.range)?.id ?? '24h')
+const rangeLabel = computed(() => RANGES.find((r) => r.id === range.value)?.label ?? '')
+const setRange = (id: BoardRange): void => void router.replace({ query: { ...route.query, range: id === '24h' ? undefined : id } })
+
 const overview = shallowRef<Overview | null>(null)
-const history = shallowRef<History | null>(null)
-const tuning = shallowRef<TuningResp | null>(null)
-const overviewError = ref('')
-const historyError = ref('')
-const tuningError = ref('')
+const board = shallowRef<Board | null>(null)
+/** the range the board on screen is of */
+const shown = ref<BoardRange>('24h')
+const boardError = ref('')
 /** a refresh failed after data was already shown: keep it, flag it */
 const stale = ref(false)
 
-const overviewPoll = usePolling(async (signal) => {
-  try {
-    overview.value = await api.overview({ signal })
-    overviewError.value = ''
-    stale.value = false
-  } catch (e) {
-    if (isHandled(e)) return
-    if (overview.value) stale.value = true
-    else overviewError.value = errorMessage(e)
-  }
-}, 3000)
-
 usePolling(async (signal) => {
   try {
-    history.value = await api.history({ signal })
-    historyError.value = ''
+    overview.value = await api.overview({ signal })
+    stale.value = false
   } catch (e) {
-    if (isHandled(e)) return
-    if (!history.value) historyError.value = errorMessage(e)
+    if (!isHandled(e)) stale.value = true
   }
-}, 15000)
+}, 5000)
 
-async function loadTuning(): Promise<void> {
-  tuningError.value = ''
+let seq = 0
+async function loadBoard(signal?: AbortSignal): Promise<void> {
+  const mine = ++seq
+  const want = range.value
   try {
-    tuning.value = await api.tuning()
+    const b = await api.board(want, { signal })
+    if (mine !== seq) return
+    board.value = b
+    shown.value = want
+    boardError.value = ''
   } catch (e) {
-    if (!isHandled(e)) tuningError.value = errorMessage(e)
+    if (mine === seq && !isHandled(e) && !board.value) boardError.value = errorMessage(e)
   }
 }
-onMounted(loadTuning)
+usePolling(loadBoard, 30_000)
+watch(range, () => void loadBoard())
 
-/** first-load placeholders, same grid spans as the real cards below the charts */
-const SKELETON_SPANS = ['span-7', 'span-5', 'span-4', 'span-4', 'span-4']
-
-// ---- stat tiles ----
-
+const rootDisk = computed(() => {
+  const d = overview.value?.disks ?? []
+  return d.find((x) => x.mount === '/') ?? d[0]
+})
+const figures = computed<BoardFigures>(() => ({
+  req: board.value?.now.req ?? null,
+  err: board.value?.now.err ?? null,
+  ms: board.value?.now.ms ?? null,
+  cpu: overview.value?.cpu.usage_pct ?? null,
+  mem: overview.value?.mem.used_pct ?? null,
+  disk: rootDisk.value?.used_pct ?? null,
+}))
 const swapPct = computed(() => {
   const m = overview.value?.mem
   return m && m.swap_total_mb > 0 ? (m.swap_used_mb / m.swap_total_mb) * 100 : 0
 })
 
-/** 1-minute load as a share of the available cores */
-const loadPct = computed(() => {
-  const o = overview.value
-  return o && o.host.cores > 0 ? (o.cpu.load1 / o.host.cores) * 100 : 0
+// ---- the chart ----
+
+const picked = ref<MetricId>('req')
+const metric = computed(() => METRICS.find((m) => m.id === picked.value) ?? METRICS[0])
+/** the last minutes are not kept yet: the line ends at the last known value */
+const chart = computed(() => {
+  const b = board.value
+  if (!b) return null
+  const data = b[metric.value.id]
+  const first = data.findIndex((v) => v !== null)
+  let end = data.length
+  while (end > 0 && data[end - 1] === null) end--
+  if (first < 0) return { time: [], series: [] }
+  // an empty stretch before the panel began to keep figures is left out when it is most of the chart
+  const from = first > (data.length * 2) / 3 ? first : 0
+  return {
+    time: b.t.slice(from, end),
+    series: [{ label: metric.value.label, color: '--chart-1', data: data.slice(from, end) }],
+  }
 })
-
-// ---- charts ----
-
-const usageSeries = computed<ChartSeries[]>(() => [
-  { label: 'CPU', color: '--chart-1', data: history.value?.cpu ?? [] },
-  { label: 'RAM', color: '--chart-2', data: history.value?.mem ?? [] },
-])
-
-const netSeries = computed<ChartSeries[]>(() => [
-  { label: 'Nhận', color: '--chart-1', data: history.value?.rx ?? [] },
-  { label: 'Gửi', color: '--chart-2', data: history.value?.tx ?? [] },
-])
-
-const historySpan = computed(() => {
-  const t = history.value?.t
-  return t && t.length >= 2 ? `${duration(t[t.length - 1] - t[0])} gần nhất` : undefined
+const events = computed(() => (board.value?.events ?? []).map(eventView))
+const marks = computed(() => events.value.map(eventMark))
+/** websites are kept from the update on; say so while the chart is still short */
+const chartNote = computed(() => {
+  const b = board.value
+  if (!b || metric.value.percent) return undefined
+  if (!b.since) return 'Panel vừa bắt đầu ghi, số liệu có sau vài phút'
+  return b.t[0] < b.since ? `Ghi từ ${dateTime(b.since)}` : undefined
 })
 
 // ---- services ----
@@ -107,99 +133,11 @@ function serviceState(state: string): { label: string; tone: string } {
   return SERVICE_STATES[state] ?? { label: state, tone: 'off' }
 }
 
-/** "2 phân vùng · trống 11,2 GB" */
-const diskSummary = computed(() => {
-  const d = overview.value?.disks ?? []
-  if (!d.length) return undefined
-  const free = d.reduce((sum, x) => sum + x.free_gb, 0)
-  return `${d.length} phân vùng · trống ${fromGB(free)}`
-})
-
 /** "3/5 đang chạy", counting only the services that are installed */
 const serviceSummary = computed(() => {
   const list = (overview.value?.services ?? []).filter((s) => s.state !== 'absent')
   if (!list.length) return undefined
   return `${list.filter((s) => s.state === 'active').length}/${list.length} đang chạy`
-})
-
-// ---- tuning ----
-
-const PROFILES: Record<string, string> = {
-  balanced: 'Cân bằng',
-  db: 'Ưu tiên cơ sở dữ liệu',
-  app: 'Ưu tiên ứng dụng',
-}
-
-interface TuningGroup {
-  title: string
-  /** keys are config directive names (shown in monospace) rather than prose */
-  directives: boolean
-  rows: [key: string, value: string][]
-}
-
-/** the hardware the plan was computed from, in one line */
-const tuningSubtitle = computed(() => {
-  const h = tuning.value?.hardware
-  if (!h) return 'Các giá trị panel tính ra từ phần cứng của máy chủ này'
-  const parts = [`${h.cores} nhân`, `${fromMB(h.mem_total_mb)} RAM`]
-  if (h.swap_total_mb > 0) parts.push(`swap ${fromMB(h.swap_total_mb)}`)
-  parts.push(h.rotational ? 'ổ HDD' : 'ổ SSD / NVMe')
-  parts.push(`đĩa ${fromGB(h.disk_total_gb)}, trống ${fromGB(h.disk_free_gb)}`)
-  return `Tính từ phần cứng phát hiện được: ${parts.join(' · ')}`
-})
-
-const tuningGroups = computed<TuningGroup[]>(() => {
-  const t = tuning.value
-  if (!t) return []
-  const p = t.plan
-  const onOff = (v: boolean): string => (v ? 'Bật' : 'Tắt')
-  const mb = (v: number): string => `${v} MB`
-  return [
-    {
-      title: 'MariaDB',
-      directives: true,
-      rows: [
-        ['innodb_buffer_pool_size', mb(p.mariadb.buffer_pool_mb)],
-        ['innodb_log_file_size', mb(p.mariadb.log_file_mb)],
-        ['max_connections', String(p.mariadb.max_connections)],
-        ['tmp_table_size', mb(p.mariadb.tmp_table_mb)],
-        ['innodb_io_capacity', `${p.mariadb.io_capacity} / ${p.mariadb.io_capacity_max}`],
-        ['performance_schema', onOff(p.mariadb.performance_schema)],
-      ],
-    },
-    {
-      title: 'nginx',
-      directives: true,
-      rows: [
-        ['worker_processes', String(p.nginx.worker_processes)],
-        ['worker_connections', String(p.nginx.worker_connections)],
-        ['worker_rlimit_nofile', String(p.nginx.rlimit_nofile)],
-        ['ssl_session_cache', mb(p.nginx.ssl_session_cache_mb)],
-      ],
-    },
-    {
-      title: 'Ứng dụng Go',
-      directives: true,
-      rows: [
-        ['MemoryHigh', mb(p.go_app.memory_high_mb)],
-        ['MemoryMax', mb(p.go_app.memory_max_mb)],
-        ['GOMEMLIMIT', `${p.go_app.gomemlimit_mb} MiB`],
-        ['CPUQuota', `${p.go_app.cpu_quota_pct}%`],
-        ['LimitNOFILE', String(p.go_app.limit_nofile)],
-      ],
-    },
-    {
-      title: 'Kernel',
-      directives: true,
-      rows: [
-        ['net.core.somaxconn', String(p.kernel.somaxconn)],
-        ['fs.file-max', String(p.kernel.file_max)],
-        ['vm.swappiness', String(p.kernel.swappiness)],
-        ['swapfile', p.kernel.swapfile_mb > 0 ? mb(p.kernel.swapfile_mb) : 'Không tạo'],
-        ['tcp_congestion_control', p.kernel.bbr ? 'bbr' : 'mặc định'],
-      ],
-    },
-  ]
 })
 </script>
 
@@ -208,117 +146,82 @@ const tuningGroups = computed<TuningGroup[]>(() => {
     <PageHeader title="Tổng quan">
       <span v-if="overview" class="live" :class="{ 'is-stale': stale }">
         <span class="live-dot" aria-hidden="true" />
-        {{ stale ? 'Mất kết nối, đang thử lại…' : `Cập nhật lúc ${clock(overview.time, true)}` }}
+        {{ stale ? 'Mất kết nối, đang thử lại…' : `Cập nhật ${clock(overview.time, true)} · VPS chạy ${duration(overview.uptime_sec)}` }}
       </span>
-      <span v-if="overview" class="chip">
-        <AppIcon name="clock" :size="14" />
-        Hoạt động {{ duration(overview.uptime_sec) }}
-      </span>
+      <div class="seg" role="group" aria-label="Khoảng thời gian">
+        <button v-for="r in RANGES" :key="r.id" type="button" class="seg-btn" :aria-pressed="range === r.id" @click="setRange(r.id)">
+          {{ r.label }}
+        </button>
+      </div>
     </PageHeader>
 
-    <HealthSummaryCard class="health-line" />
+    <div class="stack">
+      <VerdictCard :items="board?.items ?? []" :overview="overview" />
 
-    <div v-if="!overview && overviewError" class="card">
-      <EmptyState icon="alert" title="Không tải được dữ liệu hệ thống">
-        {{ overviewError }}
-        <template #actions>
-          <BaseButton @click="overviewPoll.refresh()">
-            <template #icon><AppIcon name="refresh" :size="14" /></template>
-            Thử lại
-          </BaseButton>
-        </template>
-      </EmptyState>
-    </div>
-
-    <div v-else class="grid dash">
-      <!-- Stat tiles -->
-      <template v-if="overview">
-        <StatTile
-          class="span-3"
-          icon="cpu"
-          label="CPU"
-          :value="num(overview.cpu.usage_pct, 1, true)"
-          unit="%"
-          :sub="`${overview.host.cores} nhân`"
-          :percent="overview.cpu.usage_pct"
-          :ring-label="pct(overview.cpu.usage_pct)"
-        />
-        <StatTile
-          class="span-3"
-          icon="memory"
-          label="RAM"
-          :value="fromMB(overview.mem.used_mb)"
-          :unit="`/ ${fromMB(overview.mem.total_mb)}`"
-          :sub="`Khả dụng ${fromMB(overview.mem.available_mb)} · cache ${fromMB(overview.mem.cached_mb)}`"
-          :percent="overview.mem.used_pct"
-          :ring-label="pct(overview.mem.used_pct)"
-        />
-        <StatTile
-          v-if="overview.mem.swap_total_mb > 0"
-          class="span-3"
-          icon="swap"
-          label="Swap"
-          :value="fromMB(overview.mem.swap_used_mb)"
-          :unit="`/ ${fromMB(overview.mem.swap_total_mb)}`"
-          :sub="`Còn trống ${fromMB(overview.mem.swap_total_mb - overview.mem.swap_used_mb)}`"
-          :percent="swapPct"
-          :ring-label="pct(swapPct)"
-        />
-        <StatTile v-else class="span-3" icon="swap" label="Swap" value="Không có" sub="Máy chủ chưa bật swap" />
-        <StatTile
-          class="span-3"
-          icon="activity"
-          label="Tải trung bình"
-          :value="num(overview.cpu.load1, 2, true)"
-          unit="1 phút"
-          :sub="`5 phút ${num(overview.cpu.load5, 2, true)} · 15 phút ${num(overview.cpu.load15, 2, true)}`"
-          :percent="loadPct"
-          :ring-label="pct(Math.min(loadPct, 999))"
-        />
-      </template>
+      <div v-if="!board && boardError" class="card">
+        <EmptyState icon="alert" title="Không tải được số liệu theo dõi">
+          {{ boardError }}
+          <template #actions>
+            <BaseButton @click="loadBoard()">
+              <template #icon><AppIcon name="refresh" :size="14" /></template>
+              Thử lại
+            </BaseButton>
+          </template>
+        </EmptyState>
+      </div>
       <template v-else>
-        <div v-for="i in 4" :key="i" class="card card-pad span-3 skeleton-stack">
-          <SkeletonBlock width="40%" />
-          <SkeletonBlock width="70%" height="26px" />
-          <SkeletonBlock width="55%" height="12px" />
+        <KpiRow :board="board" :now="figures" :picked="picked" @pick="picked = $event" />
+
+        <div class="grid dash">
+          <BaseCard class="span-8 is-fill" :title="metric.title" :subtitle="chartNote" :aria-busy="shown !== range">
+            <div class="chart-slot" :class="{ 'is-switching': board && shown !== range }">
+              <TimeChart
+                v-if="chart"
+                :key="metric.id"
+                :time="chart.time"
+                :series="chart.series"
+                :marks="marks"
+                :kind="metric.percent ? 'percent' : 'number'"
+                :unit="metric.unit"
+                :label="`Biểu đồ ${metric.title} trong ${rangeLabel} qua`"
+              />
+              <SkeletonBlock v-else height="234px" />
+            </div>
+          </BaseCard>
+          <EventList class="span-4 is-fill" :events="events" :range="rangeLabel" />
         </div>
+
+        <BoardTable :items="board?.items ?? null" />
       </template>
 
-      <!-- History charts -->
-      <BaseCard class="span-6 is-fill" title="CPU và RAM" :subtitle="historySpan">
-        <div class="chart-slot">
-          <TimeChart
-            v-if="history"
-            :time="history.t"
-            :series="usageSeries"
-            kind="percent"
-            label="Biểu đồ phần trăm CPU và RAM theo thời gian"
-          />
-          <EmptyState v-else-if="historyError" icon="alert" title="Không tải được lịch sử">{{ historyError }}</EmptyState>
-          <SkeletonBlock v-else height="234px" />
-        </div>
-      </BaseCard>
-      <BaseCard class="span-6 is-fill" title="Lưu lượng mạng" :subtitle="historySpan">
-        <div class="chart-slot">
-          <TimeChart
-            v-if="history"
-            :time="history.t"
-            :series="netSeries"
-            kind="rate"
-            label="Biểu đồ tốc độ nhận và gửi dữ liệu mạng theo thời gian"
-          />
-          <EmptyState v-else-if="historyError" icon="alert" title="Không tải được lịch sử">{{ historyError }}</EmptyState>
-          <SkeletonBlock v-else height="234px" />
-        </div>
-      </BaseCard>
-
-      <template v-if="overview">
+      <div v-if="overview" class="grid dash">
         <!-- Disks -->
-        <BaseCard class="span-7 is-fill" title="Ổ đĩa" :subtitle="diskSummary">
-          <ul v-if="overview.disks.length" class="disks">
+        <BaseCard class="span-7 is-fill" title="Ổ đĩa và bộ nhớ">
+          <ul class="disks">
+            <li class="disk">
+              <div class="disk-head">
+                <span class="disk-name">RAM</span>
+                <span class="disk-usage">
+                  {{ fromMB(overview.mem.used_mb) }} / {{ fromMB(overview.mem.total_mb) }}
+                  <strong>{{ pct(overview.mem.used_pct) }}</strong>
+                </span>
+              </div>
+              <BarMeter :value="overview.mem.used_pct" />
+              <p class="disk-foot">Còn dùng được {{ fromMB(overview.mem.available_mb) }} · cache {{ fromMB(overview.mem.cached_mb) }}</p>
+            </li>
+            <li v-if="overview.mem.swap_total_mb > 0" class="disk">
+              <div class="disk-head">
+                <span class="disk-name">Swap</span>
+                <span class="disk-usage">
+                  {{ fromMB(overview.mem.swap_used_mb) }} / {{ fromMB(overview.mem.swap_total_mb) }}
+                  <strong>{{ pct(swapPct) }}</strong>
+                </span>
+              </div>
+              <BarMeter :value="swapPct" />
+            </li>
             <li v-for="d in overview.disks" :key="d.mount" class="disk">
               <div class="disk-head">
-                <span class="disk-mount">{{ d.mount }}</span>
+                <span class="disk-name">Ổ đĩa <code>{{ d.mount }}</code></span>
                 <span class="disk-dev">{{ d.device }} · {{ d.fs }}</span>
                 <span class="disk-usage">
                   {{ fromGB(d.used_gb) }} / {{ fromGB(d.total_gb) }}
@@ -329,35 +232,10 @@ const tuningGroups = computed<TuningGroup[]>(() => {
               <p class="disk-foot">Còn trống {{ fromGB(d.free_gb) }} · inode đã dùng {{ pct(d.inodes_used_pct) }}</p>
             </li>
           </ul>
-          <EmptyState v-else icon="disk" title="Không có phân vùng nào" />
-        </BaseCard>
-
-        <!-- Current network / disk I/O rates -->
-        <BaseCard class="span-5 is-fill" title="Mạng và đĩa" subtitle="Tốc độ hiện tại">
-          <dl class="rates">
-            <div class="rate">
-              <dt><AppIcon name="arrow-down" :size="14" />Mạng nhận</dt>
-              <dd>{{ rate(overview.net.rx_bps) }}</dd>
-              <dd class="rate-sub">Tổng {{ bytes(overview.net.rx_bytes) }}</dd>
-            </div>
-            <div class="rate">
-              <dt><AppIcon name="arrow-up" :size="14" />Mạng gửi</dt>
-              <dd>{{ rate(overview.net.tx_bps) }}</dd>
-              <dd class="rate-sub">Tổng {{ bytes(overview.net.tx_bytes) }}</dd>
-            </div>
-            <div class="rate">
-              <dt><AppIcon name="disk" :size="14" />Đọc đĩa</dt>
-              <dd>{{ rate(overview.disk_io.read_bps) }}</dd>
-            </div>
-            <div class="rate">
-              <dt><AppIcon name="disk" :size="14" />Ghi đĩa</dt>
-              <dd>{{ rate(overview.disk_io.write_bps) }}</dd>
-            </div>
-          </dl>
         </BaseCard>
 
         <!-- Services -->
-        <BaseCard class="span-4 is-fill" title="Dịch vụ" :subtitle="serviceSummary" flush>
+        <BaseCard class="span-5 is-fill" title="Dịch vụ hệ thống" :subtitle="serviceSummary" flush>
           <ul v-if="overview.services.length" class="services">
             <li v-for="s in overview.services" :key="s.unit || s.name" class="service">
               <span class="dot" :class="`dot-${serviceState(s.state).tone}`" aria-hidden="true" />
@@ -370,91 +248,12 @@ const tuningGroups = computed<TuningGroup[]>(() => {
           </ul>
           <EmptyState v-else icon="server" title="Chưa có dịch vụ nào được theo dõi" />
         </BaseCard>
-
-        <!-- Top processes -->
-        <BaseCard class="span-4 is-fill" title="Tiến trình" subtitle="Dùng nhiều tài nguyên nhất" flush>
-          <div v-if="overview.procs.length" class="table-wrap">
-            <table class="table">
-              <thead>
-                <tr>
-                  <th scope="col" class="is-num">PID</th>
-                  <th scope="col">Tiến trình</th>
-                  <th scope="col">Người dùng</th>
-                  <th scope="col" class="is-num">CPU</th>
-                  <th scope="col" class="is-num">RAM</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="p in overview.procs" :key="p.pid">
-                  <td class="is-num is-muted">{{ p.pid }}</td>
-                  <td class="is-strong is-nowrap">{{ p.name }}</td>
-                  <td class="is-nowrap">{{ p.user }}</td>
-                  <td class="is-num">{{ pct(p.cpu_pct, 1) }}</td>
-                  <td class="is-num">{{ fromMB(p.rss_mb) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <EmptyState v-else icon="cpu" title="Không có dữ liệu tiến trình" />
-        </BaseCard>
-
-        <!-- Host -->
-        <BaseCard class="span-4 is-fill" title="Máy chủ" subtitle="Phần cứng và hệ điều hành">
-          <dl class="kv">
-            <div><dt>Tên máy</dt><dd>{{ overview.host.hostname }}</dd></div>
-            <div><dt>Hệ điều hành</dt><dd>{{ overview.host.os }}</dd></div>
-            <div><dt>Kernel</dt><dd>{{ overview.host.kernel }} · {{ overview.host.arch }}</dd></div>
-            <div><dt>CPU</dt><dd>{{ overview.host.cpu_model }}</dd></div>
-            <div><dt>Số nhân</dt><dd>{{ overview.host.cores }}</dd></div>
-            <div><dt>Thời gian hoạt động</dt><dd>{{ duration(overview.uptime_sec) }}</dd></div>
-            <div><dt>Khởi động lúc</dt><dd>{{ dateTime(overview.host.boot_time) }}</dd></div>
-          </dl>
-        </BaseCard>
-
-      </template>
-      <template v-else>
-        <div v-for="(span, n) in SKELETON_SPANS" :key="n" class="card card-pad skeleton-stack" :class="span">
-          <SkeletonBlock width="35%" />
-          <SkeletonBlock v-for="i in 4" :key="i" :width="`${90 - i * 9}%`" />
-        </div>
-      </template>
-
-      <!-- Tuning plan -->
-      <BaseCard
-        class="span-12"
-        title="Cấu hình tối ưu theo VPS"
-        :subtitle="tuningSubtitle"
-      >
-        <template v-if="tuning" #actions>
-          <BaseBadge tone="accent">Hồ sơ: {{ PROFILES[tuning.plan.profile] ?? tuning.plan.profile }}</BaseBadge>
-        </template>
-        <div v-if="tuning" class="tuning">
-          <section v-for="g in tuningGroups" :key="g.title" class="tuning-group">
-            <h3 class="tuning-title">{{ g.title }}</h3>
-            <dl class="tuning-list">
-              <div v-for="[k, v] in g.rows" :key="k">
-                <dt :class="{ 'is-directive': g.directives }">{{ k }}</dt>
-                <dd>{{ v }}</dd>
-              </div>
-            </dl>
-          </section>
-        </div>
-        <EmptyState v-else-if="tuningError" icon="alert" title="Không tải được cấu hình tối ưu">
-          {{ tuningError }}
-          <template #actions><BaseButton @click="loadTuning">Thử lại</BaseButton></template>
-        </EmptyState>
-        <div v-else class="skeleton-stack">
-          <SkeletonBlock v-for="i in 5" :key="i" :width="`${95 - i * 8}%`" />
-        </div>
-      </BaseCard>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.health-line {
-  margin-bottom: 16px;
-}
 .live {
   display: inline-flex;
   align-items: center;
@@ -476,7 +275,6 @@ const tuningGroups = computed<TuningGroup[]>(() => {
   background: var(--meter-warn);
 }
 
-/* cards side by side in one row end at the same line */
 .dash > .is-fill {
   align-self: stretch;
 }
@@ -484,9 +282,13 @@ const tuningGroups = computed<TuningGroup[]>(() => {
 /* keeps the card from jumping while the chart chunk (uPlot) is still loading */
 .chart-slot {
   min-height: 234px;
+  transition: opacity 0.15s ease;
+}
+.chart-slot.is-switching {
+  opacity: 0.5;
 }
 
-/* disks */
+/* memory and disks */
 .disks {
   display: grid;
   gap: 14px;
@@ -501,8 +303,7 @@ const tuningGroups = computed<TuningGroup[]>(() => {
   gap: 2px 10px;
   margin-bottom: 6px;
 }
-.disk-mount {
-  font-family: var(--font-mono);
+.disk-name {
   font-size: var(--fs-sm);
   font-weight: 600;
 }
@@ -526,34 +327,6 @@ const tuningGroups = computed<TuningGroup[]>(() => {
   font-size: var(--fs-xs);
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
-}
-
-/* current rates */
-.rates {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px 12px;
-  margin: 0;
-}
-.rate dt {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-}
-.rate dd {
-  margin: 2px 0 0;
-  font-size: var(--fs-xl);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.rate dd.rate-sub {
-  margin: 0;
-  font-size: var(--fs-xs);
-  font-weight: 400;
-  color: var(--text-2);
 }
 
 /* services */
@@ -596,46 +369,5 @@ const tuningGroups = computed<TuningGroup[]>(() => {
 .service-state.is-danger {
   font-weight: 600;
   color: var(--danger);
-}
-
-/* tuning plan */
-.tuning {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 18px 24px;
-}
-.tuning-title {
-  margin: 0 0 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-}
-.tuning-list {
-  margin: 0;
-}
-.tuning-list > div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 3px 0;
-}
-.tuning-list dt {
-  min-width: 0;
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-.tuning-list dt.is-directive {
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-}
-.tuning-list dd {
-  margin: 0;
-  flex: none;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 </style>

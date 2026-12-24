@@ -110,37 +110,37 @@ function onDone(): void {
         </div>
       </div>
       <div class="table-wrap">
-        <table class="table">
-          <thead>
-            <tr>
-              <th scope="col">API</th>
-              <th scope="col" class="is-num">Request/phút</th>
-              <th scope="col" class="is-num">Phản hồi</th>
-              <th scope="col" class="is-num" title="Phần thời gian xử lý của cả website mà API này chiếm">Độ nặng</th>
-              <th scope="col" class="is-num">Lỗi</th>
-              <th v-if="canCache" scope="col" title="Giữ kết quả vài giây để trả ngay cho khách sau">Đệm</th>
-              <th scope="col">Mức</th>
+        <table role="table" class="table folds">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" scope="col">API</th>
+              <th role="columnheader" scope="col" class="is-num">Request/phút</th>
+              <th role="columnheader" scope="col" class="is-num">Phản hồi</th>
+              <th role="columnheader" scope="col" class="is-num" title="Phần thời gian xử lý của cả website mà API này chiếm">Độ nặng</th>
+              <th role="columnheader" scope="col" class="is-num">Lỗi</th>
+              <th role="columnheader" v-if="canCache" scope="col" title="Giữ kết quả vài giây để trả ngay cho khách sau">Đệm</th>
+              <th role="columnheader" scope="col">Mức</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             <template v-if="data">
-              <tr v-for="r in rows" :key="r.path">
-                <td class="path">{{ r.path }}</td>
-                <td class="is-num">{{ rpm(r.n, data.window) }}</td>
-                <td class="is-num" :class="{ warn: r.avg_ms >= 1000 }">{{ ms(r.avg_ms) }}</td>
-                <td class="is-num">{{ r.n ? share(r.load, 1) : '–' }}</td>
-                <td class="is-num">
+              <tr role="row" v-for="r in rows" :key="r.path">
+                <td role="cell" class="path">{{ r.path }}</td>
+                <td role="cell" class="is-num" data-label="Request/phút">{{ rpm(r.n, data.window) }}</td>
+                <td role="cell" class="is-num" :class="{ warn: r.avg_ms >= 1000 }" data-label="Phản hồi">{{ ms(r.avg_ms) }}</td>
+                <td role="cell" class="is-num" data-label="Độ nặng">{{ r.n ? share(r.load, 1) : '–' }}</td>
+                <td role="cell" class="is-num" data-label="Lỗi">
                   <span :class="{ bad: r.s5 > 0 }" title="Lỗi máy chủ (5xx)">{{ share(r.s5, r.n) }}</span>
                   <span v-if="r.s4" class="cell-sub" title="Lỗi do yêu cầu (4xx): sai đường dẫn, chưa đăng nhập…">4xx: {{ share(r.s4, r.n) }}</span>
                   <span v-if="r.s429" class="cell-sub">bị giới hạn: {{ num(r.s429) }}</span>
                 </td>
-                <td v-if="canCache">
+                <td role="cell" v-if="canCache" data-label="Đệm">
                   <BaseButton size="sm" :variant="r.cache_sec ? 'primary' : 'secondary'" :disabled="data.locked || !!busy"
                     :aria-label="`Đệm kết quả của ${r.path}`" @click="caching = r">
                     {{ r.cache_sec ? cacheLabel(r.cache_sec) : 'Tắt' }}
                   </BaseButton>
                 </td>
-                <td>
+                <td role="cell" data-label="Mức">
                   <div class="seg" role="group" :aria-label="`Mức của ${r.path}`">
                     <button v-for="l in LEVELS" :key="l.id" type="button" class="seg-btn" :aria-pressed="r.level === l.id"
                       :disabled="data.locked || !!busy" @click="pick(r, l.id)">
@@ -150,13 +150,13 @@ function onDone(): void {
                   <span v-if="r.level" class="cell-sub">{{ levelText(r) }}</span>
                 </td>
               </tr>
-              <tr v-if="data.other > 0">
-                <td class="muted">Các API khác, ít được gọi</td>
-                <td class="is-num muted">{{ rpm(data.other, data.window) }}</td>
-                <td :colspan="cols - 2" />
+              <tr role="row" v-if="data.other > 0">
+                <td role="cell" class="muted">Các API khác, ít được gọi</td>
+                <td role="cell" class="is-num muted" data-label="Request/phút">{{ rpm(data.other, data.window) }}</td>
+                <td role="cell" :colspan="cols - 2" />
               </tr>
-              <tr v-if="!rows.length && !data.other">
-                <td :colspan="cols" class="muted">Chưa có request nào trong {{ data.window }} phút qua.</td>
+              <tr role="row" v-if="!rows.length && !data.other">
+                <td role="cell" :colspan="cols" class="muted">Chưa có request nào trong {{ data.window }} phút qua.</td>
               </tr>
             </template>
             <SkeletonRows v-else :cols="cols" :rows="4" />

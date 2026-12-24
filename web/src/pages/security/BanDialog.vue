@@ -159,7 +159,7 @@ function close(): void {
       </FormField>
     </form>
     <template #footer>
-      <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+      <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
       <BaseButton variant="danger" :loading="busy" @click="submit">Chặn IP</BaseButton>
     </template>
   </BaseModal>

@@ -129,7 +129,7 @@ function submit(): void {
       <p v-if="errs.form" class="field-error" role="alert">{{ errs.form }}</p>
     </form>
     <template #footer>
-      <BaseButton :disabled="saving" @click="emit('close')">Huỷ</BaseButton>
+      <BaseButton :disabled="saving" @click="emit('close')">Hủy</BaseButton>
       <BaseButton variant="primary" :loading="saving" @click="submit">{{ rule ? 'Lưu và áp dụng' : 'Mở port' }}</BaseButton>
     </template>
   </BaseModal>

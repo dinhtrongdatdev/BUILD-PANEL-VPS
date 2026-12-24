@@ -180,7 +180,7 @@ async function toggle(field: Switch, e: Event): Promise<void> {
           <div class="nocert-text">
             <p class="nocert-title">Website chưa có chứng chỉ SSL</p>
             <p>
-              Website đang chạy bằng HTTP: trình duyệt báo “Không bảo mật” và dữ liệu đi qua mạng không được mã hoá.
+              Website đang chạy bằng HTTP: trình duyệt báo “Không bảo mật” và dữ liệu đi qua mạng không được mã hóa.
               {{
                 wildcard
                   ? 'Tải lên chứng chỉ bạn đã có.'
@@ -234,7 +234,7 @@ async function toggle(field: Switch, e: Event): Promise<void> {
             </dd>
           </div>
           <div v-if="cert.key_type">
-            <dt>Khoá</dt>
+            <dt>Khóa</dt>
             <dd>{{ cert.key_type }}</dd>
           </div>
           <div v-if="cert.email">

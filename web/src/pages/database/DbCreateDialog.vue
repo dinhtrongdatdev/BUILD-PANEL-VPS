@@ -185,7 +185,7 @@ function close(): void {
       </template>
     </form>
     <template #footer>
-      <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+      <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
       <BaseButton type="submit" :form="formId" variant="primary" :loading="busy">Tạo database</BaseButton>
     </template>
   </BaseModal>

@@ -466,7 +466,7 @@ watch(
             </label>
             <p :id="`${kindName}-cache`" class="field-hint">
               nginx giữ trang đã tạo cho khách chưa đăng nhập, PHP không phải chạy lại: nhanh hơn nhiều với WordPress
-              và trang ít đổi. Người đã đăng nhập, giỏ hàng, trang quản trị, POST và URL có tham số luôn tới PHP. Xoá
+              và trang ít đổi. Người đã đăng nhập, giỏ hàng, trang quản trị, POST và URL có tham số luôn tới PHP. Xóa
               cache bằng nút trong trang website.
             </p>
           </div>

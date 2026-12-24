@@ -343,7 +343,7 @@ function revert(): void {
         <span class="savebar-note" role="status">{{ dirty ? 'Có thay đổi chưa lưu.' : 'Không có thay đổi.' }}</span>
         <BaseButton :disabled="!dirty || saving" @click="revert">Hoàn tác</BaseButton>
         <BaseButton type="submit" variant="primary" :loading="saving">
-          <template #icon><AppIcon name="refresh" :size="14" /></template>
+          <template #icon><AppIcon name="restart" :size="14" /></template>
           Lưu và khởi động lại
         </BaseButton>
       </div>

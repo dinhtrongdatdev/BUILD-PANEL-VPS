@@ -42,7 +42,7 @@ async function run(what: 'restart' | 'purge' | 'perms'): Promise<void> {
     if (what === 'perms') await api.siteFixPerms(props.site.name)
     else await api.sitePhpAction(props.site.name, what)
     toast.success(
-      what === 'restart' ? 'Đã khởi động lại PHP của website' : what === 'purge' ? 'Đã xoá cache trang' : 'Đã trao lại thư mục',
+      what === 'restart' ? 'Đã khởi động lại PHP của website' : what === 'purge' ? 'Đã xóa cache trang' : 'Đã trao lại thư mục',
     )
     emit('changed')
   } catch (e) {
@@ -94,15 +94,15 @@ async function run(what: 'restart' | 'purge' | 'perms'): Promise<void> {
     </dl>
     <div class="acts">
       <BaseButton size="sm" :loading="busy === 'restart'" :disabled="!!busy" @click="run('restart')">
-        <template #icon><AppIcon name="refresh" :size="14" /></template>
+        <template #icon><AppIcon name="restart" :size="14" /></template>
         Khởi động lại PHP
       </BaseButton>
       <BaseButton v-if="site.fastcgi_cache" size="sm" :loading="busy === 'purge'" :disabled="!!busy" @click="run('purge')">
         <template #icon><AppIcon name="trash" :size="14" /></template>
-        Xoá cache trang
+        Xóa cache trang
       </BaseButton>
       <BaseButton size="sm" variant="ghost" :loading="busy === 'perms'" :disabled="!!busy" @click="run('perms')">
-        <template #icon><AppIcon name="key" :size="14" /></template>
+        <template #icon><AppIcon name="permissions" :size="14" /></template>
         Sửa quyền thư mục
       </BaseButton>
     </div>

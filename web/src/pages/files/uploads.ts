@@ -203,7 +203,7 @@ async function send(item: UploadItem): Promise<void> {
       uploadsOpen.value = true
     } else {
       item.status = 'error'
-      item.error = isHandled(e) ? 'Đã huỷ xác nhận.' : errorMessage(e)
+      item.error = isHandled(e) ? 'Đã hủy xác nhận.' : errorMessage(e)
     }
   } finally {
     controllers.delete(item.id)

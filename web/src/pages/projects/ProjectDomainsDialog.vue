@@ -98,7 +98,7 @@ const lacking = computed(() => {
 function taken(domain: string): string {
   const o = props.all.find((s) => s.domains.includes(domain))
   if (!o) return ''
-  if (o.detached_at) return `${domain} thuộc website ${mainOf(o)} đã gỡ khỏi project ${o.project}: gắn lại hoặc xoá website đó.`
+  if (o.detached_at) return `${domain} thuộc website ${mainOf(o)} đã gỡ khỏi project ${o.project}: gắn lại hoặc xóa website đó.`
   if (o.kind === 'project' && o.project === props.project) return `${domain} đã gắn vào project này rồi.`
   return `${domain} đang thuộc website ${mainOf(o)}.`
 }
@@ -146,7 +146,7 @@ async function remove(site: Site, domain: string): Promise<void> {
   const ok = await confirmDialog({
     title: `Gỡ ${domain} khỏi project?`,
     message: last
-      ? `Đây là tên miền cuối cùng của website này. Khách vào ${domain} sẽ thấy thông báo đang bảo trì, project vẫn chạy bình thường. Website KHÔNG bị xoá: SSL và cài đặt được giữ, gắn lại được bất cứ lúc nào. Không dùng nữa thì xoá ở trang Website.`
+      ? `Đây là tên miền cuối cùng của website này. Khách vào ${domain} sẽ thấy thông báo đang bảo trì, project vẫn chạy bình thường. Website KHÔNG bị xóa: SSL và cài đặt được giữ, gắn lại được bất cứ lúc nào. Không dùng nữa thì xóa ở trang Website.`
       : `${domain} thôi được phục vụ. Website vẫn còn và tiếp tục chạy với ${rest.join(', ')}${
           site.domains[0] === domain ? ` (${rest[0]} thành tên miền chính)` : ''
         }. Gỡ nhầm thì bấm “Thêm lại” ngay trong danh sách.`,

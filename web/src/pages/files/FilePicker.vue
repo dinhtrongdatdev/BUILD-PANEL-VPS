@@ -180,7 +180,7 @@ function confirm(): void {
     </p>
 
     <template #footer>
-      <BaseButton @click="emit('close')">Huỷ</BaseButton>
+      <BaseButton @click="emit('close')">Hủy</BaseButton>
       <BaseButton variant="primary" :disabled="mode === 'file' && !selected" @click="confirm">
         {{ mode === 'dir' ? 'Chọn thư mục này' : 'Chọn file này' }}
       </BaseButton>

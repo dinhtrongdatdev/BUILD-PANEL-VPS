@@ -528,6 +528,9 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/health/history", query(s, rpc.MHealthHistory, func(q url.Values, r *rpc.HealthHistoryReq) {
 		r.Range = q.Get("range")
 	}))
+	mux.Handle("GET /api/monitor/board", query(s, rpc.MBoard, func(q url.Values, r *rpc.BoardReq) {
+		r.Range = q.Get("range")
+	}))
 	mux.Handle("POST /api/health/ignore", post[rpc.HealthIgnoreReq](s, rpc.MHealthIgnore))
 	mux.Handle("GET /api/alerts", get(s, rpc.MAlerts))
 	mux.Handle("POST /api/alerts", post[rpc.AlertsConf](s, rpc.MAlertsSet))

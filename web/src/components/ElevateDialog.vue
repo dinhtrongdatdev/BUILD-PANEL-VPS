@@ -82,7 +82,7 @@ function cancel(): void {
       </FormField>
     </form>
     <template #footer>
-      <BaseButton :disabled="busy" @click="cancel">Huỷ</BaseButton>
+      <BaseButton :disabled="busy" @click="cancel">Hủy</BaseButton>
       <BaseButton variant="primary" :loading="busy" @click="submit">Xác nhận</BaseButton>
     </template>
   </BaseModal>

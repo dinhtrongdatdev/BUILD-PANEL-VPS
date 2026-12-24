@@ -75,7 +75,7 @@ function close(): void {
       <span>Xóa vĩnh viễn (không vào thùng rác)</span>
     </label>
     <template #footer>
-      <BaseButton data-autofocus :disabled="busy" @click="close">Huỷ</BaseButton>
+      <BaseButton data-autofocus :disabled="busy" @click="close">Hủy</BaseButton>
       <BaseButton variant="danger" :loading="busy" @click="submit">
         {{ forGood ? 'Xóa vĩnh viễn' : 'Chuyển vào thùng rác' }}
       </BaseButton>

@@ -197,6 +197,26 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
           <BaseBadge v-if="project" :tone="state.tone">{{ state.label }}</BaseBadge>
         </h1>
       </div>
+      <div v-if="project && status && !settingUp" class="page-actions">
+        <BaseButton :loading="busy === 'install'" :disabled="!!busy || installRunning(project)" @click="install">
+          <template #icon><AppIcon name="download" :size="14" /></template>
+          {{ project.venv_python ? 'Cài lại thư viện' : 'Tạo .venv và cài thư viện' }}
+        </BaseButton>
+        <BaseButton v-if="!up" variant="primary" :loading="busy === 'start'" :disabled="!!busy" @click="act('start')">
+          <template #icon><AppIcon name="play" :size="14" /></template>
+          Khởi động
+        </BaseButton>
+        <template v-else>
+          <BaseButton :loading="busy === 'restart'" :disabled="!!busy" @click="act('restart')">
+            <template #icon><AppIcon name="restart" :size="14" /></template>
+            Khởi động lại
+          </BaseButton>
+          <BaseButton :loading="busy === 'stop'" :disabled="!!busy" @click="act('stop')">
+            <template #icon><AppIcon name="stop" :size="14" /></template>
+            Dừng
+          </BaseButton>
+        </template>
+      </div>
     </header>
 
     <div v-if="missing" class="card">
@@ -245,28 +265,6 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
           :starting="busy === 'start'" @install="install" @start="act('start')" @show-job="job = project.job ?? null"
           @settings="select('settings')" />
         <BaseCard title="Trạng thái">
-          <template v-if="!settingUp" #actions>
-            <div class="actions">
-              <BaseButton size="sm" :loading="busy === 'install'" :disabled="!!busy || installRunning(project)" @click="install">
-                <template #icon><AppIcon name="download" :size="14" /></template>
-                {{ project.venv_python ? 'Cài lại thư viện' : 'Tạo .venv và cài thư viện' }}
-              </BaseButton>
-              <BaseButton v-if="!up" size="sm" variant="primary" :loading="busy === 'start'" :disabled="!!busy" @click="act('start')">
-                <template #icon><AppIcon name="play" :size="14" /></template>
-                Khởi động
-              </BaseButton>
-              <template v-else>
-                <BaseButton size="sm" :loading="busy === 'restart'" :disabled="!!busy" @click="act('restart')">
-                  <template #icon><AppIcon name="refresh" :size="14" /></template>
-                  Khởi động lại
-                </BaseButton>
-                <BaseButton size="sm" :loading="busy === 'stop'" :disabled="!!busy" @click="act('stop')">
-                  <template #icon><AppIcon name="stop" :size="14" /></template>
-                  Dừng
-                </BaseButton>
-              </template>
-            </div>
-          </template>
           <dl class="kv">
             <div><dt>Python</dt><dd>{{ project.venv_python || `${project.python} (chưa tạo môi trường)` }}</dd></div>
             <div><dt>Chạy</dt><dd class="mono">{{ runLine(project) }}</dd></div>
@@ -289,27 +287,15 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
           </dl>
         </BaseCard>
 
-        <!-- gunicorn and uvicorn have workers of their own for this -->
-        <ProjectCopies v-if="!settingUp && project.start === 'command'" :project="project" :cores="defaults?.cpu_cores ?? 0"
-          @saved="poll.refresh()" />
-
         <ProjectDomains :project="project.name" :port="project.port" />
-
-        <BaseCard title="Xóa project">
-          <p class="muted">Dịch vụ, user và biến môi trường bị xóa; thư mục code được giữ lại.</p>
-          <BaseButton variant="danger" @click="remove">
-            <template #icon><AppIcon name="trash" :size="14" /></template>
-            Xóa project
-          </BaseButton>
-        </BaseCard>
       </div>
 
       <div v-if="tab === 'web'">
         <ProjectWebsite :project="project.name" :port="project.port" />
       </div>
 
-      <div v-if="tab === 'settings'">
-        <BaseCard title="Cài đặt" subtitle="Lưu cần nhập lại mã 2FA; project đang chạy được khởi động lại với cài đặt mới.">
+      <div v-if="tab === 'settings'" class="grid">
+        <BaseCard class="span-8" title="Cách chạy và giới hạn" subtitle="Lưu cần nhập lại mã 2FA; project đang chạy được khởi động lại với cài đặt mới.">
           <AlertBox v-if="saveError" tone="danger" class="block">{{ saveError }}</AlertBox>
           <PythonProjectForm
             :key="`${project.name}-${project.created_at}`"
@@ -322,6 +308,18 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
             @submit="save"
           />
         </BaseCard>
+        <div class="stack span-4">
+          <!-- gunicorn and uvicorn have workers of their own for this -->
+          <ProjectCopies v-if="!settingUp && project.start === 'command'" :project="project" :cores="defaults?.cpu_cores ?? 0"
+            @saved="poll.refresh()" />
+          <BaseCard title="Xóa project">
+            <p class="muted">Dịch vụ, user và biến môi trường bị xóa; thư mục code được giữ lại.</p>
+            <BaseButton variant="danger" @click="remove">
+              <template #icon><AppIcon name="trash" :size="14" /></template>
+              Xóa project
+            </BaseButton>
+          </BaseCard>
+        </div>
       </div>
 
       <div v-if="tab === 'logs'">
@@ -358,11 +356,6 @@ const loadLogs: LogLoader = (p, opts) => api.projectLogs(name.value, p, opts)
 }
 .block {
   margin-bottom: 14px;
-}
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
 }
 .mono {
   font-family: var(--font-mono);

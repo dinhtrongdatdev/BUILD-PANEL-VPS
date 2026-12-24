@@ -370,10 +370,10 @@ const ago = (ts: number): string => timeAgo(Math.min(ts, now.value), now.value)
 
     <template v-else>
       <div class="table-wrap" :class="{ 'is-refreshing': loading && !!data }" :aria-busy="loading">
-        <table class="table atable">
-          <thead>
-            <tr>
-              <th scope="col" class="col-check">
+        <table role="table" class="table folds atable">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" scope="col" class="col-check">
                 <input
                   type="checkbox"
                   aria-label="Chọn tất cả IP trên trang này"
@@ -383,24 +383,24 @@ const ago = (ts: number): string => timeAgo(Math.min(ts, now.value), now.value)
                   @change="toggleAll"
                 />
               </th>
-              <th scope="col">Địa chỉ IP</th>
-              <th scope="col" class="is-num">Panel sai</th>
-              <th scope="col" class="is-num">SSH sai</th>
-              <th scope="col" class="is-num">Dò đường dẫn</th>
-              <th scope="col" class="is-num">Quá nhanh</th>
-              <th scope="col">Lần đầu</th>
-              <th scope="col">Lần cuối</th>
-              <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+              <th role="columnheader" scope="col">Địa chỉ IP</th>
+              <th role="columnheader" scope="col" class="is-num">Panel sai</th>
+              <th role="columnheader" scope="col" class="is-num">SSH sai</th>
+              <th role="columnheader" scope="col" class="is-num">Dò đường dẫn</th>
+              <th role="columnheader" scope="col" class="is-num">Quá nhanh</th>
+              <th role="columnheader" scope="col" class="col-first">Lần đầu</th>
+              <th role="columnheader" scope="col">Lần cuối</th>
+              <th role="columnheader" scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             <template v-if="data">
-              <tr
+              <tr role="row"
                 v-for="{ r, ban, block, you, selectable: canTick } in view"
                 :key="r.ip"
                 :class="{ 'is-selected': selected.has(r.ip) }"
               >
-                <td class="col-check" :title="canTick ? undefined : block">
+                <td role="cell" class="col-check" :title="canTick ? undefined : block">
                   <input
                     type="checkbox"
                     :aria-label="`Chọn ${r.ip}`"
@@ -409,7 +409,7 @@ const ago = (ts: number): string => timeAgo(Math.min(ts, now.value), now.value)
                     @change="toggle(r)"
                   />
                 </td>
-                <td class="col-ip">
+                <td role="cell" class="col-ip" data-label="Địa chỉ IP">
                   <button type="button" class="ip" :title="`Xem chi tiết ${r.ip}`" @click="detailIp = r.ip">
                     {{ r.ip }}
                   </button>
@@ -425,19 +425,19 @@ const ago = (ts: number): string => timeAgo(Math.min(ts, now.value), now.value)
                     <BaseBadge v-if="you" tone="ok" :title="YOUR_IP_HINT">IP của bạn</BaseBadge>
                   </span>
                 </td>
-                <td class="is-num" :class="{ 'is-zero': !r.panel }">{{ num(r.panel) }}</td>
-                <td class="is-num" :class="{ 'is-zero': !r.ssh }">{{ num(r.ssh) }}</td>
-                <td class="is-num" :class="{ 'is-zero': !r.probes }">{{ num(r.probes) }}</td>
-                <td class="is-num" :class="{ 'is-zero': !r.rate_limited }">{{ num(r.rate_limited) }}</td>
-                <td class="is-nowrap">
+                <td role="cell" class="is-num" :class="{ 'is-zero': !r.panel }" data-label="Panel sai">{{ num(r.panel) }}</td>
+                <td role="cell" class="is-num" :class="{ 'is-zero': !r.ssh }" data-label="SSH sai">{{ num(r.ssh) }}</td>
+                <td role="cell" class="is-num" :class="{ 'is-zero': !r.probes }" data-label="Dò đường dẫn">{{ num(r.probes) }}</td>
+                <td role="cell" class="is-num" :class="{ 'is-zero': !r.rate_limited }" data-label="Quá nhanh">{{ num(r.rate_limited) }}</td>
+                <td role="cell" class="is-nowrap col-first" data-label="Lần đầu">
                   {{ ago(r.first_seen) }}
                   <span class="cell-sub">{{ stamp(r.first_seen) }}</span>
                 </td>
-                <td class="is-nowrap">
+                <td role="cell" class="is-nowrap" data-label="Lần cuối">
                   {{ ago(r.last_seen) }}
                   <span class="cell-sub">{{ stamp(r.last_seen) }}</span>
                 </td>
-                <td class="is-action">
+                <td role="cell" class="is-action">
                   <span class="row-actions">
                     <BaseButton
                       v-if="r.banned"
@@ -598,5 +598,20 @@ const ago = (ts: number): string => timeAgo(Math.min(ts, now.value), now.value)
 .pager {
   display: inline-flex;
   gap: 6px;
+}
+
+@container page (max-width: 760px) {
+  .atable.folds tbody tr:not(.skeleton-row) td.col-check:first-child {
+    flex: none;
+  }
+  .atable.folds tbody tr:not(.skeleton-row) td.col-ip:nth-child(n) {
+    flex: 1 1 70%;
+  }
+}
+/* narrower: the first time is in the address's detail, its buttons stay in sight */
+@container page (min-width: 761px) and (max-width: 1080px) {
+  .atable .col-first {
+    display: none;
+  }
 }
 </style>

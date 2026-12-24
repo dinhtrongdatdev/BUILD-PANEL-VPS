@@ -183,44 +183,44 @@ function scope(t: ApiToken): string {
       </template>
     </EmptyState>
     <div v-else class="table-wrap">
-      <table class="table">
-        <thead>
-          <tr>
-            <th scope="col">Tên</th>
-            <th scope="col">Website</th>
-            <th scope="col">IP được phép</th>
-            <th scope="col">Tạo lúc</th>
-            <th scope="col">Dùng gần nhất</th>
-            <th scope="col" class="is-action">
+      <table role="table" class="table folds">
+        <thead role="rowgroup">
+          <tr role="row">
+            <th role="columnheader" scope="col">Tên</th>
+            <th role="columnheader" scope="col">Website</th>
+            <th role="columnheader" scope="col">IP được phép</th>
+            <th role="columnheader" scope="col">Tạo lúc</th>
+            <th role="columnheader" scope="col">Dùng gần nhất</th>
+            <th role="columnheader" scope="col" class="is-action">
               <span class="sr-only">Thao tác</span>
             </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           <template v-if="tokens">
-            <tr v-for="t in tokens" :key="t.id">
-              <td>
+            <tr role="row" v-for="t in tokens" :key="t.id">
+              <td role="cell">
                 <span class="is-strong">{{ t.name }}</span>
                 <span class="cell-sub is-mono">{{ t.prefix }}…</span>
               </td>
-              <td>
+              <td role="cell" data-label="Website">
                 <BaseBadge v-if="!t.sites.length" tone="warn">Mọi website</BaseBadge>
                 <span v-else class="wrap">{{ scope(t) }}</span>
               </td>
-              <td class="is-mono wrap">
+              <td role="cell" class="is-mono wrap" data-label="IP được phép">
                 {{ t.allow_ips.length ? t.allow_ips.join(', ') : 'Mọi IP' }}
               </td>
-              <td class="is-nowrap is-num-left">
+              <td role="cell" class="is-nowrap is-num-left" data-label="Tạo lúc">
                 {{ dateTime(t.created_at) }}
               </td>
-              <td class="is-nowrap is-num-left">
+              <td role="cell" class="is-nowrap is-num-left" data-label="Dùng gần nhất">
                 <template v-if="t.last_used">
                   {{ timeAgo(t.last_used, now) }}
                   <span class="cell-sub is-mono">{{ t.last_ip }}</span>
                 </template>
                 <span v-else class="muted">Chưa dùng</span>
               </td>
-              <td class="is-action">
+              <td role="cell" class="is-action">
                 <BaseButton
                   size="sm"
                   :loading="revoking === t.id"
@@ -320,7 +320,7 @@ function scope(t: ApiToken): string {
 
     <template #footer>
       <template v-if="!created">
-        <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+        <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
         <BaseButton type="submit" :form="formId" variant="primary" :loading="busy">
           <template #icon><AppIcon name="key" :size="14" /></template>
           Tạo token

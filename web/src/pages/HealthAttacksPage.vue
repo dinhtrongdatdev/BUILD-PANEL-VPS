@@ -3,13 +3,14 @@ import AppIcon from '../components/ui/AppIcon.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import RouteTabs from '../components/ui/RouteTabs.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { useHealth } from '../composables/useHealth'
 import { useNow } from '../composables/useNow'
 import AttacksCard from './health/AttacksCard.vue'
-import HealthTabs from './health/HealthTabs.vue'
+import { trafficTabs } from './health/tabs'
 
-// "Giám sát", tab "Tấn công 24h" (/health/attacks): the attacks summary that comes
+// "Lưu lượng", tab "Dò mật khẩu 24 giờ" (/health/attacks): the attacks summary that comes
 // with the health summary (the shared, polled copy), on a page of its own.
 const { health, error, stale, loading, refresh } = useHealth()
 const now = useNow(15_000)
@@ -18,8 +19,8 @@ const now = useNow(15_000)
 <template>
   <div class="page">
     <PageHeader
-      title="Giám sát"
-      description="Những gì đang bất thường trên VPS, ở đâu và cách xử lý. Panel tự kiểm tra lại mỗi phút."
+      title="Lưu lượng"
+      description="Ai đang dò mật khẩu SSH và panel trong 24 giờ qua."
     >
       <span v-if="stale" class="stale" role="status">
         <span class="stale-dot" aria-hidden="true" />
@@ -31,7 +32,7 @@ const now = useNow(15_000)
       </BaseButton>
     </PageHeader>
 
-    <HealthTabs />
+    <RouteTabs label="Các phần của Lưu lượng" :tabs="trafficTabs" />
 
     <div v-if="!health && error" class="card">
       <EmptyState icon="alert" title="Không tải được thống kê tấn công">

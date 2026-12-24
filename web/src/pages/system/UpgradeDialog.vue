@@ -96,7 +96,7 @@ function close(): void {
       </AlertBox>
     </div>
     <template #footer>
-      <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+      <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
       <BaseButton variant="primary" :loading="busy" data-autofocus @click="start">
         {{ all ? `Cập nhật ${num(count)} gói` : `Cài ${num(count)} bản vá` }}
       </BaseButton>

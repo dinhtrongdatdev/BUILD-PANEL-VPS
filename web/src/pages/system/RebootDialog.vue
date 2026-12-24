@@ -142,7 +142,7 @@ function close(): void {
       </FormField>
     </form>
     <template #footer>
-      <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+      <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
       <BaseButton variant="danger" :loading="busy" :disabled="!matches" @click="submit">
         {{ later ? `Hẹn khởi động lại sau ${label}` : 'Khởi động lại ngay' }}
       </BaseButton>

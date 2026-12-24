@@ -159,7 +159,7 @@ function closeManaging(): void {
             :aria-label="`Mở ${s.domains[0]} trong thẻ mới`"
           >
             <AppIcon name="external" :size="14" />
-            <span class="btn-label">Mở site</span>
+            <span class="btn-label">Mở website</span>
           </a>
         </li>
       </ul>

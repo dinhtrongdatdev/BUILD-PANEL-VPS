@@ -382,6 +382,7 @@ func (c *Core) projectsDelete(ctx context.Context, call *rpc.Call, req *rpc.Proj
 	}
 	_ = c.removeRedisUser(ctx, req.Name) // its Redis user goes with it
 	_, _ = c.db.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", binKey(req.Name))
+	c.dropWatch(ctx, watchProject, req.Name)
 	c.record(ctx, call, "project.delete", req.Name, "thư mục "+s.Dir+" được giữ lại", true)
 	return &rpc.Empty{}, nil
 }

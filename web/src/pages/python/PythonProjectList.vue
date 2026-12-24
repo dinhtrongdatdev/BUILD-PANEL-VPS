@@ -119,7 +119,7 @@ watch(
       </p>
       <div class="tab-actions">
         <BaseButton @click="router.push({ name: 'app-python' })">
-          <template #icon><AppIcon name="settings" :size="14" /></template>
+          <template #icon><AppIcon name="download" :size="14" /></template>
           Phiên bản Python
         </BaseButton>
         <BaseButton variant="primary" :disabled="!defaults" @click="createOpen = true">

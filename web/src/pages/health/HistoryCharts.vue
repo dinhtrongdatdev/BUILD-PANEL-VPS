@@ -216,7 +216,7 @@ const switching = computed(() => loading.value && !!history.value && shownRange.
 </script>
 
 <template>
-  <BaseCard title="Lịch sử" :subtitle="history ? `Mỗi điểm là ${stepText}` : undefined">
+  <BaseCard title="Biểu đồ máy chủ" :subtitle="history ? `Mỗi điểm là ${stepText}` : undefined">
     <template #actions>
       <div class="seg" role="group" aria-label="Khoảng thời gian">
         <button

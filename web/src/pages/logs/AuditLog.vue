@@ -10,6 +10,7 @@ import EmptyState from '../../components/ui/EmptyState.vue'
 import SkeletonRows from '../../components/ui/SkeletonRows.vue'
 import { usePagedList } from '../../composables/usePagedList'
 import { toastError } from '../../state/toast'
+import { actionLabel } from '../../utils/actions'
 import { dateTime, num } from '../../utils/format'
 
 const PAGE_SIZE = 50
@@ -69,14 +70,14 @@ async function verify(): Promise<void> {
           v-model="query"
           class="input"
           type="search"
-          placeholder="Tìm theo người thực hiện, hành động, đối tượng, IP…"
+          placeholder="Tìm theo người, đối tượng, IP hoặc mã (site.update)…"
           autocomplete="off"
           spellcheck="false"
         />
       </form>
       <BaseButton :loading="verifying" @click="verify">
         <template #icon><AppIcon name="shield" :size="14" /></template>
-        Kiểm tra toàn vẹn
+        Kiểm tra nhật ký có bị sửa
       </BaseButton>
     </div>
 
@@ -84,7 +85,7 @@ async function verify(): Promise<void> {
       <AlertBox v-if="verdict.ok" tone="ok">Chuỗi nhật ký nguyên vẹn ({{ num(verdict.count) }} dòng)</AlertBox>
       <AlertBox v-else tone="danger">
         <strong>Chuỗi nhật ký không còn nguyên vẹn.</strong>
-        Dòng #{{ verdict.broken_at }} không khớp mã băm: nhật ký từ dòng này trở đi có thể đã bị sửa hoặc xoá
+        Dòng #{{ verdict.broken_at }} không khớp mã băm: nhật ký từ dòng này trở đi có thể đã bị sửa hoặc xóa
         (đã kiểm tra {{ num(verdict.count) }} dòng).
       </AlertBox>
     </div>
@@ -119,13 +120,13 @@ async function verify(): Promise<void> {
                 <td class="is-nowrap is-num-left">{{ dateTime(row.time) }}</td>
                 <td class="is-strong">{{ row.actor || '–' }}</td>
                 <td class="is-mono">{{ row.ip || '–' }}</td>
-                <td class="is-mono">{{ row.action }}</td>
+                <td class="is-nowrap" :title="row.action">{{ actionLabel(row.action) }}</td>
                 <td class="is-wrap">{{ row.target || '–' }}</td>
                 <td class="is-wrap is-muted">{{ row.detail || '–' }}</td>
                 <td>
                   <BaseBadge :tone="row.ok ? 'ok' : 'danger'">
                     <AppIcon :name="row.ok ? 'check' : 'close'" :size="14" />
-                    <span class="sr-only">{{ row.ok ? 'Thành công' : 'Thất bại' }}</span>
+                    {{ row.ok ? 'Thành công' : 'Thất bại' }}
                   </BaseBadge>
                 </td>
               </tr>

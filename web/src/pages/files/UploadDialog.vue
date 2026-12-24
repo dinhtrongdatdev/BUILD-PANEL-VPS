@@ -100,7 +100,7 @@ function note(u: UploadItem): string {
         ? `Đã có: ${bytes(u.old.size)}, sửa ${dateTime(u.old.mtime)}. Tệp mới: ${bytes(u.total)}`
         : `Đã có tệp cùng tên. Tệp mới: ${bytes(u.total)}`
     case 'cancelled':
-      return 'Đã huỷ'
+      return 'Đã hủy'
     default:
       return u.error || 'Lỗi'
   }
@@ -229,8 +229,8 @@ onBeforeUnmount(() => listen(false))
               v-if="u.status !== 'done'"
               type="button"
               class="icon-btn icon-btn-sm"
-              :aria-label="isActive(u) ? `Huỷ tải lên ${u.name}` : `Bỏ ${u.name} khỏi danh sách`"
-              :title="isActive(u) ? 'Huỷ' : 'Bỏ khỏi danh sách'"
+              :aria-label="isActive(u) ? `Hủy tải lên ${u.name}` : `Bỏ ${u.name} khỏi danh sách`"
+              :title="isActive(u) ? 'Hủy' : 'Bỏ khỏi danh sách'"
               @click="dismiss(u.id)"
             >
               <AppIcon name="close" :size="14" />
@@ -247,7 +247,7 @@ onBeforeUnmount(() => listen(false))
         <template #icon><AppIcon name="plus" :size="14" /></template>
         Thêm tệp
       </BaseButton>
-      <BaseButton v-if="running" @click="cancelAll">Huỷ tải lên</BaseButton>
+      <BaseButton v-if="running" @click="cancelAll">Hủy tải lên</BaseButton>
       <BaseButton data-autofocus :variant="running || conflicts ? 'secondary' : 'primary'" @click="closeUploads">
         {{ running ? 'Chạy nền' : conflicts ? 'Để sau' : 'Đóng' }}
       </BaseButton>

@@ -187,7 +187,7 @@ function close(): void {
 
     <template #footer>
       <template v-if="!job">
-        <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+        <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
         <BaseButton type="submit" :form="formId" variant="primary" :loading="busy">
           <template #icon><AppIcon name="lock" :size="14" /></template>
           {{ renewing ? 'Xin lại chứng chỉ' : 'Xin chứng chỉ' }}

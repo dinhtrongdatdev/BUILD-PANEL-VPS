@@ -100,7 +100,7 @@ function onSaved(t: BackupTarget, isNew: boolean): void {
       Một bản sao lưu chỉ nằm trên chính VPS sẽ mất cùng VPS. Thêm một bucket S3 để giữ bản sao ở nơi khác.
     </EmptyState>
     <div v-else class="table-wrap">
-      <table class="table" role="table" aria-label="Danh sách nơi lưu trữ">
+      <table class="table folds" role="table" aria-label="Danh sách nơi lưu trữ">
         <thead role="rowgroup">
           <tr role="row">
             <th role="columnheader" scope="col">Tên</th>
@@ -115,8 +115,8 @@ function onSaved(t: BackupTarget, isNew: boolean): void {
               <td role="cell" class="is-name">
                 <strong>{{ t.name }}</strong>
               </td>
-              <td role="cell"><BaseBadge :tone="t.kind === 's3' ? 'accent' : 'neutral'">{{ t.kind === 's3' ? 'S3' : 'SFTP' }}</BaseBadge></td>
-              <td role="cell" class="where" :class="t.kind === 's3' ? 'is-mono' : 'warn'">{{ where(t) }}</td>
+              <td role="cell" data-label="Loại"><BaseBadge :tone="t.kind === 's3' ? 'accent' : 'neutral'">{{ t.kind === 's3' ? 'S3' : 'SFTP' }}</BaseBadge></td>
+              <td role="cell" class="where" :class="t.kind === 's3' ? 'is-mono' : 'warn'" data-label="Ở đâu">{{ where(t) }}</td>
               <td role="cell" class="is-action">
                 <div class="actions">
                   <template v-if="t.kind === 's3'">

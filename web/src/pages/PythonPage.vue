@@ -129,20 +129,20 @@ function onFinished(j: Job): void {
 
       <BaseCard title="Đã cài" flush>
         <div class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th scope="col">Phiên bản</th>
-                <th scope="col">Project đang dùng</th>
-                <th scope="col">Cập nhật</th>
-                <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+          <table role="table" class="table folds">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Phiên bản</th>
+                <th role="columnheader" scope="col">Project đang dùng</th>
+                <th role="columnheader" scope="col">Cập nhật</th>
+                <th role="columnheader" scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               <template v-if="info">
-                <tr v-for="v in info.installed" :key="v.minor">
-                  <td class="is-strong">Python {{ v.version }}</td>
-                  <td>
+                <tr role="row" v-for="v in info.installed" :key="v.minor">
+                  <td role="cell" class="is-strong">Python {{ v.version }}</td>
+                  <td role="cell" data-label="Project đang dùng">
                     <template v-if="v.projects.length">
                       <template v-for="(p, i) in v.projects" :key="p">
                         <RouterLink :to="{ name: 'python-project-detail', params: { name: p } }">{{ p }}</RouterLink>
@@ -151,22 +151,22 @@ function onFinished(j: Job): void {
                     </template>
                     <span v-else class="muted">–</span>
                   </td>
-                  <td>
+                  <td role="cell" data-label="Cập nhật">
                     <BaseButton v-if="v.upgrade" size="sm" :loading="busy === `up-${v.minor}`" :disabled="running || !!busy"
                       @click="start(`up-${v.minor}`, () => api.upgradePython(v.minor))">
                       Lên {{ v.upgrade }}
                     </BaseButton>
                     <span v-else class="muted">Mới nhất</span>
                   </td>
-                  <td class="is-action">
+                  <td role="cell" class="is-action">
                     <BaseButton size="sm" variant="ghost" :disabled="running || !!busy || v.projects.length > 0"
                       :title="v.projects.length ? 'Đang có project dùng bản này' : undefined" @click="uninstall(v)">
                       Gỡ<span class="sr-only"> Python {{ v.minor }}</span>
                     </BaseButton>
                   </td>
                 </tr>
-                <tr v-if="!info.installed.length">
-                  <td colspan="4" class="muted">Chưa cài bản nào.</td>
+                <tr role="row" v-if="!info.installed.length">
+                  <td role="cell" colspan="4" class="muted">Chưa cài bản nào.</td>
                 </tr>
               </template>
               <SkeletonRows v-else :cols="4" :rows="2" />

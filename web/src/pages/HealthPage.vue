@@ -4,21 +4,19 @@ import AppIcon from '../components/ui/AppIcon.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import RouteTabs from '../components/ui/RouteTabs.vue'
 import SkeletonBlock from '../components/ui/SkeletonBlock.vue'
 import { healthCounts, problemText, useHealth } from '../composables/useHealth'
 import { useNow } from '../composables/useNow'
 import { clock, timeAgo } from '../utils/format'
-import CheckGroups from './health/CheckGroups.vue'
-import HistoryCharts from './health/HistoryCharts.vue'
 import { isProblem, overall } from './health/levels'
-import HealthTabs from './health/HealthTabs.vue'
+import { incidentTabs } from './health/tabs'
 import IgnoredList from './health/IgnoredList.vue'
 import ProblemList from './health/ProblemList.vue'
 
-// "Giám sát": what is wrong on the VPS right now, where, and what to do;
-// then every check and the history charts. The attacks of the last 24 hours
-// and the incident log are tabs with pages of their own (HealthAttacksPage,
-// HealthIncidentsPage; the tab bar is HealthTabs). The summary is the shared copy the sidebar badge
+// "Sự cố": what is wrong on the VPS right now, where, and what to do. Every
+// check and the incident log are tabs with pages of their own
+// (HealthChecksPage, HealthIncidentsPage). The summary is the shared copy the sidebar badge
 // polls (once a minute while the tab is visible); history loads on its own.
 const { health, error, stale, loading, refresh } = useHealth()
 const now = useNow(15_000)
@@ -45,20 +43,20 @@ const updated = computed(() => {
 <template>
   <div class="page">
     <PageHeader
-      title="Giám sát"
+      title="Sự cố"
       description="Những gì đang bất thường trên VPS, ở đâu và cách xử lý. Panel tự kiểm tra lại mỗi phút."
     >
-      <RouterLink class="btn btn-secondary" :to="{ name: 'settings', query: { tab: 'alerts' } }">
+      <RouterLink class="btn btn-secondary" :to="{ name: 'alerts' }">
         <AppIcon name="bell" :size="14" />
-        <span class="btn-label">Gửi cảnh báo</span>
+        <span class="btn-label">Cài đặt cảnh báo</span>
       </RouterLink>
       <BaseButton :loading="loading && !!health" :disabled="!health && !error" @click="refresh">
         <template #icon><AppIcon name="refresh" :size="14" /></template>
-        Làm mới
+        Kiểm tra lại
       </BaseButton>
     </PageHeader>
 
-    <HealthTabs />
+    <RouteTabs label="Các phần của Sự cố" :tabs="incidentTabs" />
 
     <div v-if="!health && error" class="card">
       <EmptyState icon="alert" title="Không tải được trạng thái giám sát">
@@ -113,7 +111,6 @@ const updated = computed(() => {
 
         <ProblemList :checks="problems" :now="now" @changed="refresh" />
         <IgnoredList v-if="ignored.length" :checks="ignored" @changed="refresh" />
-        <CheckGroups :checks="health.checks" />
       </template>
 
       <template v-else-if="!error">
@@ -130,7 +127,6 @@ const updated = computed(() => {
         </div>
       </template>
 
-      <HistoryCharts />
     </div>
   </div>
 </template>

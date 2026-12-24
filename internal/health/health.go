@@ -547,10 +547,10 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 	}
 
 	if s.AlertsError != "" {
-		add(rpc.HealthCheck{Key: "sys:alerts", Group: "system", Where: "Cảnh báo", Level: Warn, Link: "/settings?tab=alerts",
+		add(rpc.HealthCheck{Key: "sys:alerts", Group: "system", Where: "Cảnh báo", Level: Warn, Link: "/alerts",
 			Title: "Không gửi được cảnh báo", Value: s.AlertsError,
 			Detail: "Panel không gửi được tin qua một trong các kênh đã bật, nên có thể bạn không được báo khi có sự cố.",
-			Hint:   "Mở Cài đặt → Cảnh báo, sửa theo lỗi trên rồi bấm Gửi thử."})
+			Hint:   "Mở trang Cảnh báo, sửa theo lỗi trên rồi bấm Gửi thử."})
 	}
 	switch {
 	case s.PanelUpdateFailed != "":
@@ -561,7 +561,7 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 	case s.PanelUpdate != "":
 		add(rpc.HealthCheck{Key: "sys:panel-update", Group: "system", Where: "VPanel", Level: Info, Link: "/settings#cap-nhat",
 			Title: "Có bản VPanel mới", Value: s.PanelUpdate,
-			Hint: "Cập nhật trong Cài đặt → Cập nhật panel."})
+			Hint: "Cập nhật trong Cài đặt → Cập nhật VPanel."})
 	}
 
 	// ---- projects ----
@@ -599,10 +599,10 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 		add(cloudflareCheck(w))
 	}
 	if s.CloudflareError != "" {
-		add(rpc.HealthCheck{Key: "web:cloudflare", Group: "web", Where: "Cloudflare", Level: Warn, Link: "/health/traffic",
+		add(rpc.HealthCheck{Key: "web:cloudflare", Group: "web", Where: "Cloudflare", Level: Warn, Link: "/health/suspects",
 			Title: "Không đẩy được IP chặn lên Cloudflare", Value: s.CloudflareError,
 			Detail: "IP bị chặn vẫn bị nginx trên VPS từ chối, nhưng chưa bị chặn ngay từ Cloudflare.",
-			Hint:   "Mở Giám sát → Lưu lượng → Cloudflare để xem lỗi, tạo token mới nếu token đã hết hạn hoặc bị xóa."})
+			Hint:   "Mở Lưu lượng → IP nghi tấn công → Cloudflare để xem lỗi, tạo token mới nếu token đã hết hạn hoặc bị xóa."})
 	}
 	if s.Traffic != nil {
 		for _, c := range trafficChecks(s.Traffic) {
@@ -704,7 +704,7 @@ func hours(h float64) string {
 }
 
 func memCheck(s Snapshot) rpc.HealthCheck {
-	c := rpc.HealthCheck{Key: "sys:mem", Group: "system", Where: "RAM", Title: "Bộ nhớ RAM", Link: "/"}
+	c := rpc.HealthCheck{Key: "sys:mem", Group: "system", Where: "RAM", Title: "Bộ nhớ RAM", Link: "/system?tab=info"}
 	if s.MemTotalMB <= 0 {
 		return c
 	}
@@ -718,13 +718,13 @@ func memCheck(s Snapshot) rpc.HealthCheck {
 	}
 	if c.Level != OK {
 		c.Detail = "Khi hết RAM, kernel sẽ giết tiến trình (thường là tiến trình lớn nhất: MariaDB hoặc app)."
-		c.Hint = "Xem tiến trình tốn RAM ở Tổng quan; giảm buffer pool của MariaDB, giới hạn RAM của project hoặc nâng cấp VPS."
+		c.Hint = "Xem tiến trình tốn RAM ở Hệ thống → Thông tin máy chủ; giảm buffer pool của MariaDB, giới hạn RAM của project hoặc nâng cấp VPS."
 	}
 	return c
 }
 
 func swapCheck(s Snapshot) rpc.HealthCheck {
-	c := rpc.HealthCheck{Key: "sys:swap", Group: "system", Where: "Swap", Title: "Bộ nhớ swap", Link: "/"}
+	c := rpc.HealthCheck{Key: "sys:swap", Group: "system", Where: "Swap", Title: "Bộ nhớ swap", Link: "/system?tab=info"}
 	pct := 100 * float64(s.SwapUsedMB) / float64(s.SwapTotalMB)
 	c.Value = fmt.Sprintf("đã dùng %d / %d MB (%.0f%%)", s.SwapUsedMB, s.SwapTotalMB, pct)
 	switch {
@@ -755,7 +755,7 @@ func oomCheck(s Snapshot) rpc.HealthCheck {
 }
 
 func loadCheck(s Snapshot) rpc.HealthCheck {
-	c := rpc.HealthCheck{Key: "sys:cpu", Group: "system", Where: "CPU", Title: "Tải CPU", Link: "/"}
+	c := rpc.HealthCheck{Key: "sys:cpu", Group: "system", Where: "CPU", Title: "Tải CPU", Link: "/system?tab=info"}
 	cores := float64(max(1, s.Cores))
 	c.Value = fmt.Sprintf("CPU %.0f%% (10 phút), load %.2f / %d nhân", s.CPU10m, s.Load5, max(1, s.Cores))
 	switch {
@@ -766,7 +766,7 @@ func loadCheck(s Snapshot) rpc.HealthCheck {
 	}
 	if c.Level != OK {
 		c.Detail = "Máy xử lý không kịp, các request bị chậm."
-		c.Hint = "Xem tiến trình tốn CPU ở Tổng quan; nếu là app, kiểm tra vòng lặp/lượng truy cập bất thường (có thể đang bị tấn công)."
+		c.Hint = "Xem tiến trình tốn CPU ở Hệ thống → Thông tin máy chủ; nếu là app, kiểm tra vòng lặp/lượng truy cập bất thường (có thể đang bị tấn công)."
 	}
 	return c
 }

@@ -86,7 +86,7 @@ async function save(): Promise<void> {
 </script>
 
 <template>
-  <BaseCard title="Cài đặt">
+  <BaseCard title="Tên miền và nơi website trỏ tới">
     <AlertBox v-if="error" tone="danger">{{ error }}</AlertBox>
     <form ref="formEl" class="form" novalidate @submit.prevent="save">
       <SiteForm :form="form" :errors="errors" :server-ips="serverIps" editing />

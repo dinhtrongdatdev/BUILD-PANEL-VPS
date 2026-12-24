@@ -3,12 +3,13 @@ import { ref } from 'vue'
 import AppIcon from '../components/ui/AppIcon.vue'
 import BaseButton from '../components/ui/BaseButton.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
+import RouteTabs from '../components/ui/RouteTabs.vue'
 import { useHealth } from '../composables/useHealth'
 import { useNow } from '../composables/useNow'
-import HealthTabs from './health/HealthTabs.vue'
+import { incidentTabs } from './health/tabs'
 import IncidentLog from './health/IncidentLog.vue'
 
-// "Giám sát", tab "Nhật ký sự cố" (/health/incidents): every period a check spent
+// "Sự cố", tab "Nhật ký sự cố" (/health/incidents): every period a check spent
 // at warn or crit. The log follows the shared health summary (a new
 // evaluation fetches its newest page again); "Làm mới" reloads it outright.
 const { health } = useHealth()
@@ -20,8 +21,8 @@ const reloadKey = ref(0)
 <template>
   <div class="page">
     <PageHeader
-      title="Giám sát"
-      description="Những gì đang bất thường trên VPS, ở đâu và cách xử lý. Panel tự kiểm tra lại mỗi phút."
+      title="Sự cố"
+      description="Mỗi lần có sự cố: bắt đầu, kết thúc và kéo dài bao lâu."
     >
       <BaseButton @click="reloadKey++">
         <template #icon><AppIcon name="refresh" :size="14" /></template>
@@ -29,7 +30,7 @@ const reloadKey = ref(0)
       </BaseButton>
     </PageHeader>
 
-    <HealthTabs />
+    <RouteTabs label="Các phần của Sự cố" :tabs="incidentTabs" />
 
     <IncidentLog :key="reloadKey" :checked-at="health?.checked_at ?? 0" :now="now" />
   </div>

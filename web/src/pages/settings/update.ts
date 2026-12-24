@@ -1,4 +1,4 @@
-// Helpers of the "Cập nhật panel" card of the settings page.
+// Helpers of the "Cập nhật VPanel" card of the settings page.
 
 /** A build reports "0.5.0", a release is tagged "v0.5.0": compare without the "v". */
 export const bareVersion = (v: string): string => v.trim().replace(/^v(?=\d)/, '')

@@ -257,7 +257,7 @@
       "token": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Token vpk_... tạo trong Cài đặt → API. Request thiếu token nhận 404 dạng chữ, không phải JSON"
+        "description": "Token vpk_... tạo trong Cài đặt → API cho ứng dụng. Request thiếu token nhận 404 dạng chữ, không phải JSON"
       }
     },
     "parameters": {

@@ -39,6 +39,8 @@ type siteState struct {
 type siteChecks struct {
 	mu sync.Mutex
 	m  map[string]siteState
+	// off: nginx is not running, so no website is there to be opened
+	off bool
 }
 
 func (s *siteChecks) due(site string, now time.Time) bool {
@@ -77,6 +79,24 @@ func (s *siteChecks) only(names map[string]bool) {
 			delete(s.m, k)
 		}
 	}
+}
+
+func (s *siteChecks) setOff(off bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.off = off
+}
+
+// up tells whether a website answers; known is false for one that is not
+// opened (paused, or only a wildcard name) or was not yet.
+func (s *siteChecks) up(site string) (up, known bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.m[site]
+	if s.off {
+		return false, true
+	}
+	return st.fails < siteCheckFails, ok
 }
 
 // siteAddr is where a website is opened; replaced in tests.
@@ -158,7 +178,9 @@ func (c *Core) checkSites(ctx context.Context) {
 		return
 	}
 	if !c.dev {
-		if state, _ := c.unitInfo(ctx, nginx.Unit); state != "active" {
+		state, _ := c.unitInfo(ctx, nginx.Unit)
+		c.sites.setOff(state != "active")
+		if state != "active" {
 			c.sites.only(nil) // one check for nginx, not one for every website
 			return
 		}

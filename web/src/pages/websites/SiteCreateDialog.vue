@@ -141,7 +141,7 @@ function close(): void {
 
     <template #footer>
       <template v-if="!created">
-        <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+        <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
         <BaseButton type="submit" :form="formId" variant="primary" :loading="busy">
           {{ preset.project ? 'Gắn tên miền' : 'Thêm website' }}
         </BaseButton>

@@ -203,7 +203,7 @@ function onPick(path: string): void {
     <template #footer>
       <BaseButton v-if="result" variant="primary" @click="close">Đóng</BaseButton>
       <template v-else>
-        <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+        <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
         <BaseButton variant="primary" :loading="busy" @click="submit">
           {{ mode === 'compress' ? 'Nén' : 'Giải nén' }}
         </BaseButton>

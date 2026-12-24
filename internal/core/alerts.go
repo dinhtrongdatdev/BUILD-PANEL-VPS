@@ -430,7 +430,7 @@ func (c *Core) runAlerts(ctx context.Context) error {
 	}
 	lines := append(append(crit, warn...), done...)
 	if len(lines) > alertLines {
-		lines = append(lines[:alertLines:alertLines], fmt.Sprintf("… và %d mục khác, xem trang Giám sát.", len(lines)-alertLines))
+		lines = append(lines[:alertLines:alertLines], fmt.Sprintf("… và %d mục khác, xem trang Sự cố.", len(lines)-alertLines))
 	}
 	if boot {
 		lines = append([]string{"🔄 VPS vừa khởi động lại."}, lines...)

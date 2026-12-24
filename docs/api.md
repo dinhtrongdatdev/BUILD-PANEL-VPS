@@ -9,7 +9,7 @@ API này cho một ứng dụng khác (ví dụ một SaaS) tự gắn tên mi�
 
 ## Bắt đầu
 
-1. **Tạo token**: trong panel mở Cài đặt → API → Tạo token. Chọn đúng website mà ứng dụng cần và điền IP máy chủ của ứng dụng để token lộ ra cũng khó bị dùng. Token chỉ hiện một lần.
+1. **Tạo token**: trong panel mở Cài đặt → API cho ứng dụng → Tạo token. Chọn đúng website mà ứng dụng cần và điền IP máy chủ của ứng dụng để token lộ ra cũng khó bị dùng. Token chỉ hiện một lần.
 2. **Lưu token ở máy chủ của ứng dụng**, trong biến môi trường `VPANEL_API_KEY`. Không đặt trong mã chạy ở trình duyệt hay app điện thoại, không đưa lên Git.
 3. **Trỏ tên miền của khách về VPS trước**. Dùng Cloudflare for SaaS thì đợi Custom Hostname ở trạng thái active. Đường dẫn `/.well-known/acme-challenge/` của tên miền phải đến được VPS, vì Let's Encrypt kiểm tra qua đó.
 4. **Gọi thêm tên miền**, rồi hỏi trạng thái cho đến khi `ssl` là `active`.

@@ -73,8 +73,8 @@ async function start(): Promise<void> {
     })
     emit('started', job)
   } catch (e) {
-    if (isAbort(e)) error.value = 'Đã huỷ tải lên.'
-    else if (isHandled(e)) error.value = 'Đã huỷ xác nhận 2FA.'
+    if (isAbort(e)) error.value = 'Đã hủy tải lên.'
+    else if (isHandled(e)) error.value = 'Đã hủy xác nhận 2FA.'
     else error.value = errorMessage(e)
   } finally {
     sending.value = false
@@ -144,7 +144,7 @@ onBeforeUnmount(() => controller?.abort())
       <AlertBox v-if="error" tone="danger">{{ error }}</AlertBox>
     </div>
     <template #footer>
-      <BaseButton @click="cancel">{{ sending ? 'Huỷ tải lên' : 'Đóng' }}</BaseButton>
+      <BaseButton @click="cancel">{{ sending ? 'Hủy tải lên' : 'Đóng' }}</BaseButton>
       <BaseButton variant="primary" :loading="sending" :disabled="!file || !!check(file)" @click="start">
         <template #icon><AppIcon name="upload" :size="14" /></template>
         Tải lên và nhập

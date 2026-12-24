@@ -218,7 +218,7 @@ function closeJob(): void {
                       :to="r.to"
                       :aria-label="`Quản lý ${r.title}`"
                     >
-                      <AppIcon name="settings" :size="14" />
+                      <AppIcon name="sliders" :size="14" />
                       <span class="btn-label">Quản lý</span>
                     </RouterLink>
                   </div>

@@ -18,7 +18,7 @@ import ExtraRuleDialog from './ExtraRuleDialog.vue'
 import { coveringEntry, displayPrefix } from './net'
 import { cautions, lockouts, portLabel, sameRule, setKey, toSet, validPort } from './rules'
 
-// "Luật tường lửa": the editable policy. Edits stay local until "Áp dụng"
+// The firewall tab: the editable policy, a card per question. Edits stay local until "Áp dụng"
 // sends the whole set. A change is live at once but rolls back by itself
 // unless it is confirmed before `pending_until`: the banner above the card
 // counts down and offers Xác nhận / Hoàn tác (also when the page is opened
@@ -79,6 +79,7 @@ async function load(): Promise<boolean> {
 }
 
 onMounted(load)
+defineExpose({ reload: load })
 onBeforeUnmount(() => window.clearTimeout(checkTimer))
 
 function discard(): void {
@@ -361,32 +362,37 @@ async function rollback(): Promise<void> {
       </div>
     </section>
 
-    <BaseCard title="Luật tường lửa" subtitle="Port mở ra Internet và những địa chỉ được vào, bị chặn">
-      <template v-if="rules" #actions>
-        <BaseBadge v-if="dirty" tone="warn">Chưa áp dụng</BaseBadge>
-        <BaseBadge v-else-if="rules.pending" tone="accent">Chờ xác nhận</BaseBadge>
-      </template>
-
-      <EmptyState v-if="!rules && loadError" icon="alert" title="Không tải được luật tường lửa">
+    <BaseCard v-if="!rules" title="Tường lửa">
+      <EmptyState v-if="loadError" icon="alert" title="Không tải được luật tường lửa">
         {{ loadError }}
         <template #actions><BaseButton @click="load">Thử lại</BaseButton></template>
       </EmptyState>
 
-      <div v-else-if="!rules" class="skeleton-stack">
+      <div v-else class="skeleton-stack">
         <SkeletonBlock width="40%" />
         <SkeletonBlock width="320px" height="44px" />
         <SkeletonBlock width="70%" />
         <SkeletonBlock width="55%" />
       </div>
+    </BaseCard>
 
-      <div v-else class="fw-body">
-        <AlertBox v-if="!rules.active" tone="info">
-          Tường lửa chưa hoạt động trên máy chủ này: các luật dưới đây chỉ có tác dụng khi tường lửa được bật.
+    <template v-else>
+      <BaseCard title="Cổng đang mở" subtitle="Từ Internet chỉ vào được các cổng này, mọi kết nối khác bị từ chối">
+        <template #actions>
+          <BaseBadge v-if="dirty" tone="warn">Chưa áp dụng</BaseBadge>
+          <BaseBadge v-else-if="rules.pending" tone="accent">Chờ xác nhận</BaseBadge>
+          <BaseBadge :tone="rules.active ? 'ok' : 'danger'">
+            <AppIcon :name="rules.active ? 'check-circle' : 'alert'" :size="14" />
+            {{ rules.active ? 'Tường lửa đang bật' : 'Tường lửa chưa bật' }}
+          </BaseBadge>
+        </template>
+        <AlertBox v-if="!rules.active" tone="danger" class="fw-off">
+          Tường lửa chưa hoạt động: máy chủ không được lọc kết nối. Các luật dưới đây chỉ có tác dụng khi tường lửa được bật.
         </AlertBox>
 
         <!-- fixed ports -->
         <section class="fw-sec">
-          <h3 class="fw-h">Port luôn mở</h3>
+          <h3 class="fw-h">Luôn mở</h3>
           <ul class="fw-fixed" aria-label="Port luôn mở">
             <li v-for="p in rules.ssh_ports" :key="`ssh-${p}`" class="fw-port">
               <span class="fw-port-num">{{ p }}</span>
@@ -407,8 +413,8 @@ async function rollback(): Promise<void> {
 
         <!-- web ports -->
         <section class="fw-sec">
-          <h3 class="fw-h">Port web</h3>
-          <p class="fw-hint">Mở cho mọi IP. Mặc định 80 (HTTP) và 443 (HTTPS) cho website.</p>
+          <h3 class="fw-h">Cho website</h3>
+          <p class="fw-hint">Mở cho mọi IP. Mặc định 80 (HTTP) và 443 (HTTPS).</p>
           <div class="fw-row">
             <ul v-if="draft.web_ports.length" class="fw-chips" aria-label="Port web đang mở">
               <li v-for="p in draft.web_ports" :key="p" class="fw-chip">
@@ -455,10 +461,10 @@ async function rollback(): Promise<void> {
         <!-- extra rules -->
         <section class="fw-sec">
           <div class="fw-sec-head">
-            <h3 class="fw-h">Mở thêm port</h3>
+            <h3 class="fw-h">Cho dịch vụ khác</h3>
             <BaseButton size="sm" @click="openRule(-1)">
               <template #icon><AppIcon name="plus" :size="14" /></template>
-              Thêm luật
+              Mở thêm port
             </BaseButton>
           </div>
           <p class="fw-hint">
@@ -466,41 +472,31 @@ async function rollback(): Promise<void> {
             hiệu lực ngay.
           </p>
           <div v-if="draft.extra.length" class="table-wrap fw-table">
-            <table class="table">
-              <thead>
-                <tr>
-                  <th scope="col">Giao thức</th>
-                  <th scope="col">Port</th>
-                  <th scope="col">Cho phép từ</th>
-                  <th scope="col">Ghi chú</th>
-                  <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+            <table role="table" class="table folds">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">Giao thức</th>
+                  <th role="columnheader" scope="col">Port</th>
+                  <th role="columnheader" scope="col">Cho phép từ</th>
+                  <th role="columnheader" scope="col">Ghi chú</th>
+                  <th role="columnheader" scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
                 </tr>
               </thead>
-              <tbody>
-                <tr v-for="(r, i) in draft.extra" :key="`${i}-${r.proto}-${r.port}`">
-                  <td class="is-mono">{{ String(r.proto).toUpperCase() }}</td>
-                  <td class="is-mono is-strong is-nowrap">{{ portLabel(r) }}</td>
-                  <td class="is-mono is-nowrap">{{ r.source ? displayPrefix(r.source) : 'Mọi IP' }}</td>
-                  <td class="is-wrap is-muted">{{ r.comment || '–' }}</td>
-                  <td class="is-action">
-                    <button
-                      type="button"
-                      class="icon-btn icon-btn-sm"
-                      :aria-label="`Sửa luật ${String(r.proto).toUpperCase()} ${portLabel(r)}`"
-                      title="Sửa"
-                      @click="openRule(i)"
-                    >
-                      <AppIcon name="edit" :size="14" />
-                    </button>
-                    <button
-                      type="button"
-                      class="icon-btn icon-btn-sm"
-                      :aria-label="`Xóa luật ${String(r.proto).toUpperCase()} ${portLabel(r)}`"
-                      title="Xóa"
-                      @click="removeRule(i)"
-                    >
-                      <AppIcon name="trash" :size="14" />
-                    </button>
+              <tbody role="rowgroup">
+                <tr role="row" v-for="(r, i) in draft.extra" :key="`${i}-${r.proto}-${r.port}`">
+                  <td role="cell" class="is-mono">{{ String(r.proto).toUpperCase() }}</td>
+                  <td role="cell" class="is-mono is-strong is-nowrap" data-label="Port">{{ portLabel(r) }}</td>
+                  <td role="cell" class="is-mono is-nowrap" data-label="Cho phép từ">{{ r.source ? displayPrefix(r.source) : 'Mọi IP' }}</td>
+                  <td role="cell" class="is-wrap is-muted is-note" data-label="Ghi chú">{{ r.comment || '–' }}</td>
+                  <td role="cell" class="is-action">
+                    <BaseButton size="sm" variant="ghost" :aria-label="`Sửa luật ${String(r.proto).toUpperCase()} ${portLabel(r)}`" @click="openRule(i)">
+                      <template #icon><AppIcon name="edit" :size="14" /></template>
+                      Sửa
+                    </BaseButton>
+                    <BaseButton size="sm" variant="ghost" :aria-label="`Đóng port ${String(r.proto).toUpperCase()} ${portLabel(r)}`" @click="removeRule(i)">
+                      <template #icon><AppIcon name="trash" :size="14" /></template>
+                      Đóng port
+                    </BaseButton>
                   </td>
                 </tr>
               </tbody>
@@ -508,13 +504,13 @@ async function rollback(): Promise<void> {
           </div>
           <p v-else class="fw-empty">Chưa mở thêm port nào.</p>
         </section>
+      </BaseCard>
 
-        <!-- who may reach the panel -->
+      <!-- who may reach the panel -->
+      <BaseCard title="Ai được mở trang panel" subtitle="Chỉ giới hạn cổng của panel; website và SSH không bị ảnh hưởng">
         <section class="fw-sec">
-          <h3 class="fw-h">Chỉ cho phép các IP này vào panel</h3>
           <p class="fw-hint">
-            Để trống: mọi IP đều mở được trang đăng nhập panel (vẫn cần mật khẩu và mã 2FA). Danh sách này chỉ giới hạn
-            port panel; website và SSH không bị ảnh hưởng.
+            Để trống: mọi IP đều mở được trang đăng nhập panel (vẫn cần mật khẩu và mã 2FA).
             <template v-if="yourIp">IP của bạn lúc này: <code>{{ yourIp }}</code>.</template>
           </p>
           <AlertBox tone="warn">
@@ -537,13 +533,13 @@ async function rollback(): Promise<void> {
             </template>
           </AddressList>
         </section>
+      </BaseCard>
 
-        <!-- permanent deny -->
+      <!-- permanent deny -->
+      <BaseCard title="Chặn vĩnh viễn" subtitle="IP hoặc dải IP không bao giờ vào được, ở mọi cổng">
         <section class="fw-sec">
-          <h3 class="fw-h">Chặn vĩnh viễn</h3>
           <p class="fw-hint">
-            Các IP/dải này bị chặn ở mọi port và không tự hết hạn. Để chặn có thời hạn, dùng nút “Chặn IP” ở bảng IP
-            đang bị chặn.
+            Không tự hết hạn. Để chặn có thời hạn, dùng nút “Chặn IP” ở đầu trang.
           </p>
           <AddressList
             v-model="draft.deny"
@@ -552,8 +548,10 @@ async function rollback(): Promise<void> {
             :mark="yourIp ? { ip: yourIp, tone: 'danger', label: 'IP của bạn!' } : undefined"
           />
         </section>
+      </BaseCard>
 
-        <!-- SSH rate limit -->
+      <!-- SSH rate limit -->
+      <BaseCard title="Đăng nhập SSH" subtitle="Làm chậm các bot dò mật khẩu">
         <section class="fw-sec">
           <label class="switch">
             <input v-model="draft.ssh_rate_limit" type="checkbox" role="switch" :aria-describedby="rateHint" />
@@ -567,9 +565,10 @@ async function rollback(): Promise<void> {
             </span>
           </label>
         </section>
+      </BaseCard>
 
-        <!-- apply -->
-        <section class="fw-sec fw-apply" :class="{ 'is-dirty': dirty }">
+      <!-- apply -->
+        <section class="card card-pad fw-apply" :class="{ 'is-dirty': dirty }">
           <AlertBox v-for="b in blocking" :key="b" tone="danger">{{ b }}</AlertBox>
           <AlertBox v-for="w in warnings" :key="w" tone="warn">{{ w }}</AlertBox>
           <AlertBox v-if="applyError" tone="danger">{{ applyError }}</AlertBox>
@@ -599,8 +598,7 @@ async function rollback(): Promise<void> {
             <BaseButton v-if="dirty" :disabled="!!busy" @click="discard">Bỏ thay đổi</BaseButton>
           </div>
         </section>
-      </div>
-    </BaseCard>
+    </template>
 
     <ExtraRuleDialog
       :open="ruleDialog.open"
@@ -663,13 +661,6 @@ async function rollback(): Promise<void> {
   gap: 8px;
 }
 
-.fw-body {
-  display: grid;
-  min-width: 0;
-}
-.fw-body > .alert {
-  margin-bottom: 14px;
-}
 .fw-sec {
   display: grid;
   gap: 8px;
@@ -677,8 +668,8 @@ async function rollback(): Promise<void> {
   padding: 16px 0;
   border-top: 1px solid var(--border);
 }
-.fw-body > .fw-sec:first-child,
-.fw-body > .alert + .fw-sec {
+.fw-sec:first-child,
+.fw-off + .fw-sec {
   padding-top: 0;
   border-top: 0;
 }
@@ -804,7 +795,11 @@ async function rollback(): Promise<void> {
 .fw-table .table td:last-child {
   padding-right: 8px;
 }
+.fw-off {
+  margin-bottom: 14px;
+}
 .fw-apply {
+  display: grid;
   gap: 10px;
 }
 /* With unapplied edits the apply bar stays in view, so a rule added near the
@@ -813,10 +808,7 @@ async function rollback(): Promise<void> {
   position: sticky;
   bottom: 0;
   z-index: 2;
-  margin: 0 -16px;
-  padding: 12px 16px;
-  background: var(--surface);
-  border-top: 1px solid var(--border);
+  border-color: var(--warn-border);
   box-shadow: 0 -6px 12px -8px rgba(0, 0, 0, 0.35);
 }
 </style>

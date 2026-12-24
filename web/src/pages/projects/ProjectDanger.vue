@@ -54,23 +54,22 @@ async function remove(): Promise<void> {
 </script>
 
 <template>
-  <BaseCard class="danger-card" title="Vùng nguy hiểm">
+  <BaseCard class="danger-card" title="Xóa project">
     <div class="danger">
       <div class="danger-text">
-        <p class="danger-title">Xoá project này</p>
         <p class="danger-desc">
-          Dừng dịch vụ và xoá user hệ thống của project. Các tệp trong thư mục của nó không bị xoá.
+          Dừng dịch vụ và xóa user hệ thống của project. Các tệp trong thư mục của nó không bị xóa.
         </p>
       </div>
       <BaseButton variant="danger" @click="show">
         <template #icon><AppIcon name="trash" :size="14" /></template>
-        Xoá project
+        Xóa project
       </BaseButton>
     </div>
 
     <BaseModal
       :open="open"
-      :title="`Xoá project ${name}?`"
+      :title="`Xóa project ${name}?`"
       size="md"
       :dismissible="!busy"
       :close-on-backdrop="false"
@@ -81,12 +80,12 @@ async function remove(): Promise<void> {
         <ul class="will">
           <li>dừng dịch vụ của project ngay lập tức;</li>
           <li>
-            xoá user hệ thống <code>{{ user || name }}</code
+            xóa user hệ thống <code>{{ user || name }}</code
             >.
           </li>
         </ul>
         <p class="modal-text">
-          Các tệp trong <code class="keep">{{ dir }}</code> <strong>không bị xoá</strong>: muốn dọn, hãy xoá chúng ở
+          Các tệp trong <code class="keep">{{ dir }}</code> <strong>không bị xóa</strong>: muốn dọn, hãy xóa chúng ở
           trang File.
         </p>
         <FormField v-slot="f" :label="`Gõ “${name}” để xác nhận`" :error="error">
@@ -106,9 +105,9 @@ async function remove(): Promise<void> {
         </FormField>
       </form>
       <template #footer>
-        <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+        <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
         <BaseButton variant="danger" :loading="busy" :disabled="typed.trim() !== name" @click="remove">
-          Xoá vĩnh viễn
+          Xóa vĩnh viễn
         </BaseButton>
       </template>
     </BaseModal>

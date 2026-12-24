@@ -73,23 +73,23 @@ func trafficCheck(t TrafficWatch) (rpc.HealthCheck, bool) {
 		c.Title = "Có IP nghi tấn công website"
 		c.Value = fmt.Sprintf("%d địa chỉ, nhiều nhất %s: %d request/phút", t.Suspects, t.SuspectIP, t.SuspectRPM)
 		c.Detail = "Địa chỉ này gửi vượt xa mức khách bận nhất lúc bình thường, kèm dấu hiệu khác: dồn vào một đường dẫn, bị trả lỗi nhiều, hoặc cả website đang tăng đột biến."
-		c.Hint = "Mở Giám sát → Lưu lượng → IP nghi tấn công để xem lý do rồi chặn. Nếu là dịch vụ của bạn hoặc đối tác, cho vào danh sách không bao giờ chặn."
+		c.Hint = "Mở Lưu lượng → IP nghi tấn công để xem lý do rồi chặn. Nếu là dịch vụ của bạn hoặc đối tác, cho vào danh sách không bao giờ chặn."
 	case t.TopIPReq >= oneIPMinReq && float64(t.TopIPReq) >= oneIPShare*float64(t.Req):
 		c.Title = "Một địa chỉ IP gửi phần lớn truy cập"
 		c.Value = fmt.Sprintf("%s gửi %d/%d request (%d%%) trong %d phút", t.TopIP, t.TopIPReq, t.Req,
 			int(math.Round(100*float64(t.TopIPReq)/float64(t.Req))), TrafficRecent)
 		c.Detail = "Một máy gửi dồn dập vào website: thường là bot cào dữ liệu, công cụ dò lỗi hoặc tấn công làm quá tải, đôi khi là dịch vụ của chính bạn gọi API liên tục."
-		c.Hint = "Mở Giám sát → Lưu lượng để xem nó gọi những đường dẫn nào. Không phải của bạn thì chặn IP đó ngay tại bảng."
+		c.Hint = "Mở trang Lưu lượng để xem nó gọi những đường dẫn nào. Không phải của bạn thì chặn IP đó ngay tại bảng."
 	case spike:
 		c.Title = "Lưu lượng tăng đột biến"
 		c.Value = fmt.Sprintf("%.0f request/phút, thường khoảng %.0f", rpm, usual)
 		c.Detail = "Website nhận nhiều request hơn hẳn lúc bình thường, từ nhiều địa chỉ. Có thể là lượng khách thật tăng (quảng cáo, bài viết được chia sẻ) hoặc tấn công từ nhiều máy (DDoS)."
-		c.Hint = "Xem Giám sát → Lưu lượng: các địa chỉ, đường dẫn và trình duyệt gửi nhiều nhất. Nếu là tấn công từ rất nhiều máy, nên đưa website qua Cloudflare."
+		c.Hint = "Xem trang Lưu lượng: các địa chỉ, đường dẫn và trình duyệt gửi nhiều nhất. Nếu là tấn công từ rất nhiều máy, nên đưa website qua Cloudflare."
 	case t.Req >= errorsMinReq && float64(t.S5) >= errorsShare*float64(t.Req):
 		c.Title = "Website trả lỗi 5xx nhiều"
 		c.Value = fmt.Sprintf("%d/%d request lỗi (%d%%) trong %d phút", t.S5, t.Req, int(math.Round(100*float64(t.S5)/float64(t.Req))), TrafficRecent)
 		c.Detail = "Lỗi 502/503/504 thường là project hoặc PHP phía sau đã dừng, quá tải hoặc trả lời quá chậm; 500 là lỗi trong code."
-		c.Hint = "Xem trạng thái và nhật ký của project hoặc PHP của website, và mức RAM/CPU của nó ở Giám sát → Lưu lượng."
+		c.Hint = "Xem trạng thái và nhật ký của project hoặc PHP của website, và mức RAM/CPU của nó ở trang Lưu lượng."
 	default:
 		return c, false
 	}

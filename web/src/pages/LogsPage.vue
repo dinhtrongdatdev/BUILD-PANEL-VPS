@@ -9,10 +9,10 @@ import SystemLog from './logs/SystemLog.vue'
 type TabId = 'audit' | 'logins' | 'system' | 'requests'
 
 const TABS: { id: TabId; label: string }[] = [
-  { id: 'audit', label: 'Thao tác' },
-  { id: 'logins', label: 'Đăng nhập' },
-  { id: 'system', label: 'Hệ thống' },
-  { id: 'requests', label: 'Request panel' },
+  { id: 'audit', label: 'Thao tác trên panel' },
+  { id: 'logins', label: 'Đăng nhập panel' },
+  { id: 'system', label: 'Hệ thống VPS' },
+  { id: 'requests', label: 'Request tới panel' },
 ]
 
 const tab = ref<TabId>('audit')
@@ -38,7 +38,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   <div class="page">
     <PageHeader
       title="Nhật ký"
-      description="Thao tác và lần đăng nhập trên panel, nhật ký hệ thống của máy chủ và các request tới panel."
+      description="Ai đã làm gì trên panel, ai đã đăng nhập, và nhật ký của chính VPS."
     />
 
     <div ref="tablist" class="tabs" role="tablist" aria-label="Loại nhật ký" @keydown="onKeydown">

@@ -21,7 +21,7 @@ import UpdateAuto from './UpdateAuto.vue'
 import UpdateRestart from './UpdateRestart.vue'
 import { INSTALL_COMMAND, safeUrl, versionLabel } from './update'
 
-// "Cập nhật panel": the running version against the newest release, the
+// "Cập nhật VPanel": the running version against the newest release, the
 // button that installs it, then the job log, the wait while the panel
 // restarts and the outcome (a success reloads the page so the new UI loads).
 // Beside it: automatic updates and the last update's result. An update that
@@ -195,7 +195,7 @@ onMounted(() => void load())
 </script>
 
 <template>
-  <BaseCard title="Cập nhật panel" subtitle="Phiên bản VPanel đang chạy và bản phát hành mới nhất">
+  <BaseCard title="Cập nhật VPanel" subtitle="Phiên bản VPanel đang chạy và bản phát hành mới nhất">
     <template v-if="status?.supported" #actions>
       <BaseButton size="sm" :loading="checking" :disabled="busy" @click="check">
         <template #icon><AppIcon name="refresh" :size="14" /></template>

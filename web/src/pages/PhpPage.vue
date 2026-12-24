@@ -217,23 +217,23 @@ const loadLogs: LogLoader = (p, opts) => api.serviceLogs('php', p, opts)
 
           <BaseCard title="Đã cài" flush>
             <div class="table-wrap">
-              <table class="table">
-                <thead>
-                  <tr>
-                    <th scope="col">Phiên bản</th>
-                    <th scope="col">Website đang dùng</th>
-                    <th scope="col">Cập nhật</th>
-                    <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+              <table role="table" class="table folds">
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th role="columnheader" scope="col">Phiên bản</th>
+                    <th role="columnheader" scope="col">Website đang dùng</th>
+                    <th role="columnheader" scope="col">Cập nhật</th>
+                    <th role="columnheader" scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                   <template v-if="info">
-                    <tr v-for="v in installed" :key="v.minor">
-                      <td>
+                    <tr role="row" v-for="v in installed" :key="v.minor">
+                      <td role="cell">
                         <span class="is-strong">PHP {{ v.version }}</span>
                         <BaseBadge v-if="v.eol" tone="warn" class="eol">Hết hỗ trợ bảo mật</BaseBadge>
                       </td>
-                      <td>
+                      <td role="cell" data-label="Website đang dùng">
                         <template v-if="v.sites.length">
                           <template v-for="(s, i) in v.sites" :key="s">
                             <RouterLink :to="{ name: 'website-detail', params: { name: s } }">{{ s }}</RouterLink>
@@ -242,7 +242,7 @@ const loadLogs: LogLoader = (p, opts) => api.serviceLogs('php', p, opts)
                         </template>
                         <span v-else class="muted">–</span>
                       </td>
-                      <td>
+                      <td role="cell" data-label="Cập nhật">
                         <BaseButton
                           v-if="v.upgrade"
                           size="sm"
@@ -254,7 +254,7 @@ const loadLogs: LogLoader = (p, opts) => api.serviceLogs('php', p, opts)
                         </BaseButton>
                         <span v-else class="muted">Mới nhất</span>
                       </td>
-                      <td class="is-action">
+                      <td role="cell" class="is-action">
                         <div class="actions">
                           <BaseButton size="sm" @click="(version = v.minor), (tab = 'extensions')">Extension</BaseButton>
                           <BaseButton size="sm" @click="(version = v.minor), (tab = 'config')">php.ini</BaseButton>
@@ -270,8 +270,8 @@ const loadLogs: LogLoader = (p, opts) => api.serviceLogs('php', p, opts)
                         </div>
                       </td>
                     </tr>
-                    <tr v-if="!installed.length">
-                      <td colspan="4" class="muted">Chưa cài bản nào.</td>
+                    <tr role="row" v-if="!installed.length">
+                      <td role="cell" colspan="4" class="muted">Chưa cài bản nào.</td>
                     </tr>
                   </template>
                   <SkeletonRows v-else :cols="4" :rows="2" />

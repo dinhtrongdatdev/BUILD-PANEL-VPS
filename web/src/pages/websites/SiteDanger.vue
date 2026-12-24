@@ -63,10 +63,9 @@ async function remove(): Promise<void> {
 </script>
 
 <template>
-  <BaseCard id="xoa-website" class="danger-card" title="Vùng nguy hiểm">
+  <BaseCard id="xoa-website" class="danger-card" title="Xóa website">
     <div class="danger">
       <div class="danger-text">
-        <p class="danger-title">Xoá website này</p>
         <p class="danger-desc">
           Gỡ cấu hình nginx và chứng chỉ SSL của website; các tên miền thôi trỏ vào đâu trên VPS này.
           <template v-if="isStatic">Thư mục website được giữ lại, trừ khi bạn chọn chuyển nó vào thùng rác.</template>
@@ -74,13 +73,13 @@ async function remove(): Promise<void> {
       </div>
       <BaseButton variant="danger" @click="show">
         <template #icon><AppIcon name="trash" :size="14" /></template>
-        Xoá website
+        Xóa website
       </BaseButton>
     </div>
 
     <BaseModal
       :open="open"
-      :title="`Xoá website ${main}?`"
+      :title="`Xóa website ${main}?`"
       size="md"
       :dismissible="!busy"
       :close-on-backdrop="false"
@@ -90,7 +89,7 @@ async function remove(): Promise<void> {
         <p class="modal-text">Panel sẽ:</p>
         <ul class="will">
           <li>gỡ cấu hình nginx của website: {{ site.domains.join(', ') }} thôi được phục vụ;</li>
-          <li>xoá chứng chỉ SSL của website (nếu có).</li>
+          <li>xóa chứng chỉ SSL của website (nếu có).</li>
         </ul>
         <template v-if="isStatic">
           <label class="check">
@@ -126,9 +125,9 @@ async function remove(): Promise<void> {
         </FormField>
       </form>
       <template #footer>
-        <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+        <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
         <BaseButton variant="danger" :loading="busy" :disabled="typed.trim().toLowerCase() !== main" @click="remove">
-          Xoá website
+          Xóa website
         </BaseButton>
       </template>
     </BaseModal>

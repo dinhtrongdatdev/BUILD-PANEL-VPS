@@ -99,7 +99,7 @@ function close(): void {
       </AlertBox>
     </form>
     <template #footer>
-      <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+      <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
       <BaseButton variant="danger" :loading="busy" :disabled="!target" @click="submit">Khôi phục</BaseButton>
     </template>
   </BaseModal>

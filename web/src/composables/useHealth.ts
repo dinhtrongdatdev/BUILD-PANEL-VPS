@@ -1,5 +1,5 @@
 // The health summary (GET /api/health), shared by everything that shows it:
-// the sidebar badge, the dashboard card and the "Giám sát" page. One request
+// the sidebar badge, the overview's verdict and the "Sự cố" page. One request
 // at most once a minute (the server re-evaluates its checks that often), and
 // only while some mounted component uses it and the browser tab is visible.
 // The layout uses it for the badge, so pages that also do never add requests.

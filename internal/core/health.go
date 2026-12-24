@@ -69,6 +69,9 @@ type monitor struct {
 	cpu      map[string][]tick            // CPUUsageNSec of each project
 	appRes   map[string]appRes            // what each project used at the last check
 	phpProcs map[string]map[int]time.Time // programs seen in each PHP website, by pid
+	phpCPU   map[string][]tick            // CPUUsageNSec of each PHP website
+	phpRes   map[string]appRes            // what each PHP website used at the last check
+	appUp    map[string]bool              // projects that should run: whether they do
 	oom      []tick
 	victims  []string
 	victimAt time.Time
@@ -106,6 +109,9 @@ func newMonitor() *monitor {
 		cpu:      map[string][]tick{},
 		appRes:   map[string]appRes{},
 		phpProcs: map[string]map[int]time.Time{},
+		phpCPU:   map[string][]tick{},
+		phpRes:   map[string]appRes{},
+		appUp:    map[string]bool{},
 		disks:    map[string][]tick{},
 		open:     map[string]openIncident{},
 		okRuns:   map[string]int{},
@@ -370,6 +376,7 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 				s.Down[i].Off = unitState(st) == "stopped" && !strings.HasPrefix(st["UnitFileState"], "enabled")
 			}
 		}
+		c.noteUnits(now, s.Units, states)
 		s.Apps = c.watchApps(ctx, now, states, ov.Host.Cores)
 		s.PHPSites = c.watchPHP(ctx, now)
 		s.Traffic = c.trafficWatch(ctx)
@@ -498,6 +505,7 @@ func (c *Core) checkHealth(ctx context.Context, store bool) *rpc.HealthResp {
 	m.mu.Unlock()
 	if store {
 		c.storeMetrics(ctx, now, snap, dbConns, redisMem)
+		c.storeWatch(ctx, now)
 	}
 	return resp
 }

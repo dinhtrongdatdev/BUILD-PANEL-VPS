@@ -157,7 +157,7 @@ function where(s: TrafficSuspect): string {
         Không bao giờ chặn{{ data?.never.length ? ` (${num(data.never.length)})` : '' }}
       </BaseButton>
       <BaseButton size="sm" :disabled="!cf" @click="cfOpen = true">
-        <template #icon><AppIcon :name="cf?.conns.some((k) => k.error) ? 'alert' : 'globe'" :size="14" /></template>
+        <template #icon><AppIcon :name="cf?.conns.some((k) => k.error) ? 'alert' : 'cloud'" :size="14" /></template>
         {{ cf?.conns.length ? `Cloudflare: chặn ${num(cf.blocked)} IP` : 'Kết nối Cloudflare' }}
       </BaseButton>
     </template>

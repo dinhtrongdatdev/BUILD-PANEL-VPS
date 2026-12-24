@@ -4,7 +4,7 @@ import 'uplot/dist/uPlot.min.css'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { theme } from '../../state/theme'
 import { byteScale, clock, dateTime, num, rate, shortDate } from '../../utils/format'
-import type { ChartKind, ChartSeries } from './types'
+import type { ChartKind, ChartMark, ChartSeries } from './types'
 
 // Time-series line chart on uPlot. One y axis per chart (series share a unit).
 // Colours come from CSS custom properties, so the chart is rebuilt when the
@@ -18,6 +18,10 @@ const props = defineProps<{
   kind: ChartKind
   label: string
   bars?: boolean
+  /** upright lines at moments something happened */
+  marks?: ChartMark[]
+  /** after each value of a "number" chart: " ms" */
+  unit?: string
 }>()
 
 const HEIGHT = 208
@@ -28,6 +32,17 @@ let plot: uPlot | null = null
 let observer: ResizeObserver | null = null
 
 const hasData = computed(() => props.time.length >= 2)
+/** what happened within a step of the sample under the cursor */
+const nearMarks = computed(() => {
+  const i = hoverIdx.value
+  if (i === null || !props.marks?.length || props.time.length < 2) return ''
+  const near = (props.time[1] - props.time[0]) * Math.max(1, props.time.length / 120)
+  return props.marks
+    .filter((m) => Math.abs(m.t - props.time[Math.min(i, props.time.length - 1)]) <= near)
+    .map((m) => m.label)
+    .slice(0, 2)
+    .join(' · ')
+})
 const shownIdx = computed(() => {
   const last = props.time.length - 1
   return hoverIdx.value !== null && hoverIdx.value <= last ? hoverIdx.value : last
@@ -43,7 +58,7 @@ function formatValue(v: number | null | undefined): string {
     case 'count':
       return num(v)
     default:
-      return num(v, 2)
+      return `${num(v, v >= 100 ? 0 : 2)}${props.unit ?? ''}`
   }
 }
 
@@ -164,6 +179,24 @@ function build(): void {
       }),
     ],
     hooks: {
+      drawClear: [
+        (u) => {
+          const { ctx, bbox } = u
+          for (const m of props.marks ?? []) {
+            const x = Math.round(u.valToPos(m.t, 'x', true))
+            if (x < bbox.left || x > bbox.left + bbox.width) continue
+            ctx.save()
+            ctx.strokeStyle = cssVar(m.color)
+            ctx.lineWidth = Math.max(1, Math.round(uPlot.pxRatio))
+            ctx.setLineDash([4 * uPlot.pxRatio, 3 * uPlot.pxRatio])
+            ctx.beginPath()
+            ctx.moveTo(x, bbox.top)
+            ctx.lineTo(x, bbox.top + bbox.height)
+            ctx.stroke()
+            ctx.restore()
+          }
+        },
+      ],
       setCursor: [
         (u) => {
           const idx = u.cursor.idx
@@ -214,7 +247,7 @@ onMounted(() => {
 })
 
 watch(
-  () => [props.time, props.series] as const,
+  () => [props.time, props.series, props.marks] as const,
   () => {
     if (plot && hasData.value) plot.setData(aligned())
     else build()
@@ -243,6 +276,7 @@ onBeforeUnmount(() => {
         <span class="chart-key-label">{{ s.label }}</span>
         <span class="chart-key-value">{{ hasData ? formatValue(s.data[shownIdx]) : '–' }}</span>
       </span>
+      <span v-if="nearMarks" class="chart-mark">{{ nearMarks }}</span>
     </figcaption>
     <div
       class="chart-plot"
@@ -302,6 +336,16 @@ onBeforeUnmount(() => {
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+}
+/* takes what is left of the line, so nothing moves under the cursor */
+.chart-mark {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--text);
 }
 .chart-plot {
   position: relative;

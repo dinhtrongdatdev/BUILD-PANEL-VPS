@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { api } from '../../api'
 import type { ProjectAction, ProjectStatus } from '../../api/types'
 import AppIcon from '../../components/ui/AppIcon.vue'
@@ -9,15 +9,15 @@ import { ApiError } from '../../api/http'
 import { confirmDialog } from '../../state/confirm'
 import { toast, toastError } from '../../state/toast'
 
-// Start / Stop / Restart for one project. `compact` renders icon-only buttons
-// (a row of the list); otherwise labelled buttons (the detail header).
+// Start / Stop / Restart for one project. `compact` (a row of the list) makes
+// them small and leaves out what cannot be done now.
 const props = defineProps<{ name: string; state: string; compact?: boolean }>()
 const emit = defineEmits<{ done: [status: ProjectStatus] }>()
 
 const ACTIONS: { id: ProjectAction; label: string; icon: IconName; done: string }[] = [
-  { id: 'start', label: 'Chạy', icon: 'play', done: 'Đã khởi chạy' },
+  { id: 'start', label: 'Khởi động', icon: 'play', done: 'Đã khởi động' },
   { id: 'stop', label: 'Dừng', icon: 'stop', done: 'Đã dừng' },
-  { id: 'restart', label: 'Khởi động lại', icon: 'refresh', done: 'Đã khởi động lại' },
+  { id: 'restart', label: 'Khởi động lại', icon: 'restart', done: 'Đã khởi động lại' },
 ]
 
 const busy = ref<ProjectAction | ''>('')
@@ -36,6 +36,8 @@ function can(action: ProjectAction): boolean {
       return true
   }
 }
+
+const shown = computed(() => (props.compact && props.state !== 'no_binary' ? ACTIONS.filter((a) => can(a.id)) : ACTIONS.filter((a) => !props.compact || a.id === 'start')))
 
 function hint(label: string): string {
   return props.state === 'no_binary' ? `${label} (chưa có file chạy hợp lệ)` : label
@@ -88,31 +90,19 @@ Giải phóng port sẽ dừng chương trình đó rồi khởi động ${props
 
 <template>
   <div class="actions" :class="{ 'is-compact': compact }" role="group" :aria-label="`Điều khiển ${name}`">
-    <template v-for="a in ACTIONS" :key="a.id">
-      <button
-        v-if="compact"
-        type="button"
-        class="icon-btn act"
-        :title="hint(a.label)"
-        :aria-label="`${a.label} ${name}`"
-        :aria-busy="busy === a.id || undefined"
-        :disabled="!can(a.id) || (!!busy && busy !== a.id)"
-        @click="run(a)"
-      >
-        <span v-if="busy === a.id" class="spinner" aria-hidden="true" />
-        <AppIcon v-else :name="a.icon" />
-      </button>
-      <BaseButton
-        v-else
-        :title="state === 'no_binary' ? hint(a.label) : undefined"
-        :loading="busy === a.id"
-        :disabled="!can(a.id) || (!!busy && busy !== a.id)"
-        @click="run(a)"
-      >
-        <template #icon><AppIcon :name="a.icon" :size="14" /></template>
-        {{ a.label }}
-      </BaseButton>
-    </template>
+    <BaseButton
+      v-for="a in shown"
+      :key="a.id"
+      :size="compact ? 'sm' : 'md'"
+      :title="state === 'no_binary' ? hint(a.label) : undefined"
+      :aria-label="`${a.label} ${name}`"
+      :loading="busy === a.id"
+      :disabled="!can(a.id) || (!!busy && busy !== a.id)"
+      @click="run(a)"
+    >
+      <template #icon><AppIcon :name="a.icon" :size="14" /></template>
+      {{ a.label }}
+    </BaseButton>
   </div>
 </template>
 

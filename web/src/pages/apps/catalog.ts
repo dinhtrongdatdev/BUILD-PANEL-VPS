@@ -43,7 +43,7 @@ const APPS: Record<string, AppInfo> = {
       'Cài bản MariaDB LTS bạn chọn bên dưới, từ kho chính thức của MariaDB.',
       'Chỉ nghe trên 127.0.0.1: ứng dụng trên VPS kết nối được, bên ngoài thì không.',
       'Tài khoản root chỉ đăng nhập được bằng user root của máy chủ, không dùng mật khẩu.',
-      'Xoá user ẩn danh và database test có sẵn.',
+      'Xóa user ẩn danh và database test có sẵn.',
       'Tự tối ưu bộ nhớ và số kết nối theo RAM, CPU của VPS này.',
     ],
     next: {
@@ -57,7 +57,7 @@ const APPS: Record<string, AppInfo> = {
     description: 'Bộ nhớ đệm / hàng đợi trong RAM',
     icon: 'memory',
     points: [
-      'Cài bản Redis ổn định mới nhất từ kho chính thức packages.redis.io (có kiểm tra khoá ký).',
+      'Cài bản Redis ổn định mới nhất từ kho chính thức packages.redis.io (có kiểm tra khóa ký).',
       'Chỉ nghe trên 127.0.0.1: ứng dụng trên VPS kết nối được, bên ngoài thì không.',
       'Bật mật khẩu ngay từ đầu (panel tự sinh).',
       'Đặt giới hạn bộ nhớ vừa với RAM của VPS.',
@@ -92,7 +92,7 @@ const APPS: Record<string, AppInfo> = {
     description: 'Chạy website PHP, nhiều phiên bản song song (7.4 → mới nhất)',
     icon: 'code',
     points: [
-      'Cài từng phiên bản PHP từ packages.sury.org (kho PHP của người bảo trì PHP cho Debian, có kiểm tra khoá ký).',
+      'Cài từng phiên bản PHP từ packages.sury.org (kho PHP của người bảo trì PHP cho Debian, có kiểm tra khóa ký).',
       'Mỗi website PHP chạy php-fpm riêng bằng user riêng, giới hạn RAM theo VPS, không đọc được file của website khác.',
       'Tối ưu sẵn: OPcache, realpath cache, số tiến trình theo RAM; cache trang tuỳ chọn cho từng website.',
       'Bật/tắt extension (mysqli, gd, imagick, intl, redis…) cho từng phiên bản.',

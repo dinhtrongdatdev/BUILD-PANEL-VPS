@@ -83,7 +83,7 @@ function close(): void {
       <ProjectForm :form="form" :errors="errors" :cores="defaults.cpu_cores" />
     </form>
     <template #footer>
-      <BaseButton :disabled="busy" @click="close">Huỷ</BaseButton>
+      <BaseButton :disabled="busy" @click="close">Hủy</BaseButton>
       <BaseButton type="submit" :form="formId" variant="primary" :loading="busy">Tạo project</BaseButton>
     </template>
   </BaseModal>

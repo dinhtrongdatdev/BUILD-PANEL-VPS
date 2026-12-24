@@ -179,7 +179,7 @@ function revert(): void {
               </dd>
             </div>
             <div>
-              <dt>Số khoá</dt>
+              <dt>Số khóa</dt>
               <dd>{{ num(status.keys) }}</dd>
             </div>
           </dl>
@@ -202,14 +202,14 @@ function revert(): void {
           </label>
           <AlertBox v-if="turningOff" tone="danger">
             Khi tắt, <strong>bất kỳ chương trình nào trên VPS</strong> (kể cả một ứng dụng bị chiếm quyền) đều đọc, ghi
-            và xoá được mọi dữ liệu trong Redis. Chỉ tắt khi bạn hiểu rõ rủi ro.
+            và xóa được mọi dữ liệu trong Redis. Chỉ tắt khi bạn hiểu rõ rủi ro.
           </AlertBox>
 
           <div class="rform-row">
             <FormField
               v-slot="f"
               label="Giới hạn bộ nhớ (MB)"
-              hint="Redis không dùng quá mức này; khi chạm tới, chính sách bên cạnh quyết định khoá nào bị xoá. 0 = không giới hạn (không nên)."
+              hint="Redis không dùng quá mức này; khi chạm tới, chính sách bên cạnh quyết định khóa nào bị xóa. 0 = không giới hạn (không nên)."
             >
               <input
                 :id="f.id"

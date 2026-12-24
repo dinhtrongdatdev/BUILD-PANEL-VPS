@@ -13,3 +13,11 @@ export interface ChartSeries {
  * (connections, failed sign-ins). number: plain values with decimals (load).
  */
 export type ChartKind = 'percent' | 'rate' | 'count' | 'number'
+
+export interface ChartMark {
+  /** Unix seconds */
+  t: number
+  /** CSS custom property, e.g. "--danger" */
+  color: string
+  label: string
+}

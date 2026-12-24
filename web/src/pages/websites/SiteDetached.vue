@@ -36,7 +36,7 @@ async function attach(): Promise<void> {
       <span class="text">
         <strong>{{ main }} đã gỡ khỏi project {{ site.project }}, nhưng website vẫn còn</strong> (gỡ lúc
         {{ dateTime(site.detached_at) }}). Khách vào sẽ thấy thông báo đang bảo trì; SSL và cài đặt được giữ nguyên. Gỡ
-        nhầm thì gắn lại, không dùng nữa thì xoá website.
+        nhầm thì gắn lại, không dùng nữa thì xóa website.
       </span>
       <span class="acts">
         <BaseButton size="sm" variant="primary" :loading="busy" @click="attach">
@@ -48,7 +48,7 @@ async function attach(): Promise<void> {
           :to="{ name: 'website-detail', params: { name: site.name }, hash: '#xoa-website' }"
         >
           <AppIcon name="trash" :size="13" />
-          <span class="btn-label">Xoá website</span>
+          <span class="btn-label">Xóa website</span>
         </RouterLink>
       </span>
     </div>

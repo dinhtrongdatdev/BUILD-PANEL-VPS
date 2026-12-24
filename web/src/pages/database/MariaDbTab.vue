@@ -159,7 +159,7 @@ function onPassword(r: MariaDBPasswordResp): void {
 
 function onDropped(name: string): void {
   dropping.value = null
-  toast.success(`Đã xoá database ${name}`)
+  toast.success(`Đã xóa database ${name}`)
   void reload()
 }
 
@@ -212,16 +212,16 @@ const deletingBackup = ref('')
 async function deleteBackup(b: MariaDBBackup): Promise<void> {
   if (deletingBackup.value) return
   const ok = await confirmDialog({
-    title: 'Xoá bản sao lưu?',
-    message: `Bản sao lưu ${b.id} (${b.database}, ${dateTime(b.time)}) sẽ bị xoá vĩnh viễn.`,
-    confirmText: 'Xoá',
+    title: 'Xóa bản sao lưu?',
+    message: `Bản sao lưu ${b.id} (${b.database}, ${dateTime(b.time)}) sẽ bị xóa vĩnh viễn.`,
+    confirmText: 'Xóa',
     danger: true,
   })
   if (!ok) return
   deletingBackup.value = b.id
   try {
     await api.mariadbBackupDelete(b.id)
-    toast.success('Đã xoá bản sao lưu')
+    toast.success('Đã xóa bản sao lưu')
     if (backups.value) backups.value = { ...backups.value, backups: backups.value.backups.filter((x) => x.id !== b.id) }
   } catch (e) {
     toastError(e)
@@ -304,23 +304,23 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
           Tạo database cho ứng dụng: panel tạo kèm một user chỉ có quyền trên database đó và cho bạn chuỗi kết nối.
         </EmptyState>
         <div v-else class="table-wrap">
-          <table class="table dbtable">
-            <thead>
-              <tr>
-                <th scope="col">Tên</th>
-                <th scope="col" class="is-num">Dung lượng</th>
-                <th scope="col" class="is-num">Bảng</th>
-                <th scope="col">User</th>
-                <th v-if="oneToOne" scope="col">Mật khẩu</th>
-                <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+          <table role="table" class="table folds dbtable">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Tên</th>
+                <th role="columnheader" scope="col" class="is-num">Dung lượng</th>
+                <th role="columnheader" scope="col" class="is-num">Bảng</th>
+                <th role="columnheader" scope="col">User</th>
+                <th role="columnheader" v-if="oneToOne" scope="col">Mật khẩu</th>
+                <th role="columnheader" scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
               </tr>
             </thead>
-            <tbody>
-              <tr v-for="d in databases" :key="d.name">
-                <td class="is-mono is-strong">{{ d.name }}</td>
-                <td class="is-num is-nowrap">{{ bytes(d.bytes) }}</td>
-                <td class="is-num">{{ num(d.tables) }}</td>
-                <td>
+            <tbody role="rowgroup">
+              <tr role="row" v-for="d in databases" :key="d.name">
+                <td role="cell" class="is-mono is-strong">{{ d.name }}</td>
+                <td role="cell" class="is-num is-nowrap" data-label="Dung lượng">{{ bytes(d.bytes) }}</td>
+                <td role="cell" class="is-num" data-label="Bảng">{{ num(d.tables) }}</td>
+                <td role="cell" data-label="User">
                   <span v-if="d.users.length === 0" class="is-muted">–</span>
                   <span v-for="u in d.users" :key="u" class="dbuser">
                     <code>{{ u }}</code>
@@ -335,7 +335,7 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
                     </button>
                   </span>
                 </td>
-                <td v-if="oneToOne" class="pwcell">
+                <td role="cell" v-if="oneToOne" class="pwcell" data-label="Mật khẩu">
                   <span v-if="d.users.length === 0" class="is-muted">–</span>
                   <DbUserPassword
                     v-else
@@ -345,30 +345,20 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
                     @change="passwordFor = d.users[0]"
                   />
                 </td>
-                <td class="is-action">
+                <td role="cell" class="is-action">
                   <div class="row-acts">
                     <BaseButton size="sm" :loading="backingUp === d.name" :disabled="backingUp !== null && backingUp !== d.name" @click="backup(d.name)">
                       <template #icon><AppIcon name="archive" :size="14" /></template>
                       Sao lưu
                     </BaseButton>
-                    <button
-                      type="button"
-                      class="icon-btn icon-btn-sm"
-                      :title="`Nhập file .sql vào ${d.name}`"
-                      :aria-label="`Nhập file .sql vào ${d.name}`"
-                      @click="importInto = d.name"
-                    >
-                      <AppIcon name="upload" :size="15" />
-                    </button>
-                    <button
-                      type="button"
-                      class="icon-btn icon-btn-sm is-danger"
-                      :title="`Xoá database ${d.name}`"
-                      :aria-label="`Xoá database ${d.name}`"
-                      @click="dropping = d"
-                    >
-                      <AppIcon name="trash" :size="15" />
-                    </button>
+                    <BaseButton size="sm" :aria-label="`Nạp file SQL vào ${d.name}`" @click="importInto = d.name">
+                      <template #icon><AppIcon name="upload" :size="14" /></template>
+                      Nạp file SQL
+                    </BaseButton>
+                    <BaseButton size="sm" variant="ghost" :aria-label="`Xóa database ${d.name}`" @click="dropping = d">
+                      <template #icon><AppIcon name="trash" :size="14" /></template>
+                      Xóa
+                    </BaseButton>
                   </div>
                 </td>
               </tr>
@@ -381,27 +371,27 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
       <BaseCard
         v-if="listedUsers.length > 0"
         :title="oneToOne ? 'User chưa gán database' : 'User'"
-        subtitle="Mật khẩu được panel lưu mã hoá. Mỗi lần xem hoặc sao chép đều được ghi vào nhật ký."
+        subtitle="Mật khẩu được panel lưu mã hóa. Mỗi lần xem hoặc sao chép đều được ghi vào nhật ký."
         flush
       >
         <div class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th scope="col">User</th>
-                <th scope="col">Database</th>
-                <th scope="col">Mật khẩu</th>
-                <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+          <table role="table" class="table folds">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">User</th>
+                <th role="columnheader" scope="col">Database</th>
+                <th role="columnheader" scope="col">Mật khẩu</th>
+                <th role="columnheader" scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
               </tr>
             </thead>
-            <tbody>
-              <tr v-for="u in listedUsers" :key="u.name">
-                <td class="is-mono is-strong">{{ u.name }}</td>
-                <td>
+            <tbody role="rowgroup">
+              <tr role="row" v-for="u in listedUsers" :key="u.name">
+                <td role="cell" class="is-mono is-strong">{{ u.name }}</td>
+                <td role="cell" data-label="Database">
                   <span v-if="u.databases.length === 0" class="is-muted">–</span>
                   <code v-for="d in u.databases" :key="d" class="dbname">{{ d }}</code>
                 </td>
-                <td class="pwcell">
+                <td role="cell" class="pwcell" data-label="Mật khẩu">
                   <DbUserPassword
                     :key="`${u.name}:${pwGen}`"
                     :user="u.name"
@@ -409,7 +399,7 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
                     @change="passwordFor = u.name"
                   />
                 </td>
-                <td class="is-action">
+                <td role="cell" class="is-action">
                   <BaseButton size="sm" @click="passwordFor = u.name">
                     <template #icon><AppIcon name="key" :size="14" /></template>
                     Đổi mật khẩu
@@ -447,52 +437,41 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
           Bản sao lưu tự động đầu tiên sẽ có sau 03:00. Có thể bấm “Sao lưu” ở một database để sao lưu ngay.
         </EmptyState>
         <div v-else class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th scope="col">Database</th>
-                <th scope="col">Thời điểm</th>
-                <th scope="col" class="is-num">Dung lượng</th>
-                <th scope="col"><span class="sr-only">Loại</span></th>
-                <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+          <table role="table" class="table folds">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Database</th>
+                <th role="columnheader" scope="col">Thời điểm</th>
+                <th role="columnheader" scope="col" class="is-num">Dung lượng</th>
+                <th role="columnheader" scope="col"><span class="sr-only">Loại</span></th>
+                <th role="columnheader" scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
               </tr>
             </thead>
-            <tbody>
-              <tr v-for="b in backups.backups" :key="b.id">
-                <td>
+            <tbody role="rowgroup">
+              <tr role="row" v-for="b in backups.backups" :key="b.id">
+                <td role="cell">
                   <span class="is-mono is-strong">{{ b.database }}</span>
                   <span class="cell-sub is-mono">{{ b.id }}</span>
                 </td>
-                <td class="is-nowrap">{{ dateTime(b.time) }}</td>
-                <td class="is-num is-nowrap">{{ bytes(b.bytes) }}</td>
-                <td>
+                <td role="cell" class="is-nowrap" data-label="Thời điểm">{{ dateTime(b.time) }}</td>
+                <td role="cell" class="is-num is-nowrap" data-label="Dung lượng">{{ bytes(b.bytes) }}</td>
+                <td role="cell">
                   <BaseBadge v-if="b.auto">Tự động</BaseBadge>
                 </td>
-                <td class="is-action">
+                <td role="cell" class="is-action">
                   <div class="row-acts">
-                    <a
-                      class="icon-btn icon-btn-sm"
-                      :href="api.mariadbBackupUrl(b.id)"
-                      download
-                      :title="`Tải xuống ${b.id}`"
-                      :aria-label="`Tải xuống ${b.id}`"
-                    >
-                      <AppIcon name="download" :size="15" />
+                    <a class="btn btn-secondary btn-sm" :href="api.mariadbBackupUrl(b.id)" download :aria-label="`Tải về ${b.id}`">
+                      <AppIcon name="download" :size="14" />
+                      <span class="btn-label">Tải về</span>
                     </a>
                     <BaseButton size="sm" @click="restoring = b">
                       <template #icon><AppIcon name="restore" :size="14" /></template>
                       Khôi phục
                     </BaseButton>
-                    <button
-                      type="button"
-                      class="icon-btn icon-btn-sm is-danger"
-                      :title="`Xoá bản sao lưu ${b.id}`"
-                      :aria-label="`Xoá bản sao lưu ${b.id}`"
-                      :disabled="deletingBackup === b.id"
-                      @click="deleteBackup(b)"
-                    >
-                      <AppIcon name="trash" :size="15" />
-                    </button>
+                    <BaseButton size="sm" variant="ghost" :aria-label="`Xóa bản sao lưu ${b.id}`" :loading="deletingBackup === b.id" @click="deleteBackup(b)">
+                      <template #icon><AppIcon name="trash" :size="14" /></template>
+                      Xóa
+                    </BaseButton>
                   </div>
                 </td>
               </tr>
@@ -627,11 +606,7 @@ async function deleteBackup(b: MariaDBBackup): Promise<void> {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 4px;
-}
-.icon-btn.is-danger:hover:not(:disabled) {
-  background: var(--danger-soft);
-  color: var(--danger);
+  gap: 6px;
 }
 .is-mono {
   font-family: var(--font-mono);

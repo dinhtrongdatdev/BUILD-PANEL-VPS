@@ -220,7 +220,7 @@ async function guarded<T>(attempt: () => Promise<T>, opts: RequestOptions): Prom
       if (e.status === 403 && e.code === 'elevation_required' && !opts.skipElevation && !retried) {
         retried = true
         if (await elevate()) continue
-        const cancelled = new ApiError(403, 'elevation_cancelled', 'Đã huỷ xác nhận 2FA')
+        const cancelled = new ApiError(403, 'elevation_cancelled', 'Đã hủy xác nhận 2FA')
         cancelled.silent = true
         throw cancelled
       }

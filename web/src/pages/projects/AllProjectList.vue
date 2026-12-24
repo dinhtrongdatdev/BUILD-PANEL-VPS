@@ -92,7 +92,7 @@ function detail(p: Project): RouteLocationRaw {
 
 type StateFilter = '' | 'up' | 'failed' | 'stopped' | 'waiting'
 const STATES: { id: StateFilter; label: string }[] = [
-  { id: '', label: 'Mọi trạng thái' },
+  { id: '', label: 'Tất cả' },
   { id: 'up', label: 'Đang chạy' },
   { id: 'failed', label: 'Lỗi' },
   { id: 'stopped', label: 'Đã dừng' },
@@ -120,17 +120,8 @@ function setQuery(key: string, value: string): void {
   void router.replace({ query: { ...route.query, [key]: value || undefined } })
 }
 
-const counts = computed(() => {
-  const c: Record<string, number> = { '': 0 }
-  for (const p of projects.value ?? []) {
-    c[''] = (c[''] ?? 0) + 1
-    c[kindOf(p)] = (c[kindOf(p)] ?? 0) + 1
-  }
-  return c
-})
-
 const summary = computed(() => {
-  const s = { up: 0, failed: 0, stopped: 0, waiting: 0 }
+  const s: Record<Exclude<StateFilter, ''>, number> = { up: 0, failed: 0, stopped: 0, waiting: 0 }
   for (const p of projects.value ?? []) {
     const g = stateGroup(p)
     if (g) s[g]++
@@ -188,10 +179,6 @@ function create(tab: string): void {
 <template>
   <div>
     <div class="tab-head">
-      <p class="tab-desc">
-        Mọi project trên VPS, dù chạy bằng Go, Python, Node.js hay lệnh riêng. Bấm vào một project để quản lý; các tab bên
-        cạnh chỉ hiện từng loại.
-      </p>
       <div class="tab-actions">
         <span v-if="stale" class="stale" role="status">
           <span class="stale-dot" aria-hidden="true" />
@@ -225,21 +212,18 @@ function create(tab: string): void {
 
     <section v-else class="card" aria-label="Tất cả project">
       <div class="bar">
-        <div class="seg" role="radiogroup" aria-label="Loại project">
-          <button type="button" class="seg-btn" role="radio" :aria-checked="!kind" :aria-pressed="!kind" @click="setQuery('kind', '')">
-            Tất cả <span class="count">{{ num(counts[''] ?? 0) }}</span>
-          </button>
-          <template v-for="k in KINDS" :key="k.id">
-            <button v-if="counts[k.id]" type="button" class="seg-btn" role="radio" :aria-checked="kind === k.id"
-              :aria-pressed="kind === k.id" @click="setQuery('kind', k.id)">
-              {{ k.label }} <span class="count">{{ num(counts[k.id]) }}</span>
+        <div class="seg" role="radiogroup" aria-label="Trạng thái">
+          <template v-for="s in STATES" :key="s.id">
+            <button v-if="!s.id || summary[s.id] || state === s.id" type="button" class="seg-btn" role="radio" :aria-checked="state === s.id"
+              :aria-pressed="state === s.id" @click="setQuery('state', s.id)">
+              {{ s.label }} <span class="count" :class="{ bad: s.id === 'failed' }">{{ num(s.id ? summary[s.id] : (projects?.length ?? 0)) }}</span>
             </button>
           </template>
         </div>
-        <label class="sr-only" for="proj-state">Trạng thái</label>
-        <select id="proj-state" class="input pick" :value="state" @change="setQuery('state', ($event.target as HTMLSelectElement).value)">
-          <option v-for="s in STATES" :key="s.id" :value="s.id">{{ s.label }}</option>
-        </select>
+        <button v-if="kind" type="button" class="btn btn-secondary btn-sm" :aria-label="`Bỏ lọc loại ${kindLabel(kind)}`" @click="setQuery('kind', '')">
+          <span class="btn-label">Loại: {{ kindLabel(kind) }}</span>
+          <AppIcon name="close" :size="13" />
+        </button>
         <label class="sr-only" for="proj-q">Tìm project</label>
         <input id="proj-q" class="input search" type="search" placeholder="Tìm tên, thư mục, port, tên miền…" :value="query"
           @input="setQuery('q', ($event.target as HTMLInputElement).value)" />
@@ -251,12 +235,6 @@ function create(tab: string): void {
           <option value="port">Theo port</option>
         </select>
       </div>
-      <p v-if="projects" class="summary">
-        <button type="button" class="link" @click="setQuery('state', 'up')">{{ num(summary.up) }} đang chạy</button>
-        <template v-if="summary.failed"> · <button type="button" class="link bad" @click="setQuery('state', 'failed')">{{ num(summary.failed) }} lỗi</button></template>
-        <template v-if="summary.waiting"> · <button type="button" class="link" @click="setQuery('state', 'waiting')">{{ num(summary.waiting) }} chưa chạy được</button></template>
-        <template v-if="summary.stopped"> · <button type="button" class="link" @click="setQuery('state', 'stopped')">{{ num(summary.stopped) }} đã dừng</button></template>
-      </p>
 
       <div class="table-wrap">
         <table class="table">
@@ -332,16 +310,9 @@ function create(tab: string): void {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 10px 16px;
   margin-bottom: 14px;
-}
-.tab-desc {
-  flex: 1 1 360px;
-  max-width: 72ch;
-  margin: 0;
-  font-size: var(--fs-sm);
-  color: var(--text-2);
 }
 .tab-actions {
   display: flex;
@@ -354,7 +325,7 @@ function create(tab: string): void {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  padding: 12px 14px 0;
+  padding: 12px 14px;
 }
 .count {
   margin-left: 4px;
@@ -368,12 +339,7 @@ function create(tab: string): void {
 .pick {
   width: auto;
 }
-.summary {
-  margin: 10px 14px;
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-}
-.summary .bad {
+.count.bad {
   color: var(--danger);
 }
 .name {

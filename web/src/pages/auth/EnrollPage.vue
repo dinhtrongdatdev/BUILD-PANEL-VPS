@@ -48,8 +48,8 @@ onMounted(start)
 
 async function copySecret(): Promise<void> {
   if (!enroll.value) return
-  if (await copyText(enroll.value.secret)) toast.success('Đã sao chép khoá bí mật')
-  else toast.error('Không sao chép được, hãy chép tay khoá này')
+  if (await copyText(enroll.value.secret)) toast.success('Đã sao chép khóa bí mật')
+  else toast.error('Không sao chép được, hãy chép tay khóa này')
 }
 
 async function confirm(): Promise<void> {
@@ -131,7 +131,7 @@ async function backToLogin(): Promise<void> {
           <SkeletonBlock v-else width="184px" height="184px" />
         </div>
         <dl class="enroll-info">
-          <dt>Không quét được? Nhập khoá thủ công</dt>
+          <dt>Không quét được? Nhập khóa thủ công</dt>
           <dd>
             <template v-if="enroll">
               <code class="secret">{{ groupBy4(enroll.secret) }}</code>

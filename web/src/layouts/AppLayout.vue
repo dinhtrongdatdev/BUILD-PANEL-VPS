@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import QuickSearch from '../components/QuickSearch.vue'
 import ThemeToggle from '../components/ThemeToggle.vue'
 import UserMenu from '../components/UserMenu.vue'
 import AppIcon from '../components/ui/AppIcon.vue'
@@ -22,7 +23,7 @@ const hostname = computed(() => session.user?.hostname || window.location.hostna
 const version = computed(() => session.user?.version ?? '')
 
 // Keeps the health summary polled (once a minute, tab visible) for the
-// "Giám sát" badge; the dashboard and the health page read the same copy.
+// "Sự cố" badge; the overview and the incidents page read the same copy.
 useHealth()
 
 const badges = computed(() => {
@@ -40,12 +41,15 @@ const menuAlert = computed(() => {
   return null
 })
 
-// Not RouterLink's own "active" class: the home entry has an empty child path,
-// which vue-router treats as active on every sibling route.
+// Not RouterLink's own "active" class: that goes by the path, and one module's
+// path may start with another's (/health and /health/traffic).
 function isActive(item: NavItem): boolean {
-  const base = `/${item.path}`
-  return item.path === '' ? route.path === '/' : route.path === base || route.path.startsWith(`${base}/`)
+  return route.name === item.name || !!item.subPages?.some((s) => s.name === route.name)
 }
+
+// ---- Tìm nhanh ----
+const searching = ref(false)
+const mac = /Mac|iPhone|iPad/.test(navigator.platform)
 
 async function openDrawer(): Promise<void> {
   drawerOpen.value = true
@@ -63,6 +67,12 @@ function closeDrawer(returnFocus = false): void {
 
 function onKeydown(e: KeyboardEvent): void {
   if (e.key === 'Escape' && drawerOpen.value) closeDrawer(true)
+  // the terminal and the editors keep their own Ctrl+K
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && !e.defaultPrevented) {
+    if ((e.target as HTMLElement | null)?.closest?.('.xterm, .cm-editor') || document.querySelector('.modal-backdrop')) return
+    e.preventDefault()
+    searching.value = true
+  }
 }
 
 // Pushing the open drawer back to the left closes it, as in phone apps.
@@ -228,7 +238,21 @@ onBeforeUnmount(() => {
           <AppIcon name="server" />
           <span class="topbar-hostname">{{ hostname }}</span>
         </div>
+        <button type="button" class="quick" aria-label="Tìm nhanh" :aria-keyshortcuts="mac ? 'Meta+K' : 'Control+K'" @click="searching = true">
+          <AppIcon name="search" :size="16" />
+          <span class="quick-text">Tìm website, project, trang…</span>
+          <kbd class="quick-key">{{ mac ? '⌘K' : 'Ctrl K' }}</kbd>
+        </button>
         <div class="topbar-tools">
+          <RouterLink
+            class="icon-btn bell"
+            :to="{ name: 'health' }"
+            :aria-label="badges.health ? `Sự cố: ${badges.health.label}` : 'Sự cố: không có'"
+            :title="badges.health?.label ?? 'Không có sự cố'"
+          >
+            <AppIcon name="bell" :size="18" />
+            <span v-if="badges.health" class="menu-alert" :class="`is-${badges.health.tone}`" aria-hidden="true" />
+          </RouterLink>
           <ThemeToggle />
           <UserMenu />
         </div>
@@ -237,5 +261,6 @@ onBeforeUnmount(() => {
         <RouterView />
       </main>
     </div>
+    <QuickSearch :open="searching" @close="searching = false" />
   </div>
 </template>

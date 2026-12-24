@@ -22,7 +22,7 @@ const dsn = computed(() => {
   <BaseModal :open="!!creds" :title="creds?.title ?? ''" size="md" :close-on-backdrop="false" @close="emit('close')">
     <template v-if="creds">
       <AlertBox v-if="creds.user" tone="info">
-        Panel đã lưu mật khẩu (mã hoá). Bạn xem lại hoặc sao chép nó bất cứ lúc nào ở bảng User bên dưới.
+        Panel đã lưu mật khẩu (mã hóa). Bạn xem lại hoặc sao chép nó bất cứ lúc nào ở bảng User bên dưới.
       </AlertBox>
       <AlertBox v-else tone="info">
         Database được tạo không kèm user. Hãy cấp quyền cho một user có sẵn hoặc tạo lại kèm user.

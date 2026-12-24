@@ -84,7 +84,7 @@ async function retry(d: CustomDomain): Promise<void> {
 async function remove(d: CustomDomain): Promise<void> {
   const ok = await confirmDialog({
     title: 'Gỡ tên miền khách',
-    message: `Gỡ ${d.domain} khỏi website ${props.site.name}? Tên miền ngừng được phục vụ ngay và chứng chỉ của nó bị xoá. Ứng dụng SaaS có thể thêm lại qua API.`,
+    message: `Gỡ ${d.domain} khỏi website ${props.site.name}? Tên miền ngừng được phục vụ ngay và chứng chỉ của nó bị xóa. Ứng dụng SaaS có thể thêm lại qua API.`,
     confirmText: 'Gỡ tên miền',
     danger: true,
   })
@@ -163,7 +163,7 @@ async function add(): Promise<void> {
     </EmptyState>
     <EmptyState v-else-if="domains && domains.length === 0" icon="globe" title="Chưa có tên miền khách nào">
       Ứng dụng SaaS thêm tên miền của khách bằng API token (tạo trong
-      <RouterLink :to="{ name: 'settings', query: { tab: 'api' } }">Cài đặt → API</RouterLink>). Panel phục vụ tên miền
+      <RouterLink :to="{ name: 'settings', query: { tab: 'api' } }">Cài đặt → API cho ứng dụng</RouterLink>). Panel phục vụ tên miền
       ngay và tự xin chứng chỉ Let's Encrypt.
     </EmptyState>
     <template v-else>
@@ -176,25 +176,25 @@ async function add(): Promise<void> {
         <span v-if="pending" class="spinner-inline" aria-hidden="true" />
       </p>
       <div class="table-wrap">
-        <table class="table">
-          <thead>
-            <tr>
-              <th scope="col">Tên miền</th>
-              <th scope="col">SSL</th>
-              <th scope="col">Hết hạn</th>
-              <th scope="col">Thêm bởi</th>
-              <th scope="col" class="is-action">
+        <table role="table" class="table folds">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" scope="col">Tên miền</th>
+              <th role="columnheader" scope="col">SSL</th>
+              <th role="columnheader" scope="col">Hết hạn</th>
+              <th role="columnheader" scope="col">Thêm bởi</th>
+              <th role="columnheader" scope="col" class="is-action">
                 <span class="sr-only">Thao tác</span>
               </th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             <template v-if="domains">
-              <tr v-for="d in shown" :key="d.domain">
-                <td class="is-strong is-mono name">
+              <tr role="row" v-for="d in shown" :key="d.domain">
+                <td role="cell" class="is-strong is-mono name">
                   <a :href="`https://${d.domain}`" target="_blank" rel="noopener noreferrer">{{ d.domain }}</a>
                 </td>
-                <td>
+                <td role="cell" data-label="SSL">
                   <BaseBadge :tone="sslOf(d).tone">{{ sslOf(d).label }}</BaseBadge>
                   <BaseBadge v-if="d.test" tone="warn">CA thử nghiệm</BaseBadge>
                   <span v-if="d.error" class="cell-sub err" :title="d.error">{{ d.error }}</span>
@@ -202,15 +202,15 @@ async function add(): Promise<void> {
                     Thử lúc {{ timeAgo(d.last_try, now) }}
                   </span>
                 </td>
-                <td class="is-nowrap is-num-left">
+                <td role="cell" class="is-nowrap is-num-left" data-label="Hết hạn">
                   <template v-if="d.expires_at">{{ dateOnly(d.expires_at) }}</template>
                   <span v-else class="muted">—</span>
                 </td>
-                <td class="is-nowrap">
+                <td role="cell" class="is-nowrap" data-label="Thêm bởi">
                   {{ addedBy(d) }}
                   <span class="cell-sub" :title="dateTime(d.created_at)">{{ timeAgo(d.created_at, now) }}</span>
                 </td>
-                <td class="is-action">
+                <td role="cell" class="is-action">
                   <div class="actions">
                     <BaseButton
                       v-if="d.ssl !== 'pending' || !d.job || d.job.state !== 'running'"
@@ -228,8 +228,8 @@ async function add(): Promise<void> {
                   </div>
                 </td>
               </tr>
-              <tr v-if="shown.length === 0">
-                <td colspan="5" class="muted">Không có tên miền nào khớp “{{ query }}”.</td>
+              <tr role="row" v-if="shown.length === 0">
+                <td role="cell" colspan="5" class="muted">Không có tên miền nào khớp “{{ query }}”.</td>
               </tr>
             </template>
             <SkeletonRows v-else :cols="5" :rows="3" />
@@ -261,7 +261,7 @@ async function add(): Promise<void> {
       <AlertBox tone="info">Ứng dụng thường thêm tên miền qua API; thêm tay dùng khi cần thử hoặc sửa nhanh.</AlertBox>
     </form>
     <template #footer>
-      <BaseButton :disabled="adding" @click="addOpen = false">Huỷ</BaseButton>
+      <BaseButton :disabled="adding" @click="addOpen = false">Hủy</BaseButton>
       <BaseButton type="submit" :form="formId" variant="primary" :loading="adding">
         <template #icon><AppIcon name="plus" :size="14" /></template>
         Thêm tên miền

@@ -332,7 +332,7 @@ onBeforeUnmount(() => {
               </span>
             </p>
             <BaseButton variant="primary" size="sm" @click="emit('reboot')">
-              <template #icon><AppIcon name="restore" :size="14" /></template>
+              <template #icon><AppIcon name="restart" :size="14" /></template>
               Khởi động lại VPS…
             </BaseButton>
           </div>

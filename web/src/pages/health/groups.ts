@@ -2,6 +2,7 @@
 // tasks, …) in one row: with 100 websites a page stays a page.
 
 import type { HealthCheck } from '../../api/types'
+import { found } from '../../utils/search'
 
 export interface ProblemGroup {
   id: string
@@ -22,15 +23,6 @@ export function groupProblems(checks: HealthCheck[]): ProblemGroup[] {
   return [...by.values()]
 }
 
-/** "Tiếng Việt" is found by "tieng viet". */
-const plain = (s: string): string =>
-  s
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/gi, 'd')
-    .toLowerCase()
-
 export function matches(c: HealthCheck, query: string): boolean {
-  const q = plain(query.trim())
-  return !q || plain(`${c.where} ${c.title} ${c.value}`).includes(q)
+  return found(`${c.where} ${c.title} ${c.value}`, query.trim())
 }

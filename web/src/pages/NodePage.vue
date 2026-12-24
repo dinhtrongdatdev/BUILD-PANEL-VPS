@@ -142,21 +142,21 @@ function onFinished(j: Job): void {
 
       <BaseCard title="Đã cài" flush>
         <div class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th scope="col">Phiên bản</th>
-                <th scope="col">Project đang dùng</th>
-                <th scope="col">Cập nhật</th>
-                <th scope="col">Terminal</th>
-                <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+          <table role="table" class="table folds">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Phiên bản</th>
+                <th role="columnheader" scope="col">Project đang dùng</th>
+                <th role="columnheader" scope="col">Cập nhật</th>
+                <th role="columnheader" scope="col">Terminal</th>
+                <th role="columnheader" scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               <template v-if="info">
-                <tr v-for="v in info.installed" :key="v.major">
-                  <td class="is-strong">Node.js {{ v.version }}</td>
-                  <td>
+                <tr role="row" v-for="v in info.installed" :key="v.major">
+                  <td role="cell" class="is-strong">Node.js {{ v.version }}</td>
+                  <td role="cell" data-label="Project đang dùng">
                     <template v-if="v.projects.length">
                       <template v-for="(p, i) in v.projects" :key="p">
                         <RouterLink :to="{ name: 'node-project-detail', params: { name: p } }">{{ p }}</RouterLink>
@@ -165,14 +165,14 @@ function onFinished(j: Job): void {
                     </template>
                     <span v-else class="muted">–</span>
                   </td>
-                  <td>
+                  <td role="cell" data-label="Cập nhật">
                     <BaseButton v-if="v.upgrade" size="sm" :loading="busy === `up-${v.major}`" :disabled="running || !!busy"
                       @click="start(`up-${v.major}`, () => api.upgradeNode(v.major))">
                       Lên {{ v.upgrade }}
                     </BaseButton>
                     <span v-else class="muted">Mới nhất</span>
                   </td>
-                  <td>
+                  <td role="cell" data-label="Terminal">
                     <BaseBadge v-if="info.default === v.major" tone="ok">Đang dùng</BaseBadge>
                     <BaseButton v-else size="sm" :loading="busy === `def-${v.major}`" :disabled="!!busy || info.foreign"
                       :title="info.foreign ? 'Máy đã có node cài theo cách khác' : 'node, npm, npx trong Terminal và SSH chạy bản này'"
@@ -180,15 +180,15 @@ function onFinished(j: Job): void {
                       Dùng trong Terminal
                     </BaseButton>
                   </td>
-                  <td class="is-action">
+                  <td role="cell" class="is-action">
                     <BaseButton size="sm" variant="ghost" :disabled="running || !!busy || v.projects.length > 0"
                       :title="v.projects.length ? 'Đang có project dùng bản này' : undefined" @click="uninstall(v)">
                       Gỡ<span class="sr-only"> Node.js {{ v.major }}</span>
                     </BaseButton>
                   </td>
                 </tr>
-                <tr v-if="!info.installed.length">
-                  <td colspan="5" class="muted">Chưa cài bản nào.</td>
+                <tr role="row" v-if="!info.installed.length">
+                  <td role="cell" colspan="5" class="muted">Chưa cài bản nào.</td>
                 </tr>
               </template>
               <SkeletonRows v-else :cols="5" :rows="2" />

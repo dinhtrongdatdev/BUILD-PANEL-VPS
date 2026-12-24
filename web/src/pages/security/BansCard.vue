@@ -197,30 +197,30 @@ defineExpose({ load })
 
       <template v-else>
         <div class="table-wrap" :class="{ 'is-refreshing': loading && !!data }" :aria-busy="loading">
-          <table class="table">
-            <thead>
-              <tr>
-                <th scope="col">Địa chỉ IP</th>
-                <th scope="col">Lý do</th>
-                <th scope="col">Hết hạn</th>
-                <th scope="col" class="is-num">Số lần</th>
-                <th scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
+          <table role="table" class="table folds">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Địa chỉ IP</th>
+                <th role="columnheader" scope="col">Lý do</th>
+                <th role="columnheader" scope="col">Hết hạn</th>
+                <th role="columnheader" scope="col" class="is-num">Số lần</th>
+                <th role="columnheader" scope="col" class="is-action"><span class="sr-only">Thao tác</span></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               <template v-if="data">
-                <tr v-for="b in rows" :key="b.ip">
-                  <td class="is-mono is-strong">{{ b.ip }}</td>
-                  <td>{{ b.reason || '–' }}</td>
-                  <td>
+                <tr role="row" v-for="b in rows" :key="b.ip">
+                  <td role="cell" class="is-mono is-strong">{{ b.ip }}</td>
+                  <td role="cell" data-label="Lý do">{{ b.reason || '–' }}</td>
+                  <td role="cell" data-label="Hết hạn">
                     <template v-if="b.until > 0">
                       {{ dateTime(b.until) }}
                       <span class="cell-sub">{{ timeLeft(b.until, now) }}</span>
                     </template>
                     <template v-else>Vĩnh viễn</template>
                   </td>
-                  <td class="is-num">{{ b.count }}</td>
-                  <td class="is-action">
+                  <td role="cell" class="is-num" data-label="Số lần">{{ b.count }}</td>
+                  <td role="cell" class="is-action">
                     <BaseButton
                       size="sm"
                       :loading="unbanning === b.ip"

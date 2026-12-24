@@ -11,7 +11,7 @@ import type { IconName } from '../../components/ui/icons'
 import { dateTime, num, timeAgo } from '../../utils/format'
 import BanManyDialog from '../security/BanManyDialog.vue'
 
-// The body of "Giám sát", tab "Tấn công 24h": who is guessing passwords or probing,
+// The body of "Lưu lượng", tab "Tấn công 24h": who is guessing passwords or probing,
 // and whether the firewall is keeping up — a card of counts, then the busiest
 // addresses. An address can be banned from here; its detail, the full list and
 // unbanning live on "Bảo mật", tab "Tấn công".
@@ -77,32 +77,32 @@ const stats = computed<{ label: string; icon: IconName; value: number; sub?: str
       </template>
 
       <div v-if="attacks.top.length" class="table-wrap">
-        <table class="table">
-          <thead>
-            <tr>
-              <th scope="col">Địa chỉ IP</th>
-              <th scope="col" class="is-num">Panel</th>
-              <th scope="col" class="is-num">SSH</th>
-              <th scope="col" class="is-num">Dò đường dẫn</th>
-              <th scope="col">Lần cuối</th>
-              <th scope="col" class="is-action">Trạng thái</th>
+        <table role="table" class="table folds">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" scope="col">Địa chỉ IP</th>
+              <th role="columnheader" scope="col" class="is-num">Panel</th>
+              <th role="columnheader" scope="col" class="is-num">SSH</th>
+              <th role="columnheader" scope="col" class="is-num">Dò đường dẫn</th>
+              <th role="columnheader" scope="col">Lần cuối</th>
+              <th role="columnheader" scope="col" class="is-action">Trạng thái</th>
             </tr>
           </thead>
-          <tbody>
-            <tr v-for="a in attacks.top" :key="a.ip">
-              <td class="is-mono is-strong">
+          <tbody role="rowgroup">
+            <tr role="row" v-for="a in attacks.top" :key="a.ip">
+              <td role="cell" class="is-mono is-strong">
                 <RouterLink class="ip-link" :to="securityRoute(a.ip)" :title="`Xem chi tiết ${a.ip}`">
                   {{ a.ip }}
                 </RouterLink>
               </td>
-              <td class="is-num">{{ num(a.panel) }}</td>
-              <td class="is-num">{{ num(a.ssh) }}</td>
-              <td class="is-num">{{ num(a.probes) }}</td>
-              <td class="is-nowrap">
+              <td role="cell" class="is-num" data-label="Panel">{{ num(a.panel) }}</td>
+              <td role="cell" class="is-num" data-label="SSH">{{ num(a.ssh) }}</td>
+              <td role="cell" class="is-num" data-label="Dò đường dẫn">{{ num(a.probes) }}</td>
+              <td role="cell" class="is-nowrap" data-label="Lần cuối">
                 {{ timeAgo(Math.min(a.last_seen, now), now) }}
                 <span class="cell-sub">{{ dateTime(a.last_seen) }}</span>
               </td>
-              <td class="is-action">
+              <td role="cell" class="is-action">
                 <BaseBadge v-if="a.banned" tone="danger">
                   <AppIcon name="ban" :size="13" />
                   Đang chặn
