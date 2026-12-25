@@ -664,6 +664,19 @@ export interface TuningPlan {
   }
 }
 
+/** The swap of the VPS and, when it has none, what can be created. */
+export interface SwapStatus {
+  total_mb: number
+  mem_mb: number
+  /** free disk space */
+  free_mb: number
+  /** 0 when there is swap already or `reason` says why there can be none */
+  suggest_mb: number
+  sizes: number[]
+  reason: string
+  job: Job | null
+}
+
 export interface TuningResp {
   hardware: Hardware
   plan: TuningPlan

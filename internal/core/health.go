@@ -286,6 +286,9 @@ func (c *Core) gather(ctx context.Context, now time.Time) (health.Snapshot, floa
 	s.PanelUpdate, s.PanelUpdateFailed = c.panelUpdateHealth()
 	if !c.dev {
 		s.SecurityUpdates = c.pendingUpdates(ctx)
+		if s.SwapTotalMB == 0 {
+			s.SwapSuggestMB = c.swapSuggest(ctx)
+		}
 	}
 	if sites, err := c.allSites(ctx); err == nil {
 		for _, r := range sites {

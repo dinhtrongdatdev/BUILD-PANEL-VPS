@@ -406,6 +406,8 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MSystemOverview, rpc.LevelSession, c.overview)
 	rpc.Register(s, rpc.MSystemHistory, rpc.LevelSession, c.history)
 	rpc.Register(s, rpc.MSystemTuning, rpc.LevelSession, c.tuning)
+	rpc.Register(s, rpc.MSwap, rpc.LevelSession, c.swapStatus)
+	rpc.Register(s, rpc.MSwapCreate, rpc.LevelSession, c.swapCreate)
 
 	rpc.Register(s, rpc.MAuditList, rpc.LevelSession, c.auditList)
 	rpc.Register(s, rpc.MAuditVerify, rpc.LevelSession, c.auditVerify)

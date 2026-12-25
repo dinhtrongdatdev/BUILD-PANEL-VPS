@@ -20,6 +20,7 @@ import KpiRow from './overview/KpiRow.vue'
 import VerdictCard from './overview/VerdictCard.vue'
 import { eventMark, eventView } from './overview/events'
 import { METRICS, type MetricId } from './overview/metrics'
+import SwapDialog from './system/SwapDialog.vue'
 
 // "Tổng quan", read from the top: is anything wrong, the six figures, how one
 // of them went with what happened meanwhile, then every website and project.
@@ -48,7 +49,8 @@ const boardError = ref('')
 /** a refresh failed after data was already shown: keep it, flag it */
 const stale = ref(false)
 
-usePolling(async (signal) => {
+const swapOpen = ref(false)
+const overviewPoll = usePolling(async (signal) => {
   try {
     overview.value = await api.overview({ signal })
     stale.value = false
@@ -278,6 +280,13 @@ const serviceSummary = computed(() => {
               </div>
               <BarMeter :value="swapPct" />
             </li>
+            <li v-else class="disk">
+              <div class="disk-head swap-off">
+                <span class="disk-name">Swap</span>
+                <span class="disk-dev">Chưa bật: khi RAM đầy, tiến trình dễ bị kernel giết</span>
+                <BaseButton class="swap-on" size="sm" @click="swapOpen = true">Bật swap</BaseButton>
+              </div>
+            </li>
             <li v-for="d in overview.disks" :key="d.mount" class="disk">
               <div class="disk-head">
                 <span class="disk-name">Ổ đĩa <code>{{ d.mount }}</code></span>
@@ -309,6 +318,7 @@ const serviceSummary = computed(() => {
         </BaseCard>
       </div>
     </div>
+    <SwapDialog :open="swapOpen" @close="swapOpen = false" @done="overviewPoll.refresh()" />
   </div>
 </template>
 
@@ -361,6 +371,13 @@ const serviceSummary = computed(() => {
   align-items: baseline;
   gap: 2px 10px;
   margin-bottom: 6px;
+}
+.disk-head.swap-off {
+  align-items: center;
+  margin-bottom: 0;
+}
+.swap-on {
+  margin-left: auto;
 }
 .disk-name {
   font-size: var(--fs-sm);

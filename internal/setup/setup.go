@@ -22,6 +22,7 @@ import (
 	"vpanel/internal/execx"
 	"vpanel/internal/firewall"
 	"vpanel/internal/store"
+	"vpanel/internal/swapfile"
 	"vpanel/internal/sysinfo"
 	"vpanel/internal/tuner"
 	"vpanel/internal/version"
@@ -318,45 +319,12 @@ func firstLine(err error) string {
 	return s
 }
 
-const swapPath = "/swapfile"
-
 func (r *runner) swapfile(mb int) error {
-	if _, err := os.Stat(swapPath); err == nil {
+	if swapfile.Exists() {
 		return nil // something already lives there; leave it alone
 	}
-	if _, err := r.run.Run(r.ctx, "fallocate", "-l", fmt.Sprintf("%dM", mb), swapPath); err != nil {
-		os.Remove(swapPath)
+	if err := swapfile.Create(r.ctx, r.run, mb, func(string, ...any) {}); err != nil {
 		return err
-	}
-	if err := os.Chmod(swapPath, 0o600); err != nil {
-		os.Remove(swapPath)
-		return err
-	}
-	if _, err := r.run.Run(r.ctx, "mkswap", swapPath); err != nil {
-		os.Remove(swapPath)
-		return err
-	}
-	if _, err := r.run.Run(r.ctx, "swapon", swapPath); err != nil {
-		os.Remove(swapPath)
-		return err
-	}
-	fstab, err := os.ReadFile("/etc/fstab")
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(string(fstab), swapPath) {
-		f, err := os.OpenFile("/etc/fstab", os.O_APPEND|os.O_WRONLY, 0o644)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		prefix := ""
-		if len(fstab) > 0 && fstab[len(fstab)-1] != '\n' {
-			prefix = "\n"
-		}
-		if _, err := fmt.Fprintf(f, "%s%s none swap sw 0 0\n", prefix, swapPath); err != nil {
-			return err
-		}
 	}
 	r.step("đã tạo swapfile %d MB (VPS ít RAM, chưa có swap)", mb)
 	return nil

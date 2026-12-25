@@ -131,15 +131,17 @@ type Snapshot struct {
 	MemAvailMB  int64
 	SwapTotalMB int64
 	SwapUsedMB  int64
-	Load5       float64
-	CPU10m      float64 // average CPU % over 10 minutes
-	OOMKills    int     // in the last hour
-	OOMVictims  []string
-	Disks       []Disk
-	Units       []Unit
-	MariaDB     *MariaDB
-	Redis       *Redis
-	Security    Security
+	// SwapSuggestMB: the VPS has no swap and can be given this much.
+	SwapSuggestMB int
+	Load5         float64
+	CPU10m        float64 // average CPU % over 10 minutes
+	OOMKills      int     // in the last hour
+	OOMVictims    []string
+	Disks         []Disk
+	Units         []Unit
+	MariaDB       *MariaDB
+	Redis         *Redis
+	Security      Security
 	// Apps are what each Go project is doing, for signs of a takeover.
 	Apps []AppWatch
 	// PHPSites is the same for each PHP website.
@@ -528,6 +530,11 @@ func Evaluate(s Snapshot) []rpc.HealthCheck {
 	add(memCheck(s))
 	if s.SwapTotalMB > 0 {
 		add(swapCheck(s))
+	} else if s.SwapSuggestMB > 0 {
+		add(rpc.HealthCheck{Key: "sys:swap", Group: "system", Where: "Swap", Level: Info, Link: "/system?tab=info",
+			Title: "Chưa có swap", Value: fmt.Sprintf("nên bật %d MB", s.SwapSuggestMB),
+			Detail: "Khi RAM đầy đột ngột, máy không có swap sẽ bị kernel giết tiến trình ngay (thường là MariaDB hoặc app).",
+			Hint:   "Vào Hệ thống → Thông tin máy chủ rồi bấm Bật swap."})
 	}
 	add(oomCheck(s))
 	add(loadCheck(s))
@@ -719,6 +726,9 @@ func memCheck(s Snapshot) rpc.HealthCheck {
 	if c.Level != OK {
 		c.Detail = "Khi hết RAM, kernel sẽ giết tiến trình (thường là tiến trình lớn nhất: MariaDB hoặc app)."
 		c.Hint = "Xem tiến trình tốn RAM ở Hệ thống → Thông tin máy chủ; giảm buffer pool của MariaDB, giới hạn RAM của project hoặc nâng cấp VPS."
+		if s.SwapSuggestMB > 0 {
+			c.Hint += " VPS chưa có swap: bật ngay tại trang đó để có vùng đệm."
+		}
 	}
 	return c
 }

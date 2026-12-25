@@ -594,7 +594,7 @@ var boardActions = []string{
 	"service.install", "service.uninstall", "service.upgrade", "service.start", "service.stop", "service.restart",
 	"nginx.config", "mariadb.config", "mariadb.tune", "mariadb.restore", "mariadb.import", "mariadb.index", "mariadb.backup",
 	"redis.config", "redis.settings", "redis.flush", "php.config", "firewall.ban", "firewall.apply",
-	"system.upgrade", "system.reboot", "panel.update",
+	"system.upgrade", "system.reboot", "system.swap", "panel.update",
 }
 
 // sharedActions touch every website and project.
@@ -602,7 +602,7 @@ var sharedActions = []string{
 	"service.upgrade", "service.start", "service.stop", "service.restart",
 	"nginx.config", "mariadb.config", "mariadb.tune", "mariadb.restore", "mariadb.import", "mariadb.index",
 	"redis.config", "redis.settings", "redis.flush", "php.config", "firewall.apply",
-	"system.upgrade", "system.reboot", "panel.update",
+	"system.upgrade", "system.reboot", "system.swap", "panel.update",
 }
 
 // eventFilter: when, and (with only) about which websites and projects; what

@@ -11,11 +11,13 @@ import SkeletonBlock from '../../components/ui/SkeletonBlock.vue'
 import { usePolling } from '../../composables/usePolling'
 import { bytes, dateTime, duration, fromMB, num, pct, rate } from '../../utils/format'
 import HistoryCharts from '../health/HistoryCharts.vue'
+import SwapDialog from './SwapDialog.vue'
 
 // "Hệ thống", tab "Thông tin máy chủ": the hardware, what is using it right
 // now, and the charts of the server over time.
 const overview = shallowRef<Overview | null>(null)
 const error = ref('')
+const swapOpen = ref(false)
 
 const poll = usePolling(async (signal) => {
   try {
@@ -52,7 +54,11 @@ const poll = usePolling(async (signal) => {
           </div>
           <div>
             <dt>Swap</dt>
-            <dd>{{ overview.mem.swap_total_mb > 0 ? `${fromMB(overview.mem.swap_used_mb)} / ${fromMB(overview.mem.swap_total_mb)}` : 'Chưa bật' }}</dd>
+            <dd v-if="overview.mem.swap_total_mb > 0">{{ fromMB(overview.mem.swap_used_mb) }} / {{ fromMB(overview.mem.swap_total_mb) }}</dd>
+            <dd v-else class="swap-off">
+              Chưa bật
+              <BaseButton size="sm" @click="swapOpen = true">Bật swap</BaseButton>
+            </dd>
           </div>
         </dl>
       </BaseCard>
@@ -114,10 +120,17 @@ const poll = usePolling(async (signal) => {
       </div>
     </div>
     <HistoryCharts />
+    <SwapDialog :open="swapOpen" @close="swapOpen = false" @done="poll.refresh()" />
   </div>
 </template>
 
 <style scoped>
+.swap-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
 .info > .is-fill {
   align-self: stretch;
 }

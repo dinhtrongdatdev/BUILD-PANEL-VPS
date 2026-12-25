@@ -98,6 +98,8 @@ func TestProblems(t *testing.T) {
 		{"PHP website mines", func(s *Snapshot) { s.PHPSites = []PHPWatch{{Site: "blog", Mining: []string{"1.2.3.4:3333"}}} }, "sec:php:blog", Crit},
 		{"PHP website sends spam", func(s *Snapshot) { s.PHPSites = []PHPWatch{{Site: "blog", MailIPs: 25}} }, "sec:php:blog", Warn},
 		{"PHP website scans", func(s *Snapshot) { s.PHPSites = []PHPWatch{{Site: "blog", OutboundIPs: 150}} }, "sec:php:blog", Warn},
+		{"no swap", func(s *Snapshot) { s.SwapTotalMB, s.SwapSuggestMB = 0, 2048 }, "sys:swap", Info},
+		{"no swap possible", func(s *Snapshot) { s.SwapTotalMB = 0 }, "sys:swap", ""},
 		{"DB refused connections", func(s *Snapshot) { s.MariaDB.RefusedConns = 3 }, "mdb:conns", Crit},
 		{"DB connections high", func(s *Snapshot) { s.MariaDB.Conns = 85 }, "mdb:conns", Warn},
 		{"DB password guessing", func(s *Snapshot) { s.MariaDB.DeniedLogins = 40 }, "mdb:auth", Warn},

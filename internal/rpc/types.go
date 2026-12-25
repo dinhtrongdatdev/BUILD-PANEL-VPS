@@ -26,9 +26,11 @@ const (
 	MAuthSessions      = "Auth.Sessions"           // GET  /api/auth/sessions
 	MAuthSessionRevoke = "Auth.SessionRevoke"      // POST /api/auth/sessions/revoke
 
-	MSystemOverview = "System.Overview" // GET /api/system/overview
-	MSystemHistory  = "System.History"  // GET /api/system/history
-	MSystemTuning   = "System.Tuning"   // GET /api/system/tuning
+	MSystemOverview = "System.Overview"   // GET /api/system/overview
+	MSystemHistory  = "System.History"    // GET /api/system/history
+	MSystemTuning   = "System.Tuning"     // GET /api/system/tuning
+	MSwap           = "System.Swap"       // GET  /api/system/swap
+	MSwapCreate     = "System.SwapCreate" // POST /api/system/swap {size_mb}
 
 	MAuditList   = "Audit.List"   // GET /api/audit?before=&limit=&q=
 	MAuditVerify = "Audit.Verify" // GET /api/audit/verify
@@ -2729,6 +2731,26 @@ type DomainCheck struct {
 
 type DomainCheckReq struct {
 	Domain string `json:"domain"`
+}
+
+// ---- swap ----
+
+// SwapStatus: the swap of the VPS, and what the panel can create when it has
+// none. SuggestMB is the size to suggest and Sizes what fits the disk; both
+// are empty when TotalMB > 0 or Reason says why swap cannot be created. Job
+// is the last creation, if any since the panel started.
+type SwapStatus struct {
+	TotalMB   int    `json:"total_mb"`
+	MemMB     int    `json:"mem_mb"`
+	FreeMB    int    `json:"free_mb"` // free disk space
+	SuggestMB int    `json:"suggest_mb"`
+	Sizes     []int  `json:"sizes"`
+	Reason    string `json:"reason"`
+	Job       *Job   `json:"job"`
+}
+
+type SwapCreateReq struct {
+	SizeMB int `json:"size_mb"`
 }
 
 // ---- operating system updates and reboot ----

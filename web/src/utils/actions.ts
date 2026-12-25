@@ -128,6 +128,7 @@ const LABELS: Record<string, string> = {
   'ai.set': 'Đổi cài đặt trợ lý AI',
 
   'system.upgrade': 'Cập nhật hệ điều hành',
+  'system.swap': 'Bật swap',
   'system.reboot': 'Khởi động lại VPS',
   'system.reboot_cancel': 'Hủy hẹn khởi động lại VPS',
   'system.root_password': 'Đổi mật khẩu root',

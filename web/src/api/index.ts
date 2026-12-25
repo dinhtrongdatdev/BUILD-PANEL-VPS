@@ -145,6 +145,7 @@ import type {
   StageResp,
   SystemLogParams,
   SystemLogResp,
+  SwapStatus,
   SystemUpdates,
   TrashItem,
   TuningResp,
@@ -567,6 +568,12 @@ export const api = {
     return h
   },
   tuning: () => get<TuningResp>('/api/system/tuning'),
+  swapStatus: async (opts?: RequestOptions): Promise<SwapStatus> => {
+    const r = await get<SwapStatus>('/api/system/swap', undefined, opts)
+    return { ...r, sizes: list(r.sizes), reason: r.reason || '', job: r.job ?? null }
+  },
+  /** Creates a swap file as a job; only one of the sizes swapStatus offered, on a VPS without swap. */
+  swapCreate: async (sizeMB: number) => (await post<JobStartResp>('/api/system/swap', { size_mb: sizeMB })).job,
   /** The Linux root account: password status and what sshd allows for root. */
   rootInfo: async (opts?: RequestOptions) => rootInfo(await get<RootInfo>('/api/system/root', undefined, opts)),
   /** Sets root's password (needs 2FA); with `generate` the server makes one and returns it once. */

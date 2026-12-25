@@ -450,6 +450,8 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/system/overview", get(s, rpc.MSystemOverview))
 	mux.Handle("GET /api/system/history", get(s, rpc.MSystemHistory))
 	mux.Handle("GET /api/system/tuning", get(s, rpc.MSystemTuning))
+	mux.Handle("GET /api/system/swap", get(s, rpc.MSwap))
+	mux.Handle("POST /api/system/swap", post[rpc.SwapCreateReq](s, rpc.MSwapCreate))
 
 	mux.Handle("GET /api/update", query(s, rpc.MUpdateStatus, func(q url.Values, r *rpc.UpdateStatusReq) {
 		r.Refresh = q.Get("refresh") == "1"
