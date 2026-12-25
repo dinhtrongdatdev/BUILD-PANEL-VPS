@@ -156,9 +156,13 @@ function where(s: TrafficSuspect): string {
         <template #icon><AppIcon name="shield" :size="14" /></template>
         Không bao giờ chặn{{ data?.never.length ? ` (${num(data.never.length)})` : '' }}
       </BaseButton>
-      <BaseButton size="sm" :disabled="!cf" @click="cfOpen = true">
-        <template #icon><AppIcon :name="cf?.conns.some((k) => k.error) ? 'alert' : 'cloud'" :size="14" /></template>
-        {{ cf?.conns.length ? `Cloudflare: chặn ${num(cf.blocked)} IP` : 'Kết nối Cloudflare' }}
+      <RouterLink v-if="cf?.conns.length" class="btn btn-secondary btn-sm" :to="{ name: 'security', query: { tab: 'cloudflare' } }">
+        <AppIcon :name="cf.conns.some((k) => k.error) ? 'alert' : 'cloud'" :size="14" />
+        <span class="btn-label">Cloudflare: chặn {{ num(cf.blocked) }} IP</span>
+      </RouterLink>
+      <BaseButton v-else size="sm" :disabled="!cf" @click="cfOpen = true">
+        <template #icon><AppIcon name="cloud" :size="14" /></template>
+        Kết nối Cloudflare
       </BaseButton>
     </template>
 
@@ -265,7 +269,7 @@ function where(s: TrafficSuspect): string {
     </template>
 
     <BanManyDialog :open="banIps.length > 0 || !!banAll" :ips="banIps" :all="banAll" @close="banIps = []; banAll = null" @done="onBanned" />
-    <CloudflareDialog :open="cfOpen" :data="cf" @close="cfOpen = false" @changed="(r) => (cf = r)" @unbanned="onBanned" />
+    <CloudflareDialog :open="cfOpen" :data="cf" @close="cfOpen = false" @changed="(r) => (cf = r)" />
     <NeverBanDialog :open="neverOpen" :items="data?.never ?? []" :add="neverAdd" @close="neverOpen = false" @saved="(r) => { if (data) data = { ...data, never: r.never }; onBanned() }" />
   </BaseCard>
 </template>

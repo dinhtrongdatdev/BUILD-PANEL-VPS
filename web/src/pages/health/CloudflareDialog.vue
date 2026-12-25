@@ -11,11 +11,11 @@ import BaseModal from '../../components/ui/BaseModal.vue'
 import FormField from '../../components/ui/FormField.vue'
 import { toast } from '../../state/toast'
 import { num } from '../../utils/format'
-import CloudflareBlocked from './CloudflareBlocked.vue'
 
-// The addresses refused at Cloudflare, and the connected accounts that do it.
+// Connect a Cloudflare account, so that banned addresses are refused there.
+// Which ones are is under Bảo mật, tab "Chặn ở Cloudflare".
 const props = defineProps<{ open: boolean; data: CloudflareResp | null }>()
-const emit = defineEmits<{ close: []; changed: [r: CloudflareResp]; unbanned: [] }>()
+const emit = defineEmits<{ close: []; changed: [r: CloudflareResp] }>()
 
 // Cloudflare's own form, with the name and the permissions filled in.
 const KEYS = [
@@ -83,9 +83,6 @@ function connect(): void {
       </p>
       <AlertBox v-if="error" tone="danger">{{ error }}</AlertBox>
 
-      <CloudflareBlocked v-if="conns.length" @changed="emit('unbanned')" />
-
-      <h3 v-if="conns.length" class="title">Tài khoản đã kết nối</h3>
       <ul v-if="conns.length" class="list">
         <li v-for="k in conns" :key="k.id">
           <div class="head">
@@ -143,11 +140,6 @@ function connect(): void {
 }
 .box p {
   margin: 0;
-}
-.title {
-  margin-bottom: -6px;
-  font-size: var(--fs-md);
-  font-weight: 600;
 }
 .muted {
   color: var(--text-2);

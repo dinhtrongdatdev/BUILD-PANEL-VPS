@@ -8,6 +8,7 @@ import PageHeader from '../components/ui/PageHeader.vue'
 import AttackersCard from './security/AttackersCard.vue'
 import BanDialog from './security/BanDialog.vue'
 import BansCard from './security/BansCard.vue'
+import CloudflareBansCard from './security/CloudflareBansCard.vue'
 import FirewallRules from './security/FirewallRules.vue'
 import GuardCard from './security/GuardCard.vue'
 import { canonicalAddr } from './security/net'
@@ -21,23 +22,27 @@ const banOpen = ref(false)
 const attackersKey = ref(0)
 /** the same for the banned list */
 const bansKey = ref(0)
+/** the same for the list of Cloudflare */
+const cloudflareKey = ref(0)
 const rules = ref<InstanceType<typeof FirewallRules> | null>(null)
 const loading = ref(false)
 
 async function refreshAll(): Promise<void> {
   attackersKey.value++
   bansKey.value++
+  cloudflareKey.value++
   loading.value = true
   await rules.value?.reload()
   loading.value = false
 }
 
-// ---- tabs (?tab=attacks|bans; none = firewall) ----
+// ---- tabs (?tab=attacks|bans|cloudflare; none = firewall) ----
 
 const TABS = [
   { id: 'firewall', label: 'Tường lửa' },
   { id: 'attacks', label: 'IP đang tấn công' },
   { id: 'bans', label: 'IP bị chặn' },
+  { id: 'cloudflare', label: 'Chặn ở Cloudflare' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
 
@@ -100,6 +105,12 @@ function onBanned(): void {
   banOpen.value = false
   attackersKey.value++
   bansKey.value++
+  cloudflareKey.value++
+}
+
+function onUnbannedThere(): void {
+  attackersKey.value++
+  bansKey.value++
 }
 </script>
 
@@ -149,6 +160,11 @@ function onBanned(): void {
 
     <div v-show="tab === 'bans'" id="secpanel-bans" role="tabpanel" aria-labelledby="sectab-bans">
       <BansCard :refresh-key="bansKey" @changed="attackersKey++" />
+    </div>
+
+    <!-- only while it is looked at: it asks again every few seconds -->
+    <div v-if="tab === 'cloudflare'" id="secpanel-cloudflare" role="tabpanel" aria-labelledby="sectab-cloudflare">
+      <CloudflareBansCard :refresh-key="cloudflareKey" @changed="onUnbannedThere" />
     </div>
 
     <BanDialog :open="banOpen" :your-ip="yourIp" @close="banOpen = false" @banned="onBanned" />
