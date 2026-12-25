@@ -201,3 +201,6 @@ export const LOG_SOURCES: LogSource[] = [
     empty: 'Chưa có lỗi nào được ghi lại.',
   },
 ]
+
+/** "A" for an IPv4 address, "AAAA" for IPv6. */
+export const recordType = (ip: string): string => (ip.includes(':') ? 'AAAA' : 'A')

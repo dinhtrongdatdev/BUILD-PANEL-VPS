@@ -2365,7 +2365,6 @@ const (
 	MSitesDelete = "Sites.Delete" // POST /api/sites/{name}/delete
 	MSitesSSL    = "Sites.SSL"    // POST /api/sites/{name}/ssl
 	MSitesLogs   = "Sites.Logs"   // GET  /api/sites/{name}/logs?source=access|error&lines=&after=
-	MSitesCheck  = "Sites.Check"  // GET  /api/sites/check?domain=
 	// PHP websites: restart the website's php-fpm or empty its page cache
 	// (Action "restart" | "purge"); give its folder back to its account
 	// (2FA re-check: it changes owners of files).
@@ -2739,19 +2738,6 @@ type SiteLogsReq struct {
 	Source string `json:"source"` // access (default), error; PHP websites: php (PHP errors), slow
 	Lines  int    `json:"lines"`
 	After  string `json:"after"`
-}
-
-// DomainCheck: where a name points, and whether that is this VPS.
-type DomainCheck struct {
-	Domain     string   `json:"domain"`
-	Addresses  []string `json:"addresses"`
-	PointsHere bool     `json:"points_here"`
-	ServerIPs  []string `json:"server_ips"`
-	Error      string   `json:"error"`
-}
-
-type DomainCheckReq struct {
-	Domain string `json:"domain"`
 }
 
 // ---- swap ----

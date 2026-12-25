@@ -271,8 +271,6 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
 function nameError(name: string): string {
   if (!NAME.test(name))
     return 'Tên chỉ gồm chữ thường (a–z), chữ số và dấu gạch ngang, tối đa 63 ký tự, không bắt đầu bằng dấu gạch ngang.'
-  // GET /api/sites/check is the DNS check, not a site called "check"
-  if (name === 'check') return 'Tên “check” được panel dùng riêng, hãy chọn tên khác.'
   return ''
 }
 

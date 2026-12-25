@@ -28,7 +28,6 @@ import type {
   BansParams,
   BansResp,
   ChangePasswordReq,
-  DomainCheck,
   ElevateResp,
   StepUpResp,
   EnrollConfirmResp,
@@ -1083,17 +1082,6 @@ export const api = {
   /** Needs 2FA. */
   revokeApiToken: (id: number) => post<unknown>('/api/api-tokens/revoke', { id }),
 
-  /** Resolves the name on the server and compares it with this VPS's addresses. */
-  siteCheck: async (domain: string, opts?: RequestOptions): Promise<DomainCheck> => {
-    const r = await get<DomainCheck>('/api/sites/check', { domain }, opts)
-    return {
-      domain: r.domain || domain,
-      addresses: list(r.addresses),
-      points_here: !!r.points_here,
-      server_ips: list(r.server_ips),
-      error: r.error || '',
-    }
-  },
 
   // ---- file manager ----
   /** Empty `path` = the root (/www/wwwroot). */

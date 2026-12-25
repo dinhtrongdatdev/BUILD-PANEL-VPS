@@ -509,7 +509,6 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MSitesRateLimit, rpc.LevelElevated, c.sitesRateLimit)
 	rpc.Register(s, rpc.MSitesSSL, rpc.LevelSession, c.sitesSSL)
 	rpc.Register(s, rpc.MSitesLogs, rpc.LevelSession, c.sitesLogs)
-	rpc.Register(s, rpc.MSitesCheck, rpc.LevelSession, c.sitesCheck)
 	rpc.Register(s, rpc.MSitesNginx, rpc.LevelSession, c.sitesNginx)
 	rpc.Register(s, rpc.MSitesNginxSet, rpc.LevelElevated, c.sitesNginxSet)
 	rpc.Register(s, rpc.MSitesNginxPreview, rpc.LevelSession, c.sitesNginxPreview)

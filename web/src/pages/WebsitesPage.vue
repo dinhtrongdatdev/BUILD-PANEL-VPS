@@ -18,10 +18,9 @@ import { appInfo } from './apps/catalog'
 import ServiceInstall from './database/ServiceInstall.vue'
 import { isInstallJob, isRunning } from './database/shared'
 import CloudflareDialog from './websites/CloudflareDialog.vue'
-import { recordType } from './websites/dns'
 import SiteCreateDialog from './websites/SiteCreateDialog.vue'
 import SiteSslBadge from './websites/SiteSslBadge.vue'
-import { kindText, siteLink } from './websites/shared'
+import { kindText, recordType, siteLink } from './websites/shared'
 
 // "Website": the nginx sites. Without nginx the page offers to install it
 // (the same install as Ứng dụng → Nginx) instead of the list.

@@ -9,8 +9,7 @@ import BaseButton from '../../components/ui/BaseButton.vue'
 import BaseModal from '../../components/ui/BaseModal.vue'
 import FormField from '../../components/ui/FormField.vue'
 import JobLog from '../database/JobLog.vue'
-import DomainCheckList from './DomainCheckList.vue'
-import type { DomainItem } from './form'
+import DomainHelp from './DomainHelp.vue'
 import { LE_AGREEMENT_URL } from './shared'
 
 // "Xin chứng chỉ Let's Encrypt": the agreement, an optional e-mail, and then
@@ -52,9 +51,6 @@ watch(
   { immediate: true },
 )
 
-const items = computed<DomainItem[]>(() =>
-  props.site.domains.map((d) => ({ input: d, domain: d, error: '', converted: false })),
-)
 const title = computed(() => (renewing.value ? "Xin lại chứng chỉ Let's Encrypt" : "Xin chứng chỉ Let's Encrypt"))
 
 async function start(): Promise<void> {
@@ -123,11 +119,11 @@ function close(): void {
       <div class="req">
         <p class="req-title">Let's Encrypt kiểm tra qua HTTP (port 80) nên cần:</p>
         <ul class="req-list">
-          <li>mọi tên miền dưới đây đã trỏ về VPS này (DNS mới có thể cần vài phút);</li>
+          <li>mọi tên miền trên đã trỏ về VPS này, trực tiếp hoặc qua Cloudflare (DNS mới có thể cần vài phút);</li>
           <li>port 80 mở từ Internet (tường lửa của panel mở sẵn; kiểm tra cả tường lửa của nhà cung cấp VPS).</li>
         </ul>
       </div>
-      <DomainCheckList :items="items" :server-ips="serverIps" :delay="0" />
+      <DomainHelp :server-ips="serverIps" />
 
       <FormField
         v-slot="f"

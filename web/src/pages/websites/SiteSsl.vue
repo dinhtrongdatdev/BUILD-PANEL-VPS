@@ -12,8 +12,7 @@ import { toast, toastError } from '../../state/toast'
 import { dateOnly, dateTime } from '../../utils/format'
 import AppJobStrip from '../apps/AppJobStrip.vue'
 import JobDialog from '../database/JobDialog.vue'
-import DomainCheckList from './DomainCheckList.vue'
-import type { DomainItem } from './form'
+import DomainHelp from './DomainHelp.vue'
 import { certState, covers, issuerText, isSslRunning, settingsOf, uncovered, wildcardOf } from './shared'
 import SslIssueDialog from './SslIssueDialog.vue'
 import SslUploadDialog from './SslUploadDialog.vue'
@@ -49,9 +48,6 @@ const isLe = computed(() => cert.value.mode === 'letsencrypt')
 const wildcard = computed(() => wildcardOf(props.site))
 /** the DNS and port 80 requirements are worth showing */
 const explain = computed(() => !st.value.has || !!cert.value.last_error || missing.value.length > 0)
-const items = computed<DomainItem[]>(() =>
-  props.site.domains.map((d) => ({ input: d, domain: d, error: '', converted: false })),
-)
 
 // ---- dialogs ----
 
@@ -279,13 +275,13 @@ async function toggle(field: Switch, e: Event): Promise<void> {
         <div v-else-if="explain" class="req">
           <p class="req-title">Để Let's Encrypt cấp được chứng chỉ (kiểm tra HTTP-01):</p>
           <ul class="req-list">
-            <li>mọi tên miền của website trỏ về VPS này (bản ghi A/AAAA);</li>
+            <li>mọi tên miền của website trỏ về VPS này (bản ghi A/AAAA), trực tiếp hoặc qua Cloudflare;</li>
             <li>
               port 80 mở từ Internet — tường lửa của panel mở sẵn, hãy kiểm tra cả tường lửa của nhà cung cấp VPS;
             </li>
             <li>nginx đang chạy. Chứng chỉ chỉ cấp cho tên miền, không cấp cho địa chỉ IP.</li>
           </ul>
-          <DomainCheckList :items="items" :server-ips="serverIps" :delay="0" />
+          <DomainHelp :server-ips="serverIps" />
         </div>
 
         <div class="ssl-actions">

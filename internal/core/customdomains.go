@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"vpanel/internal/acme"
@@ -322,11 +321,8 @@ func (c *Core) issueCustomCert(ctx context.Context, log jobs.Log, domain, replac
 		}
 	}
 	log.Printf("Xin chứng chỉ cho %s từ %s", domain, c.acme.DirURL)
-	if chk := checkDomain(ctx, domain); chk.Error != "" {
-		log.Printf("Cảnh báo: %s: %s", domain, chk.Error)
-	} else if !chk.PointsHere {
-		log.Printf("%s trỏ về %s (qua proxy như Cloudflare là bình thường; Cloudflare cần chuyển /.well-known/acme-challenge/ về VPS này)",
-			domain, strings.Join(chk.Addresses, ", "))
+	if line := domainNote(ctx, domain, serverIPs()); line != "" {
+		log.Printf("%s", line)
 	}
 	iss, err := c.obtain(ctx, []string{domain}, email, replaces)
 	now := c.now().Unix()

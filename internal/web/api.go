@@ -472,7 +472,6 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/system/reboot/cancel", post[rpc.Empty](s, rpc.MSysRebootCancel))
 	mux.Handle("GET /api/sites", get(s, rpc.MSitesList))
 	mux.Handle("POST /api/sites", post[rpc.SiteSettings](s, rpc.MSitesCreate))
-	mux.Handle("GET /api/sites/check", query(s, rpc.MSitesCheck, func(q url.Values, r *rpc.DomainCheckReq) { r.Domain = q.Get("domain") }))
 	mux.Handle("GET /api/sites/{name}", named[rpc.SiteNameReq](s, rpc.MSitesGet, false))
 	mux.Handle("POST /api/sites/api-rule", post[rpc.SiteAPIReq](s, rpc.MSitesAPIRule))
 	mux.Handle("POST /api/sites/cloudflare", post[rpc.SiteCloudflareReq](s, rpc.MSitesCloudflare))

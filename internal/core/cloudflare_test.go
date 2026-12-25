@@ -94,3 +94,29 @@ func TestSitesCloudflare(t *testing.T) {
 		t.Error("switch left behind")
 	}
 }
+
+// A domain behind Cloudflare resolves to Cloudflare, not to this VPS: the log
+// of a certificate does not warn about it.
+func TestDomainNote(t *testing.T) {
+	old := lookupIP
+	t.Cleanup(func() { lookupIP = old })
+	lookupIP = func(_ context.Context, d string) ([]netip.Addr, error) {
+		switch d {
+		case "here.vn":
+			return []netip.Addr{netip.MustParseAddr("2001:db8::9"), netip.MustParseAddr("203.0.113.1")}, nil
+		case "proxied.vn":
+			return []netip.Addr{netip.MustParseAddr("104.16.1.1"), netip.MustParseAddr("2606:4700::1")}, nil
+		case "mixed.vn":
+			return []netip.Addr{netip.MustParseAddr("104.16.1.1"), netip.MustParseAddr("198.51.100.7")}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	for d, want := range map[string]string{
+		"here.vn": "", "proxied.vn": "proxied.vn đi qua Cloudflare", "mixed.vn": "Cảnh báo: mixed.vn trỏ về 104.16.1.1, 198.51.100.7",
+		"none.vn": "Cảnh báo: none.vn: Tên miền chưa có",
+	} {
+		if got := domainNote(context.Background(), d, []string{"203.0.113.1"}); !strings.HasPrefix(got, want) || (want == "") != (got == "") {
+			t.Errorf("%s: %q", d, got)
+		}
+	}
+}

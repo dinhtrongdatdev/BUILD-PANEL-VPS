@@ -10,7 +10,7 @@ import FilePicker from '../files/FilePicker.vue'
 import { slugify } from '../../utils/names'
 import { cleanPath, FILE_ROOT, isInRoot } from '../files/paths'
 import { stateInfo } from '../projects/shared'
-import DomainCheckList from './DomainCheckList.vue'
+import DomainHelp from './DomainHelp.vue'
 import {
   DEFAULT_BODY_MB,
   DEFAULT_CACHE_MINUTES,
@@ -191,7 +191,7 @@ watch(
         @input="errors.domains = ''"
       />
     </FormField>
-    <DomainCheckList :items="domainItems" :server-ips="serverIps" />
+    <DomainHelp :items="domainItems" :server-ips="serverIps" />
 
     <div v-if="!forProject" class="field">
       <span :id="`${kindName}-label`" class="field-label">Loại website</span>

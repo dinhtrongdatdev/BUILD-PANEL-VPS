@@ -7,12 +7,11 @@ import AlertBox from '../../components/ui/AlertBox.vue'
 import AppIcon from '../../components/ui/AppIcon.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import BaseModal from '../../components/ui/BaseModal.vue'
-import DomainCheckList from './DomainCheckList.vue'
+import DomainHelp from './DomainHelp.vue'
 import {
   emptySiteErrors,
   formForNewSite,
   validateSiteForm,
-  type DomainItem,
   type SiteForm as FormState,
   type SitePreset,
 } from './form'
@@ -51,10 +50,6 @@ watch(
 )
 
 const createdWildcard = computed(() => (created.value ? wildcardOf(created.value) : ''))
-
-const createdItems = computed<DomainItem[]>(() =>
-  (created.value?.domains ?? []).map((d) => ({ input: d, domain: d, error: '', converted: false })),
-)
 
 async function submit(): Promise<void> {
   if (busy.value) return
@@ -132,11 +127,11 @@ function close(): void {
           </p>
           <p v-else>
             Let's Encrypt cấp chứng chỉ trong khoảng một phút và panel tự gia hạn trước khi hết hạn. Điều kiện: mọi tên
-            miền đã trỏ về VPS này.
+            miền đã trỏ về VPS này, trực tiếp hoặc qua Cloudflare.
           </p>
         </div>
       </section>
-      <DomainCheckList :items="createdItems" :server-ips="serverIps" :delay="0" />
+      <DomainHelp :server-ips="serverIps" />
     </div>
 
     <template #footer>

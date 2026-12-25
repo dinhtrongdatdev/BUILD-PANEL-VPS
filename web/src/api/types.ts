@@ -2241,14 +2241,6 @@ export interface SiteNginxResp extends SiteNginx {
   history: SiteNginxVersion[]
 }
 
-export interface DomainCheck {
-  domain: string
-  addresses: string[]
-  points_here: boolean
-  server_ips: string[]
-  error: string
-}
-
 // ---- scheduled tasks (cron) ----
 
 export type ScheduleType = 'minutes' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'cron'

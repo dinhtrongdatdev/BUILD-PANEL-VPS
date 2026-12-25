@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -209,9 +210,6 @@ func (c *Core) normalizeSite(ctx context.Context, s rpc.SiteSettings, existing s
 	}
 	if err := nginx.ValidName(s.Name); err != nil {
 		return s, rpc.Invalid(err.Error())
-	}
-	if s.Name == "check" { // GET /api/sites/check is the DNS check
-		return s, rpc.Invalid("Tên website \"check\" được dành riêng, hãy chọn tên khác")
 	}
 	if pmaReserved(s.Name) && existing == "" {
 		return s, rpc.Invalid("Tên website \"" + s.Name + "\" được dành cho phpMyAdmin, hãy chọn tên khác")
@@ -822,12 +820,8 @@ func (c *Core) issueCert(ctx context.Context, log jobs.Log, name, email, replace
 	}
 	log.Printf("Xin chứng chỉ cho %s từ %s", strings.Join(r.s.Domains, ", "), c.acme.DirURL)
 	for _, d := range r.s.Domains {
-		chk := checkDomain(ctx, d)
-		if chk.Error != "" {
-			log.Printf("Cảnh báo: %s: %s", d, chk.Error)
-		} else if !chk.PointsHere {
-			log.Printf("Cảnh báo: %s trỏ về %s, không phải VPS này (%s); Let's Encrypt có thể không kiểm tra được",
-				d, strings.Join(chk.Addresses, ", "), strings.Join(chk.ServerIPs, ", "))
+		if line := domainNote(ctx, d, serverIPs()); line != "" {
+			log.Printf("%s", line)
 		}
 	}
 	iss, err := c.acme.Obtain(ctx, r.s.Domains, email, replaces)
@@ -940,7 +934,7 @@ func (c *Core) watchCerts(ctx context.Context) {
 	}
 }
 
-// ---- logs and DNS ----
+// ---- logs ----
 
 func (c *Core) sitesLogs(ctx context.Context, _ *rpc.Call, req *rpc.SiteLogsReq) (*rpc.ServiceLogsResp, error) {
 	r, err := c.loadSite(ctx, req.Name)
@@ -986,35 +980,26 @@ func (c *Core) sitesLogs(ctx context.Context, _ *rpc.Call, req *rpc.SiteLogsReq)
 	return out, nil
 }
 
-// checkDomain resolves a name and compares it with this machine.
-func checkDomain(ctx context.Context, domain string) rpc.DomainCheck {
-	out := rpc.DomainCheck{Domain: domain, Addresses: []string{}, ServerIPs: serverIPs()}
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	ips, err := net.DefaultResolver.LookupNetIP(cctx, "ip", domain)
-	if err != nil {
-		out.Error = "Tên miền chưa có bản ghi DNS (A/AAAA) hoặc không phân giải được"
-		return out
+// domainNote says what may keep Let's Encrypt from reaching a domain, for the
+// log of a certificate; "" when it leads to this VPS (mine: its addresses).
+// One behind Cloudflare is no reason to worry: the check comes through it.
+func domainNote(ctx context.Context, domain string, mine []string) string {
+	ips, err := lookupIP(ctx, domain)
+	if err != nil || len(ips) == 0 {
+		return "Cảnh báo: " + domain + ": Tên miền chưa có bản ghi DNS (A/AAAA) hoặc không phân giải được"
 	}
-	mine := map[string]bool{}
-	for _, s := range out.ServerIPs {
-		mine[s] = true
-	}
+	proxied, addrs := true, make([]string, 0, len(ips))
 	for _, a := range ips {
 		s := a.Unmap().String()
-		out.Addresses = append(out.Addresses, s)
-		if mine[s] {
-			out.PointsHere = true
+		if slices.Contains(mine, s) {
+			return ""
 		}
+		proxied = proxied && nginx.IsCloudflare(a)
+		addrs = append(addrs, s)
 	}
-	return out
-}
-
-func (c *Core) sitesCheck(ctx context.Context, _ *rpc.Call, req *rpc.DomainCheckReq) (*rpc.DomainCheck, error) {
-	d, err := nginx.NormalizeDomain(req.Domain)
-	if err != nil {
-		return nil, rpc.Invalid(err.Error())
+	if proxied {
+		return domain + " đi qua Cloudflare: bình thường, Cloudflare chuyển phần kiểm tra của Let's Encrypt về VPS này"
 	}
-	out := checkDomain(ctx, d)
-	return &out, nil
+	return fmt.Sprintf("Cảnh báo: %s trỏ về %s, không phải VPS này (%s); Let's Encrypt có thể không kiểm tra được, trừ khi đó là proxy đứng trước VPS",
+		domain, strings.Join(addrs, ", "), strings.Join(mine, ", "))
 }

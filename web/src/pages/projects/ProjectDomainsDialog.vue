@@ -12,7 +12,7 @@ import BaseModal from '../../components/ui/BaseModal.vue'
 import FormField from '../../components/ui/FormField.vue'
 import { confirmDialog } from '../../state/confirm'
 import { toastError } from '../../state/toast'
-import DomainCheckList from '../websites/DomainCheckList.vue'
+import DomainHelp from '../websites/DomainHelp.vue'
 import { MAX_DOMAINS, parseDomains } from '../websites/form'
 import { covers, isWildcard, settingsOf, uncovered } from '../websites/shared'
 import SiteDetached from '../websites/SiteDetached.vue'
@@ -294,7 +294,7 @@ function close(): void {
           @input="fieldError = ''"
         />
       </FormField>
-      <DomainCheckList v-if="items.length" :items="items" :server-ips="serverIps" :show-main="target === NEW" />
+      <DomainHelp v-if="items.length" :items="items" :server-ips="serverIps" />
       <FormField
         v-if="sites.length"
         v-slot="f"
