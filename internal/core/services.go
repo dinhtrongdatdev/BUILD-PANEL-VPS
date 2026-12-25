@@ -303,7 +303,7 @@ func (c *Core) firewallBans(ctx context.Context, _ *rpc.Call, req *rpc.BansReq) 
 	if err := c.db.QueryRowContext(ctx, "SELECT COUNT(*)"+where, now, like).Scan(&out.Total); err != nil {
 		return nil, err
 	}
-	rows, err := c.db.QueryContext(ctx, "SELECT ip, reason, until, count"+where+" ORDER BY until DESC, ip LIMIT ?3 OFFSET ?4",
+	rows, err := c.db.QueryContext(ctx, "SELECT ip, reason, until, count, EXISTS(SELECT 1 FROM cf_rules WHERE ipkey = bans.ip AND own = 1)"+where+" ORDER BY until DESC, ip LIMIT ?3 OFFSET ?4",
 		now, like, limit, offset)
 	if err != nil {
 		return nil, err
@@ -311,7 +311,7 @@ func (c *Core) firewallBans(ctx context.Context, _ *rpc.Call, req *rpc.BansReq) 
 	defer rows.Close()
 	for rows.Next() {
 		var b rpc.Ban
-		if err := rows.Scan(&b.IP, &b.Reason, &b.Until, &b.Count); err != nil {
+		if err := rows.Scan(&b.IP, &b.Reason, &b.Until, &b.Count, &b.AtCloudflare); err != nil {
 			return nil, err
 		}
 		out.Items = append(out.Items, b)

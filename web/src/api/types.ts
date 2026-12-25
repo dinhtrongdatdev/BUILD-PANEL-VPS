@@ -730,6 +730,8 @@ export interface Ban {
   reason: string
   until: number
   count: number
+  /** refused at Cloudflare as well (firewallBans only) */
+  at_cloudflare?: boolean
 }
 
 export interface BansParams {
@@ -1293,6 +1295,21 @@ export interface CloudflareResp {
   blocked: number
   /** domains whose visitors come through Cloudflare and that no connection manages */
   missing: string[]
+}
+
+/** An address refused at Cloudflare. `until` 0: the ban is over, Cloudflare is about to be told. */
+export interface CloudflareBlocked {
+  ip: string
+  reason: string
+  domains: string[]
+  since: number
+  until: number
+}
+
+export interface CloudflareBlockedResp {
+  total: number
+  all: number
+  items: CloudflareBlocked[]
 }
 
 export interface NeverBan {

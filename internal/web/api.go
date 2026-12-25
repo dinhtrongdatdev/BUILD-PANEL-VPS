@@ -622,6 +622,11 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/traffic/guard", post[rpc.TrafficGuardReq](s, rpc.MTrafficGuard))
 	mux.Handle("POST /api/traffic/attack", post[rpc.TrafficAttackReq](s, rpc.MTrafficAttack))
 	mux.Handle("GET /api/cloudflare", get(s, rpc.MCloudflareGet))
+	mux.Handle("GET /api/cloudflare/blocked", query(s, rpc.MCloudflareBlocked, func(q url.Values, r *rpc.BansReq) {
+		r.Query = q.Get("q")
+		r.Limit, _ = strconv.Atoi(q.Get("limit"))
+		r.Offset, _ = strconv.Atoi(q.Get("offset"))
+	}))
 	mux.Handle("POST /api/cloudflare/connect", post[rpc.CloudflareConnectReq](s, rpc.MCloudflareConnect))
 	mux.Handle("POST /api/cloudflare/remove", post[rpc.CloudflareRemoveReq](s, rpc.MCloudflareRemove))
 	mux.Handle("GET /api/traffic/apis", query(s, rpc.MTrafficAPIs, func(q url.Values, r *rpc.TrafficReq) {

@@ -98,6 +98,7 @@ import type {
   RecoveryCodesResp,
   RedisSettingsReq,
   RedisStatus,
+  CloudflareBlockedResp,
   CloudflareResp,
   NeverBan,
   RedisKeyRef,
@@ -908,6 +909,15 @@ export const api = {
   /** Needs 2FA. Cloudflare's Under Attack mode, for an hour. */
   trafficAttack: (name: string, on: boolean) => post<object>('/api/traffic/attack', { name, on }),
   cloudflare: async (opts?: RequestOptions): Promise<CloudflareResp> => cloudflareResp(await get<CloudflareResp>('/api/cloudflare', undefined, opts)),
+  /** The addresses refused at Cloudflare, newest first; firewallUnbanMany lets them back in there too. */
+  cloudflareBlocked: async (p: BansParams, opts?: RequestOptions): Promise<CloudflareBlockedResp> => {
+    const r = await get<CloudflareBlockedResp>(
+      '/api/cloudflare/blocked',
+      { q: p.q?.trim() || undefined, limit: p.limit, offset: p.offset || undefined },
+      opts,
+    )
+    return { total: r.total || 0, all: r.all || 0, items: list(r.items).map((b) => ({ ...b, domains: list(b.domains) })) }
+  },
   /** Needs 2FA. Checks the token with Cloudflare before it is kept. */
   cloudflareConnect: async (token: string): Promise<CloudflareResp> =>
     cloudflareResp(await post<CloudflareResp>('/api/cloudflare/connect', { token })),

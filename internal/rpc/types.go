@@ -227,6 +227,8 @@ type Ban struct {
 	Reason string `json:"reason"`
 	Until  int64  `json:"until"`
 	Count  int    `json:"count"`
+	// Cloudflare refuses it as well (set by Firewall.Bans).
+	AtCloudflare bool `json:"at_cloudflare,omitempty"`
 }
 
 type FirewallStatus struct {
@@ -573,6 +575,7 @@ const (
 
 	// Cloudflare accounts that take the bans over.
 	MCloudflareGet     = "Cloudflare.Get"     // GET  /api/cloudflare
+	MCloudflareBlocked = "Cloudflare.Blocked" // GET  /api/cloudflare/blocked?q=&limit=&offset=
 	MCloudflareConnect = "Cloudflare.Connect" // POST /api/cloudflare/connect (2FA re-check)
 	MCloudflareRemove  = "Cloudflare.Remove"  // POST /api/cloudflare/remove (2FA re-check)
 )
@@ -713,6 +716,24 @@ type CloudflareResp struct {
 	Conns   []CloudflareConn `json:"conns"`
 	Blocked int              `json:"blocked"`
 	Missing []string         `json:"missing"`
+}
+
+// CloudflareBlocked is an address (an IPv6 network) refused at Cloudflare for
+// this panel. Domains: where; Since: since when; Until: when the ban ends, 0
+// when it is over and Cloudflare is about to be told.
+type CloudflareBlocked struct {
+	IP      string   `json:"ip"`
+	Reason  string   `json:"reason"`
+	Domains []string `json:"domains"`
+	Since   int64    `json:"since"`
+	Until   int64    `json:"until"`
+}
+
+// CloudflareBlockedResp. Total: those matching the search; All: every one.
+type CloudflareBlockedResp struct {
+	Total int                 `json:"total"`
+	All   int                 `json:"all"`
+	Items []CloudflareBlocked `json:"items"`
 }
 
 type CloudflareConnectReq struct {

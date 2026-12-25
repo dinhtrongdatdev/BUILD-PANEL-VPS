@@ -4,6 +4,7 @@ import { api } from '../../api'
 import { errorMessage, isHandled } from '../../api/http'
 import type { Ban, BansResp } from '../../api/types'
 import AppIcon from '../../components/ui/AppIcon.vue'
+import BaseBadge from '../../components/ui/BaseBadge.vue'
 import BaseButton from '../../components/ui/BaseButton.vue'
 import BaseCard from '../../components/ui/BaseCard.vue'
 import EmptyState from '../../components/ui/EmptyState.vue'
@@ -210,7 +211,10 @@ defineExpose({ load })
             <tbody role="rowgroup">
               <template v-if="data">
                 <tr role="row" v-for="b in rows" :key="b.ip">
-                  <td role="cell" class="is-mono is-strong">{{ b.ip }}</td>
+                  <td role="cell" class="is-mono is-strong">
+                    {{ b.ip }}
+                    <BaseBadge v-if="b.at_cloudflare" tone="neutral" title="Cũng bị chặn ngay tại Cloudflare">Cloudflare</BaseBadge>
+                  </td>
                   <td role="cell" data-label="Lý do">{{ b.reason || '–' }}</td>
                   <td role="cell" data-label="Hết hạn">
                     <template v-if="b.until > 0">

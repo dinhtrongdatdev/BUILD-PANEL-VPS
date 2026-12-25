@@ -466,6 +466,7 @@ func (c *Core) register(s *rpc.Server) {
 	rpc.Register(s, rpc.MTrafficGuard, rpc.LevelElevated, c.trafficGuard)
 	rpc.Register(s, rpc.MTrafficAttack, rpc.LevelElevated, c.trafficAttack)
 	rpc.Register(s, rpc.MCloudflareGet, rpc.LevelSession, c.cloudflareGet)
+	rpc.Register(s, rpc.MCloudflareBlocked, rpc.LevelSession, c.cloudflareBlocked)
 	rpc.Register(s, rpc.MCloudflareConnect, rpc.LevelElevated, c.cloudflareConnect)
 	rpc.Register(s, rpc.MCloudflareRemove, rpc.LevelElevated, c.cloudflareRemove)
 	rpc.Register(s, rpc.MNodeInstall, rpc.LevelSession, c.nodeInstall)

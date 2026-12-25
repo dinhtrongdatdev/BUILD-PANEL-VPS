@@ -265,7 +265,7 @@ function where(s: TrafficSuspect): string {
     </template>
 
     <BanManyDialog :open="banIps.length > 0 || !!banAll" :ips="banIps" :all="banAll" @close="banIps = []; banAll = null" @done="onBanned" />
-    <CloudflareDialog :open="cfOpen" :data="cf" @close="cfOpen = false" @changed="(r) => (cf = r)" />
+    <CloudflareDialog :open="cfOpen" :data="cf" @close="cfOpen = false" @changed="(r) => (cf = r)" @unbanned="onBanned" />
     <NeverBanDialog :open="neverOpen" :items="data?.never ?? []" :add="neverAdd" @close="neverOpen = false" @saved="(r) => { if (data) data = { ...data, never: r.never }; onBanned() }" />
   </BaseCard>
 </template>

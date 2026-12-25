@@ -153,7 +153,7 @@ func TestEveryPrivilegedMethodNeedsASession(t *testing.T) {
 		rpc.MGuardSettings, rpc.MGuardSettingsSet,
 		rpc.MRedisUsers, rpc.MRedisUserSet, rpc.MRedisUserDelete,
 		rpc.MSysUpdates, rpc.MSysUpdatesCheck, rpc.MSysUpgrade, rpc.MSysUpgradeLog, rpc.MSysReboot, rpc.MSysRebootCancel, rpc.MSwap, rpc.MSwapCreate,
-		rpc.MSitesList, rpc.MSitesGet, rpc.MSitesCreate, rpc.MSitesUpdate, rpc.MSitesDelete, rpc.MSitesSSL, rpc.MSitesLogs, rpc.MSitesCheck, rpc.MSitesCloudflare, rpc.MSitesAPIRule, rpc.MTrafficAPIs, rpc.MSitesPause, rpc.MSitesDetach, rpc.MProjectsCopies, rpc.MMariaDBSlow, rpc.MMariaDBIndex, rpc.MTrafficSuspects, rpc.MTrafficBanAll, rpc.MTrafficNever, rpc.MTrafficGuard, rpc.MTrafficAttack, rpc.MCloudflareGet, rpc.MCloudflareConnect, rpc.MCloudflareRemove, rpc.MRedisKeys, rpc.MRedisValue, rpc.MRedisKeysDelete, rpc.MRedisTTL, rpc.MRedisOverview, rpc.MRedisFlush, rpc.MSitesRedis,
+		rpc.MSitesList, rpc.MSitesGet, rpc.MSitesCreate, rpc.MSitesUpdate, rpc.MSitesDelete, rpc.MSitesSSL, rpc.MSitesLogs, rpc.MSitesCheck, rpc.MSitesCloudflare, rpc.MSitesAPIRule, rpc.MTrafficAPIs, rpc.MSitesPause, rpc.MSitesDetach, rpc.MProjectsCopies, rpc.MMariaDBSlow, rpc.MMariaDBIndex, rpc.MTrafficSuspects, rpc.MTrafficBanAll, rpc.MTrafficNever, rpc.MTrafficGuard, rpc.MTrafficAttack, rpc.MCloudflareGet, rpc.MCloudflareBlocked, rpc.MCloudflareConnect, rpc.MCloudflareRemove, rpc.MRedisKeys, rpc.MRedisValue, rpc.MRedisKeysDelete, rpc.MRedisTTL, rpc.MRedisOverview, rpc.MRedisFlush, rpc.MSitesRedis,
 		rpc.MHealthIgnore, rpc.MAlerts, rpc.MAlertsSet, rpc.MAlertsTest, rpc.MAlertsChats,
 		rpc.MServiceLogs, rpc.MServiceConfig, rpc.MServiceConfigSet, rpc.MServiceUninstall,
 		rpc.MPMA, rpc.MPMAInstall, rpc.MPMASettings, rpc.MPMAUninstall,

@@ -500,6 +500,58 @@ func (c *Core) cloudflareGet(ctx context.Context, _ *rpc.Call, _ *rpc.Empty) (*r
 	return out, nil
 }
 
+// cloudflareBlocked lists the addresses Cloudflare refuses, newest first, a
+// page at a time. It goes by the rules, not by the bans: one whose ban is
+// over stays in the list until Cloudflare let go of it.
+func (c *Core) cloudflareBlocked(ctx context.Context, _ *rpc.Call, req *rpc.BansReq) (*rpc.CloudflareBlockedResp, error) {
+	q := strings.TrimSpace(req.Query)
+	if len(q) > 45 || strings.ContainsAny(q, "%_\\") {
+		return nil, rpc.Invalid("Từ khóa tìm không hợp lệ")
+	}
+	limit := req.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	out := &rpc.CloudflareBlockedResp{Items: []rpc.CloudflareBlocked{}}
+	if err := c.db.QueryRowContext(ctx, "SELECT COUNT(DISTINCT ipkey) FROM cf_rules WHERE own = 1").Scan(&out.All); err != nil {
+		return nil, err
+	}
+	const from = ` FROM cf_rules r LEFT JOIN bans b ON b.ip = r.ipkey
+		WHERE r.own = 1 AND (r.ipkey LIKE ?1 OR b.addr LIKE ?1 OR b.reason LIKE ?1)`
+	like := "%" + q + "%"
+	if err := c.db.QueryRowContext(ctx, "SELECT COUNT(DISTINCT r.ipkey)"+from, like).Scan(&out.Total); err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	for _, k := range c.cfConns(ctx) {
+		for _, z := range k.Zones {
+			names[z.ID] = z.Name
+		}
+	}
+	rows, err := c.db.QueryContext(ctx, `SELECT r.ipkey, GROUP_CONCAT(r.zone), MIN(r.created) AS since, COALESCE(MAX(b.reason), ''),
+		COALESCE(MAX(CASE WHEN b.until > ?2 AND b.soft = 0 THEN b.until END), 0)`+from+`
+		GROUP BY r.ipkey ORDER BY since DESC, r.ipkey LIMIT ?3 OFFSET ?4`, like, c.now().Unix(), limit, max(req.Offset, 0))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		b := rpc.CloudflareBlocked{Domains: []string{}}
+		var zones string
+		if err := rows.Scan(&b.IP, &zones, &b.Since, &b.Reason, &b.Until); err != nil {
+			return nil, err
+		}
+		for _, z := range strings.Split(zones, ",") {
+			if n := names[z]; n != "" {
+				b.Domains = append(b.Domains, n)
+			}
+		}
+		slices.Sort(b.Domains)
+		out.Items = append(out.Items, b)
+	}
+	return out, rows.Err()
+}
+
 var reCFToken = regexp.MustCompile(`^[A-Za-z0-9_-]{30,200}$`)
 
 // cloudflareConnect checks a token (does it see domains, may it write rules)

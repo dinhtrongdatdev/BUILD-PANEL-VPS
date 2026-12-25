@@ -219,6 +219,38 @@ func TestCloudflarePush(t *testing.T) {
 	if r.Blocked != 2 || r.Conns[0].Rules != 3 || len(r.Missing) != 1 || r.Missing[0] != "other.vn" || r.Conns[0].Error != "" {
 		t.Errorf("%+v", r)
 	}
+	// The page says which addresses these are, and where.
+	list := func(q string, limit, offset int) *rpc.CloudflareBlockedResp {
+		t.Helper()
+		l, err := c.cloudflareBlocked(ctx, call, &rpc.BansReq{Query: q, Limit: limit, Offset: offset})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	l := list("", 0, 0)
+	if l.All != r.Blocked || l.Total != 2 || len(l.Items) != 2 {
+		t.Fatalf("%+v", l)
+	}
+	if b := list("113.5", 0, 0); b.Total != 1 || b.All != 2 || b.Items[0].IP != "203.0.113.5" || b.Items[0].Reason == "" ||
+		strings.Join(b.Items[0].Domains, " ") != "blog.vn shop.vn" || b.Items[0].Until <= c.now().Unix() || b.Items[0].Since != c.now().Unix() {
+		t.Errorf("%+v", b)
+	}
+	if b := list("", 1, 1); b.Total != 2 || len(b.Items) != 1 || b.Items[0].IP != l.Items[1].IP {
+		t.Errorf("second page: %+v", b)
+	}
+	if _, err := c.cloudflareBlocked(ctx, call, &rpc.BansReq{Query: "%"}); err == nil {
+		t.Error("a wildcard was accepted")
+	}
+	bans, err := c.firewallBans(ctx, call, &rpc.BansReq{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range bans.Items { // .9 is refused there by the administrator's own rule
+		if want := b.IP == "203.0.113.5" || b.IP == "2001:db8:1:2::/64"; b.AtCloudflare != want {
+			t.Errorf("%s at Cloudflare: %v", b.IP, b.AtCloudflare)
+		}
+	}
 	before := f.calls
 	c.pushCloudflare(ctx)
 	if f.calls != before {
@@ -236,6 +268,9 @@ func TestCloudflarePush(t *testing.T) {
 	c.pushCloudflare(ctx)
 	if r, _ = c.cloudflareGet(ctx, call, &rpc.Empty{}); r.Conns[0].Error == "" {
 		t.Error("the failure is not shown")
+	}
+	if b := list("113.5", 0, 0); len(b.Items) != 1 || b.Items[0].Until != 0 {
+		t.Errorf("unbanned, still at Cloudflare: %+v", b)
 	}
 	f.set(func() { f.fail = 0 })
 	before = f.calls
